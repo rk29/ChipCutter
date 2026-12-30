@@ -52,15 +52,48 @@ pub fn register(reg: &mut StepRegistry) {
     tool_browser_steps::register(reg);
 }
 
-/// Executes a `GuiInspectorCoverageRequest` strictly through the active `world.driver` against the open desktop
-/// session and marks `world.driver_invoked = true`.
-pub(super) fn invoke_r3(
+/// Executes a `GuiInspectorCoverageRequest` strictly through the active `world.driver` against the
+/// open desktop session, marks `world.driver_invoked = true`, and stores the resulting observation
+/// into the corresponding [`InspectorsR3P45State`] slot.
+pub(super) fn dispatch_r3(
     world: &mut BddWorld,
     req: GuiInspectorCoverageRequest,
-) -> Result<GuiInspectorCoverageOutcome, StepError> {
+) -> Result<(), StepError> {
     let ctx = require_state!(world.gui_state.app_ctx.clone());
     let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let out = world.driver.drive_gui_r3(app, &ctx, req)?;
     world.mark_driver_exercised();
-    Ok(out)
+    let st = &mut world.gui_state.inspector_coverage;
+    match out {
+        GuiInspectorCoverageOutcome::Prepared => {}
+        GuiInspectorCoverageOutcome::SetupStockStep(cap) => st.stock_steps.push(cap),
+        GuiInspectorCoverageOutcome::SetupWcsOrientation(cap) => st.wcs_orientation = Some(cap),
+        GuiInspectorCoverageOutcome::SetupWcsOriginStep(cap) => st.wcs_origin_steps.push(cap),
+        GuiInspectorCoverageOutcome::SetupFixturesCatalog(cap) => st.fixtures_catalog = Some(cap),
+        GuiInspectorCoverageOutcome::SetupFixturePlate(cap) => st.fixture_plate = Some(cap),
+        GuiInspectorCoverageOutcome::SetupMultiPart(cap) => st.multi_part = Some(cap),
+        GuiInspectorCoverageOutcome::OpToolTab(cap) => st.op_tool_tab = Some(cap),
+        GuiInspectorCoverageOutcome::OpGeometry(cap) => st.op_geometry = Some(cap),
+        GuiInspectorCoverageOutcome::OpPasses25d(cap) => st.op_passes_25d = Some(cap),
+        GuiInspectorCoverageOutcome::OpPasses3dHeightsLinking(cap) => {
+            st.op_passes_3d_heights_linking = Some(cap);
+        }
+        GuiInspectorCoverageOutcome::ToolLibraryProfiles(cap) => {
+            st.tool_library_profiles = Some(cap);
+        }
+        GuiInspectorCoverageOutcome::ToolLibraryScopeSwitched(actual) => {
+            st.tool_library_scopes_switched.push(actual);
+        }
+        GuiInspectorCoverageOutcome::ToolLibraryFiltersAndGuard(mut cap) => {
+            cap.scopes_exercised = st.tool_library_scopes_switched.clone();
+            st.tool_library_filters_guard = Some(cap);
+        }
+        GuiInspectorCoverageOutcome::BrowserNonSetupMenus(cap) => {
+            st.browser_non_setup_menus = Some(cap);
+        }
+        GuiInspectorCoverageOutcome::BrowserSetupOpsFixtureMenus(cap) => {
+            st.browser_setup_ops_fixture_menus = Some(cap);
+        }
+    }
+    Ok(())
 }

@@ -3,13 +3,13 @@
 
 use chip_cam::{DetectedEntryMode, RotaryChuckKind, RotaryFixturePreset, RotaryJawOrientation};
 use chip_math::{Aabb3, DVec2, DVec3};
-use chip_post::PostOutputFile;
 use chip_sim::SurfaceFinishReport;
 
+use super::{empty_toolpath_report, make_driver_sim, make_post_file};
 use crate::{
     builders::tools::{ball_endmill, flat_endmill},
     driver::{
-        DriverMcpSecurityRejectionOutcome, DriverSimResult, McpHttpChunkedPingCapture,
+        DriverMcpSecurityRejectionOutcome, McpHttpChunkedPingCapture,
         cli_command_coverage_types::{
             CliR2InspectFormatsOutcome, CliR2KeepoutLifecycleOutcome, CliR2PresetsCrudOutcome,
             CliR2SimulateMetrologyOutcome, CliR2ToolsProjectEditOutcome,
@@ -67,23 +67,10 @@ use crate::{
     workflows::orientation_workholding::{RotaryFixtureOutcome, RotaryFixtureRequest},
 };
 
-fn mock_post_file(content: &str) -> Vec<PostOutputFile> {
-    vec![PostOutputFile {
-        filename: "job.nc".to_string(),
-        content: content.to_string(),
-        line_count: content.lines().count(),
-        max_line_chars: 64,
-        tool_numbers: vec![1],
-        operation_names: vec!["Op1".to_string()],
-        est_time_sec: 10.0,
-        warnings: Vec::new(),
-    }]
-}
-
 #[test]
 fn negative_cli_r2_parameterized_and_split_verifiers_reject_defects() {
     let ok_insp = CliR2InspectFormatsOutcome {
-        inspected_kind: "vector_2d".to_string(),
+        inspected_kind: "vector_2d".into(),
         imperial_human_non_empty: true,
         ..Default::default()
     };
@@ -91,7 +78,7 @@ fn negative_cli_r2_parameterized_and_split_verifiers_reject_defects() {
     assert!(verify_r2_inspect_single_format(&ok_insp, CliInspectFormatKind::Step).is_err());
 
     let ok_tool = CliR2ToolsProjectEditOutcome {
-        edited_tool_id: "t_flat_r2".to_string(),
+        edited_tool_id: "t_flat_r2".into(),
         persisted_diameter_mm: 6.25,
         persisted_flutes: 3,
         inspect_human_non_empty: true,
@@ -123,85 +110,63 @@ fn negative_cli_r2_parameterized_and_split_verifiers_reject_defects() {
         surface_finish_present: true,
         stock_stl_exists: true,
     };
-    assert!(verify_r2_sim_tridexel_probes(&ok_sim).is_ok());
-    assert!(verify_r2_sim_heightmap_probes(&ok_sim).is_ok());
-    assert!(verify_r2_sim_smooth_preview(&ok_sim).is_ok());
-    assert!(verify_r2_sim_surface_finish(&ok_sim).is_ok());
-    assert!(verify_r2_sim_stock_stl(&ok_sim).is_ok());
-
     let empty_sim = CliR2SimulateMetrologyOutcome::default();
-    assert!(verify_r2_sim_tridexel_probes(&empty_sim).is_err());
-    assert!(verify_r2_sim_heightmap_probes(&empty_sim).is_err());
-    assert!(verify_r2_sim_smooth_preview(&empty_sim).is_err());
-    assert!(verify_r2_sim_surface_finish(&empty_sim).is_err());
-    assert!(verify_r2_sim_stock_stl(&empty_sim).is_err());
+    for f in [
+        verify_r2_sim_tridexel_probes,
+        verify_r2_sim_heightmap_probes,
+        verify_r2_sim_smooth_preview,
+        verify_r2_sim_surface_finish,
+        verify_r2_sim_stock_stl,
+    ] {
+        assert!(f(&ok_sim).is_ok());
+        assert!(f(&empty_sim).is_err());
+    }
 }
 
 #[test]
 fn negative_mcp_atomic_verifiers_reject_defects() {
-    let mut cap = McpHttpChunkedPingCapture {
+    let cap = McpHttpChunkedPingCapture {
         health_http_status: 200,
         health_status_ok: true,
         ping_http_status: 200,
         ping_has_result: true,
         stateless_ping_count: 1,
         init_http_status: 200,
-        init_minted_session_id: "chipmcp-123".to_string(),
+        init_minted_session_id: "chipmcp-123".into(),
         initialized_notif_http_status: 202,
         ..Default::default()
     };
-    assert!(verify_mcp_http_health_ok(&cap).is_ok());
-    assert!(verify_mcp_http_ping_ok(&cap).is_ok());
-    assert!(verify_mcp_http_init_accepted(&cap).is_ok());
-
-    cap.health_status_ok = false;
-    assert!(verify_mcp_http_health_ok(&cap).is_err());
-    cap.ping_http_status = 500;
-    assert!(verify_mcp_http_ping_ok(&cap).is_err());
-    cap.initialized_notif_http_status = 200;
-    assert!(verify_mcp_http_init_accepted(&cap).is_err());
+    assert_rejects_mutations!(fields: cap, verify_mcp_http_health_ok, [health_status_ok = false]);
+    assert_rejects_mutations!(fields: cap, verify_mcp_http_ping_ok, [ping_http_status = 500]);
+    assert_rejects_mutations!(fields: cap, verify_mcp_http_init_accepted, [initialized_notif_http_status = 200]);
 
     assert!(verify_mcp_validation_passed(true).is_ok());
     assert!(verify_mcp_validation_passed(false).is_err());
     assert!(verify_mcp_simulation_passed(true, 0).is_ok());
     assert!(verify_mcp_simulation_passed(true, 1).is_err());
 
-    let mut rej = DriverMcpSecurityRejectionOutcome {
+    let rej = DriverMcpSecurityRejectionOutcome {
         unauthenticated_network_bind_refused: true,
         missing_token_status: 401,
         wrong_token_status: 401,
         cross_origin_status: 403,
         project_untouched_after_rejections: true,
     };
-    assert!(verify_mcp_unauthenticated_bind_refused(&rej).is_ok());
-    assert!(verify_mcp_unauthorized_edit_401(&rej).is_ok());
-    assert!(verify_mcp_cross_origin_edit_403(&rej).is_ok());
+    assert_rejects_mutations!(fields: rej, verify_mcp_unauthenticated_bind_refused, [unauthenticated_network_bind_refused = false]);
+    assert_rejects_mutations!(fields: rej, verify_mcp_unauthorized_edit_401, [missing_token_status = 200]);
+    assert_rejects_mutations!(fields: rej, verify_mcp_cross_origin_edit_403, [cross_origin_status = 200]);
 
-    rej.unauthenticated_network_bind_refused = false;
-    assert!(verify_mcp_unauthenticated_bind_refused(&rej).is_err());
-    rej.missing_token_status = 200;
-    assert!(verify_mcp_unauthorized_edit_401(&rej).is_err());
-    rej.cross_origin_status = 200;
-    assert!(verify_mcp_cross_origin_edit_403(&rej).is_err());
-
-    let mut focus = McpGuiFocusCapture {
+    let focus = McpGuiFocusCapture {
         focus_item_ok: true,
         select_model_ok: true,
         focus_setup_part_ok: true,
-        target_model_id: "m1".to_string(),
-        reported_model_id: "m1".to_string(),
+        target_model_id: "m1".into(),
+        reported_model_id: "m1".into(),
         gizmo_enabled: true,
     };
-    assert!(verify_gui_focus_item_ok(&focus).is_ok());
-    assert!(verify_gui_select_model_ok(&focus).is_ok());
-    assert!(verify_gui_frame_setup_part_ok(&focus).is_ok());
-
-    focus.focus_item_ok = false;
-    assert!(verify_gui_focus_item_ok(&focus).is_err());
-    focus.select_model_ok = false;
-    assert!(verify_gui_select_model_ok(&focus).is_err());
-    focus.gizmo_enabled = false;
-    assert!(verify_gui_frame_setup_part_ok(&focus).is_err());
+    assert_rejects_mutations!(fields: focus, verify_gui_focus_item_ok, [focus_item_ok = false]);
+    assert_rejects_mutations!(fields: focus, verify_gui_select_model_ok, [select_model_ok = false]);
+    assert_rejects_mutations!(fields: focus, verify_gui_frame_setup_part_ok, [gizmo_enabled = false]);
 }
 
 #[test]
@@ -211,7 +176,7 @@ fn negative_cam_and_rotary_atomic_verifiers_reject_defects() {
             &[-2.0, -8.0],
             &[-2.0, -4.0, -6.0, -8.0],
             0.0,
-            -10.0,
+            -10.0
         )
         .is_ok()
     );
@@ -248,7 +213,7 @@ fn negative_cam_and_rotary_atomic_verifiers_reject_defects() {
     assert!(verify_blind_slot_multipass(1, 1.0, 4, -11.0, -11.0).is_err());
     assert!(verify_blind_slot_multipass(2, 0.1, 4, -11.0, -11.0).is_err());
 
-    let mut rep = super::measurement_queries::empty_toolpath_report();
+    let mut rep = empty_toolpath_report();
     rep.summary.segment_count = 12;
     rep.summary.cut_move_count = 10;
     rep.cutting_bounds_min_wcs = [0.0, 15.0, -5.0];
@@ -262,7 +227,6 @@ fn negative_cam_and_rotary_atomic_verifiers_reject_defects() {
     assert!(verify_rotary2linear_step_u_window_report(&rep, (5.0, 15.0)).is_err());
     assert!(verify_rotary2linear_step_angular_sector_report(&rep, (30.0, 120.0)).is_ok());
     assert!(verify_rotary2linear_step_angular_sector_report(&rep, (45.0, 90.0)).is_err());
-
     assert!(verify_report_lollipop_neck_clipping(&rep, 10.0, 2.0, 1.0).is_ok());
     assert!(verify_report_lollipop_neck_clipping(&rep, 14.0, 2.0, 1.0).is_err());
     assert!(verify_report_lollipop_open_air_entry(&rep, 10.0, 5.0, 1.0).is_ok());
@@ -282,44 +246,44 @@ fn negative_cam_and_rotary_atomic_verifiers_reject_defects() {
 
 #[test]
 fn negative_post_setups_and_sim_atomic_verifiers_reject_defects() {
-    let files =
-        mock_post_file("N10 G41 G42 G40 G18 G19\nN20 M8 M7 M9 G81 G82 P0.5 G73 G80 G64 P0.05\n");
-    assert!(verify_post_emits_cutter_comp(&files).is_ok());
-    assert!(verify_post_emits_vertical_arcs(&files).is_ok());
-    assert!(verify_post_emits_coolant(&files).is_ok());
-    assert!(verify_post_emits_canned_cycles(&files).is_ok());
-    assert!(verify_post_emits_line_numbers(&files).is_ok());
-    assert!(verify_post_emits_path_blending(&files).is_ok());
+    let files = [make_post_file(
+        "job.nc",
+        "N10 G41 G42 G40 G18 G19\nN20 M8 M7 M9 G81 G82 P0.5 G73 G80 G64 P0.05\n",
+    )];
+    let empty = [make_post_file("job.nc", "G0 Z10\n")];
+    for f in [
+        verify_post_emits_cutter_comp,
+        verify_post_emits_vertical_arcs,
+        verify_post_emits_coolant,
+        verify_post_emits_canned_cycles,
+        verify_post_emits_line_numbers,
+        verify_post_emits_path_blending,
+    ] {
+        assert!(f(&files).is_ok());
+        assert!(f(&empty).is_err());
+    }
 
-    let empty = mock_post_file("G0 Z10\n");
-    assert!(verify_post_emits_cutter_comp(&empty).is_err());
-    assert!(verify_post_emits_vertical_arcs(&empty).is_err());
-    assert!(verify_post_emits_coolant(&empty).is_err());
-    assert!(verify_post_emits_canned_cycles(&empty).is_err());
-    assert!(verify_post_emits_line_numbers(&empty).is_err());
-    assert!(verify_post_emits_path_blending(&empty).is_err());
-
-    let bb_a = Aabb3::new(DVec3::new(0.0, 0.0, 0.0), DVec3::new(30.0, 20.0, 10.0));
+    let bb_a = Aabb3::new(DVec3::ZERO, DVec3::new(30.0, 20.0, 10.0));
     let bb_b = Aabb3::new(DVec3::new(60.0, 0.0, 0.0), DVec3::new(90.0, 20.0, 10.0));
     let stock_a = Aabb3::new(DVec3::new(-2.0, -2.0, -1.0), DVec3::new(32.0, 22.0, 11.0));
+    let stock_both = Aabb3::new(DVec3::new(-2.0, -2.0, -1.0), DVec3::new(92.0, 22.0, 11.0));
     assert!(
         verify_setup_stock_encloses_only_included_part(
             "S1",
             &stock_a,
             &bb_a,
             &bb_b,
-            [2.0, 1.0, 1.0],
+            [2.0, 1.0, 1.0]
         )
         .is_ok()
     );
-    let stock_both = Aabb3::new(DVec3::new(-2.0, -2.0, -1.0), DVec3::new(92.0, 22.0, 11.0));
     assert!(
         verify_setup_stock_encloses_only_included_part(
             "S1",
             &stock_both,
             &bb_a,
             &bb_b,
-            [2.0, 1.0, 1.0],
+            [2.0, 1.0, 1.0]
         )
         .is_err()
     );
@@ -328,7 +292,7 @@ fn negative_post_setups_and_sim_atomic_verifiers_reject_defects() {
             "S1",
             (DVec2::new(2.0, 2.0), DVec2::new(28.0, 18.0)),
             &bb_a,
-            &bb_b,
+            &bb_b
         )
         .is_ok()
     );
@@ -337,7 +301,7 @@ fn negative_post_setups_and_sim_atomic_verifiers_reject_defects() {
             "S1",
             (DVec2::new(2.0, 2.0), DVec2::new(70.0, 18.0)),
             &bb_a,
-            &bb_b,
+            &bb_b
         )
         .is_err()
     );
@@ -350,7 +314,7 @@ fn negative_post_setups_and_sim_atomic_verifiers_reject_defects() {
         stock_length_mm: 60.0,
         stock_diameter_mm: 30.0,
     };
-    let mut out = RotaryFixtureOutcome {
+    let out = RotaryFixtureOutcome {
         default_chuck_is_four_jaw: true,
         applied_chuck_kind: RotaryChuckKind::FourJaw,
         applied_jaw_orientation: RotaryJawOrientation::Forward,
@@ -360,14 +324,10 @@ fn negative_post_setups_and_sim_atomic_verifiers_reject_defects() {
         encroaching_fixture_collisions: 0,
         safe_fixture_collisions: 0,
     };
-    assert!(verify_rotary_fixture_default_four_jaw(&out).is_ok());
-    assert!(verify_rotary_fixture_keepout_geometry(&req, &out).is_ok());
-    out.default_chuck_is_four_jaw = false;
-    assert!(verify_rotary_fixture_default_four_jaw(&out).is_err());
-    out.resolved_triangle_count = 4;
-    assert!(verify_rotary_fixture_keepout_geometry(&req, &out).is_err());
+    assert_rejects_mutations!(fields: out, verify_rotary_fixture_default_four_jaw, [default_chuck_is_four_jaw = false]);
+    assert_rejects_mutations!(fields: out, |o| verify_rotary_fixture_keepout_geometry(&req, o), [resolved_triangle_count = 4]);
 
-    let mut sf = SurfaceFinishReport {
+    let sf = SurfaceFinishReport {
         analyzed_vertex_count: 100,
         min_vc_m_min: 50.0,
         median_vc_m_min: 100.0,
@@ -385,40 +345,14 @@ fn negative_post_setups_and_sim_atomic_verifiers_reject_defects() {
         material_recommended_vc_range_m_min: (80.0, 220.0),
         per_operation: Vec::new(),
     };
-    assert!(verify_combined_rotary_surface_velocity(&sf).is_ok());
-    assert!(verify_rotary_dwell_and_speed_spikes(&sf).is_ok());
-    sf.median_surface_feed_mm_min = 0.0;
-    assert!(verify_combined_rotary_surface_velocity(&sf).is_err());
-    sf.dwell_area_pct = 150.0;
-    assert!(verify_rotary_dwell_and_speed_spikes(&sf).is_err());
+    assert_rejects_mutations!(fields: sf, verify_combined_rotary_surface_velocity, [median_surface_feed_mm_min = 0.0]);
+    assert_rejects_mutations!(fields: sf, verify_rotary_dwell_and_speed_spikes, [dwell_area_pct = 150.0]);
 
-    let base = DriverSimResult {
-        carried_over_from_setup: None,
-        stock_kind: "box".to_string(),
-        initial_stock_volume_mm3: 1000.0,
-        starting_stock_volume_mm3: 1000.0,
-        remaining_stock_volume_mm3: 800.0,
-        removed_volume_mm3: 200.0,
-        total_time_sec: 10.0,
-        critical_error_count: 0,
-        warning_count: 0,
-        diagnostics: Vec::new(),
-        error_report: None,
-        surface_finish_report: None,
-        smooth_preview: None,
-        ray_probes: Vec::new(),
-        tab_verification: None,
-        rotary_zone_metrics: None,
-        full_result: None,
-        backend_is_gpu: false,
-        exported_stock_stl_bytes: None,
-    };
+    let mut base = make_driver_sim(Vec::new());
+    base.remaining_stock_volume_mm3 = 800.0;
+    base.removed_volume_mm3 = 200.0;
     let mut rerun = base.clone();
     rerun.surface_finish_report = Some(sf);
-    assert!(verify_remaining_stock_metrology_matches(&base, &rerun).is_ok());
-    assert!(verify_collision_diagnostics_match(&base, &rerun).is_ok());
-    rerun.removed_volume_mm3 = 250.0;
-    assert!(verify_remaining_stock_metrology_matches(&base, &rerun).is_err());
-    rerun.critical_error_count = 1;
-    assert!(verify_collision_diagnostics_match(&base, &rerun).is_err());
+    assert_rejects_mutations!(fields: rerun, |r| verify_remaining_stock_metrology_matches(&base, r), [removed_volume_mm3 = 250.0]);
+    assert_rejects_mutations!(fields: rerun, |r| verify_collision_diagnostics_match(&base, r), [critical_error_count = 1]);
 }

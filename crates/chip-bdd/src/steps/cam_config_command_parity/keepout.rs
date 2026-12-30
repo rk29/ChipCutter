@@ -98,59 +98,122 @@ pub fn register(reg: &mut StepRegistry) {
     // Then
     reg.then_template(
         "the project contains {count:usize} shared keep-out region(s)",
-        then_project_contains_n_keepouts,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_keepout_count(w.require_project()?, a.usize("count")?)
+        },
     );
     reg.then_template(
         "the shared keep-out region has {radial:VarNum} mm radial clearance",
-        then_keepout_has_radial_clearance,
+        |w: &mut BddWorld, a: &StepArgs| {
+            let rid = require_state!(w.cam_config_commands.keepout_region_id.as_deref());
+            verify_keepout_radial_clearance(w.require_project()?, rid, a.var_num("radial")?)
+        },
     );
     reg.then_template(
         "the shared keep-out region has {axial:VarNum} mm axial clearance",
-        then_keepout_has_axial_clearance,
+        |w: &mut BddWorld, a: &StepArgs| {
+            let rid = require_state!(w.cam_config_commands.keepout_region_id.as_deref());
+            verify_keepout_axial_clearance(w.require_project()?, rid, a.var_num("axial")?)
+        },
     );
     reg.then(
         "the linked roughing operation is flagged out of date",
-        then_linked_roughing_op_out_of_date,
+        then_project!(|p, w| verify_op_dirty(
+            p,
+            w.active_setup_idx,
+            w.cam_config_commands.rough_op_idx.unwrap_or(0),
+            "linked roughing",
+        )),
     );
     reg.then(
         "the operation in the unrelated setup remains up to date",
-        then_unrelated_setup_op_clean,
+        then_project!(|p, w| verify_setup_ops_clean(
+            p,
+            w.cam_config_commands.unrelated_setup_idx.unwrap_or(1),
+            "unrelated",
+        )),
     );
     reg.then(
         "every operation in the active setup links the shared keep-out region",
-        then_every_active_setup_op_links_keepout,
+        then_project!(|p, w| {
+            let rid = require_state!(w.cam_config_commands.keepout_region_id.as_deref());
+            verify_every_setup_op_links_keepout(p, w.active_setup_idx, rid)
+        }),
     );
     reg.then(
         "every operation in the active setup is flagged out of date",
-        then_every_active_setup_op_out_of_date,
+        then_project!(|p, w| super::setup_config::verify_setup_ops_dirty(
+            p,
+            w.active_setup_idx,
+            "active"
+        )),
     );
     reg.then(
         "the contour operation links the promoted shared keep-out region",
-        then_contour_links_promoted_keepout,
+        then_project!(|p, w| {
+            let rid = require_state!(w.cam_config_commands.promoted_region_id.as_deref());
+            verify_op_keepout_link(
+                p,
+                w.active_setup_idx,
+                w.cam_config_commands.contour_op_idx.unwrap_or(0),
+                rid,
+                true,
+            )
+        }),
     );
     reg.then(
         "the contour operation has no remaining local keep-out geometry",
-        then_contour_has_no_local_keepout,
+        then_project!(|p, w| verify_op_no_local_keepout(
+            p,
+            w.active_setup_idx,
+            w.cam_config_commands.contour_op_idx.unwrap_or(0),
+        )),
     );
     reg.then(
         "the contour operation no longer links the shared keep-out region",
-        then_contour_no_longer_links_keepout,
+        then_project!(|p, w| {
+            let rid = require_state!(w.cam_config_commands.keepout_region_id.as_deref());
+            verify_op_keepout_link(
+                p,
+                w.active_setup_idx,
+                w.cam_config_commands.contour_op_idx.unwrap_or(0),
+                rid,
+                false,
+            )
+        }),
     );
     reg.then(
         "the contour operation holds the copied local keep-out geometry",
-        then_contour_holds_copied_local_keepout,
+        then_project!(|p, w| verify_op_holds_local_keepout(
+            p,
+            w.active_setup_idx,
+            w.cam_config_commands.contour_op_idx.unwrap_or(0),
+            &w.cam_config_commands.detached_expected_selections,
+        )),
     );
     reg.then_param(
         "the shared keep-out request is rejected with a {fault:KeepOutFault} error",
-        then_keepout_rejected_with_fault,
+        |w: &mut BddWorld, fault: KeepOutFault| {
+            let obs = require_state!(w.cam_config_commands.keepout_fault.as_ref());
+            verify_keepout_fault_rejected(obs, fault)
+        },
     );
     reg.then(
         "the project shared keep-out list remains unchanged",
-        then_project_keepout_list_unchanged,
+        then_slot!(cam_config_commands.keepout_fault => verify_keepout_list_unchanged),
     );
     reg.then(
         "the facing operation links the restored shared keep-out region",
-        then_facing_links_restored_keepout,
+        then_project!(|p, w| {
+            let rid = require_state!(w.cam_config_commands.keepout_region_id.as_deref());
+            verify_op_keepout_link(
+                p,
+                w.active_setup_idx,
+                w.cam_config_commands.facing_op_idx.unwrap_or(0),
+                rid,
+                true,
+            )
+        }),
     );
 }
 
@@ -768,130 +831,4 @@ pub fn verify_keepout_list_unchanged(obs: &P55KeepOutFaultObs) -> Result<(), Ste
         obs.fault
     );
     Ok(())
-}
-
-// ── Then ─────────────────────────────────────────────────────────────────────────────────────────
-
-fn then_project_contains_n_keepouts(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let count = args.usize("count")?;
-    let proj = world.require_project()?;
-    verify_keepout_count(proj, count)
-}
-
-fn then_keepout_has_radial_clearance(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let radial = args.var_num("radial")?;
-    let proj = world.require_project()?;
-    let rid = require_state!(world.cam_config_commands.keepout_region_id.as_deref());
-    verify_keepout_radial_clearance(proj, rid, radial)
-}
-
-fn then_keepout_has_axial_clearance(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let axial = args.var_num("axial")?;
-    let proj = world.require_project()?;
-    let rid = require_state!(world.cam_config_commands.keepout_region_id.as_deref());
-    verify_keepout_axial_clearance(proj, rid, axial)
-}
-
-fn then_linked_roughing_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_op_dirty(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-        "linked roughing",
-    )
-}
-
-fn then_unrelated_setup_op_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let unrelated_idx = world.cam_config_commands.unrelated_setup_idx.unwrap_or(1);
-    verify_setup_ops_clean(proj, unrelated_idx, "unrelated")
-}
-
-fn then_every_active_setup_op_links_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let rid = require_state!(world.cam_config_commands.keepout_region_id.as_deref());
-    verify_every_setup_op_links_keepout(proj, world.active_setup_idx, rid)
-}
-
-fn then_every_active_setup_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    super::setup_config::verify_setup_ops_dirty(proj, world.active_setup_idx, "active")
-}
-
-fn then_contour_links_promoted_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let rid = require_state!(world.cam_config_commands.promoted_region_id.as_deref());
-    verify_op_keepout_link(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.contour_op_idx.unwrap_or(0),
-        rid,
-        true,
-    )
-}
-
-fn then_contour_has_no_local_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_op_no_local_keepout(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.contour_op_idx.unwrap_or(0),
-    )
-}
-
-fn then_contour_no_longer_links_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let rid = require_state!(world.cam_config_commands.keepout_region_id.as_deref());
-    verify_op_keepout_link(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.contour_op_idx.unwrap_or(0),
-        rid,
-        false,
-    )
-}
-
-fn then_contour_holds_copied_local_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_op_holds_local_keepout(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.contour_op_idx.unwrap_or(0),
-        &world.cam_config_commands.detached_expected_selections,
-    )
-}
-
-fn then_keepout_rejected_with_fault(
-    world: &mut BddWorld,
-    fault: KeepOutFault,
-) -> Result<(), StepError> {
-    let obs = require_state!(world.cam_config_commands.keepout_fault.as_ref());
-    verify_keepout_fault_rejected(obs, fault)
-}
-
-fn then_project_keepout_list_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.cam_config_commands.keepout_fault.as_ref());
-    verify_keepout_list_unchanged(obs)
-}
-
-fn then_facing_links_restored_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let rid = require_state!(world.cam_config_commands.keepout_region_id.as_deref());
-    verify_op_keepout_link(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.facing_op_idx.unwrap_or(0),
-        rid,
-        true,
-    )
 }

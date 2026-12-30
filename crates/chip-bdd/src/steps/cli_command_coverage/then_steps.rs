@@ -12,6 +12,53 @@ use crate::{
     world::BddWorld,
 };
 
+macro_rules! require_r2_outcome {
+    ($world:expr, $variant:ident, $label:literal) => {
+        match $world.cli_command_coverage.last_outcome.clone() {
+            Some(CliCommandCoverageOutcome::$variant(out)) => out,
+            _ => return Err(StepError::MissingState($label.to_string())),
+        }
+    };
+}
+
+macro_rules! define_r2_then {
+    // Simple verifier call (optional observations).
+    ($($fn_name:ident ($variant:ident, $label:literal) $(obs: [$($k:literal => |$ow:ident| $ov:expr),+ $(,)?])? => verify: $vfn:path ;)*) => {
+        $(
+            pub(super) fn $fn_name(world: &mut BddWorld) -> Result<(), StepError> {
+                let out = require_r2_outcome!(world, $variant, $label);
+                $( $( let $ow = &out; world.record_observation($k, $ov); )+ )?
+                $vfn(&out)
+            }
+        )*
+    };
+}
+
+macro_rules! define_r2_then_check {
+    ($($fn_name:ident ($variant:ident, $label:literal) $(obs: [$($k:literal => |$ow:ident| $ov:expr),+ $(,)?])? => |$out:ident| $cond:expr, $fmt:literal $(, $arg:expr)* ;)*) => {
+        $(
+            pub(super) fn $fn_name(world: &mut BddWorld) -> Result<(), StepError> {
+                let $out = require_r2_outcome!(world, $variant, $label);
+                $( $( let $ow = &$out; world.record_observation($k, $ov); )+ )?
+                ensure_step!($cond, $fmt $(, $arg)*);
+                Ok(())
+            }
+        )*
+    };
+}
+
+macro_rules! define_r2_then_param {
+    ($($fn_name:ident ($variant:ident, $label:literal, $p:ident : $pty:ty) $(obs: $k:literal => |$ow:ident| $ov:expr,)? => $vfn:path ;)*) => {
+        $(
+            pub(super) fn $fn_name(world: &mut BddWorld, $p: $pty) -> Result<(), StepError> {
+                let out = require_r2_outcome!(world, $variant, $label);
+                $( let $ow = &out; world.record_observation($k, $ov); )?
+                $vfn(&out, $p)
+            }
+        )*
+    };
+}
+
 // ── Then Steps (strictly read-only, recording trace observations) ────────────────────────────────
 
 pub(super) fn then_reject_batch_exact(world: &mut BddWorld) -> Result<(), StepError> {
@@ -32,113 +79,227 @@ pub(super) fn then_reject_batch_exact(world: &mut BddWorld) -> Result<(), StepEr
     verify_r2_reject_batch(&out)
 }
 
-pub(super) fn then_sketch_primitives(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SketchPrimitives(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.sketch_primitives".to_string(),
-        ));
-    };
-    world.record_observation("sketch_entities", out.entity_count.to_string());
-    world.record_observation("sketch_regions", out.region_count.to_string());
-    world.record_observation("sketch_holes", out.hole_count.to_string());
-    verify_r2_sketch_primitives(&out)
+define_r2_then! {
+    then_sketch_primitives(SketchPrimitives, "cli_r2.sketch_primitives")
+        obs: ["sketch_entities" => |o| o.entity_count.to_string(),
+              "sketch_regions" => |o| o.region_count.to_string(),
+              "sketch_holes" => |o| o.hole_count.to_string()]
+        => verify: verify_r2_sketch_primitives;
+    then_sketch_extract(SketchExtract, "cli_r2.sketch_extract")
+        obs: ["extracted_features" => |o| o.extracted_feature_count.to_string()]
+        => verify: verify_r2_sketch_extract;
+    then_sketch_misaligned_kind(SketchMisaligned, "cli_r2.sketch_misaligned")
+        obs: ["error_kind" => |o| o.error_kind.clone()]
+        => verify: verify_r2_sketch_misaligned;
+    then_tools_global_removed(ToolsGlobalCrud, "cli_r2.tools_global_crud")
+        => verify: verify_r2_tools_global_removed;
+    then_calc_wide_unity(CalcThinning, "cli_r2.calc_thinning")
+        => verify: verify_r2_calc_thinning;
+    then_match_preset_resolved(MatchPreset, "cli_r2.match_preset")
+        => verify: verify_r2_match_preset;
+    then_fusion_import(FusionImport, "cli_r2.fusion_import")
+        obs: ["imported_tools" => |o| o.imported_tool_count.to_string()]
+        => verify: verify_r2_fusion_import;
+    then_wcs_alignment_persisted(WcsPinAlign, "cli_r2.wcs_pin_align")
+        => verify: verify_r2_wcs_pin_align;
+    then_carryover_linked(CarryoverLinkClear, "cli_r2.carryover")
+        => verify: verify_r2_carryover_linked;
+    then_carryover_cleared(CarryoverLinkClear, "cli_r2.carryover")
+        => verify: verify_r2_carryover_cleared;
+    then_op_select_persisted(OpSelectBind, "cli_r2.op_select")
+        => verify: verify_r2_op_select;
+    then_workholding_plate(WorkholdingPlate, "cli_r2.workholding_plate")
+        obs: ["plate_fixture_id" => |o| o.fixture_id.clone()]
+        => verify: verify_r2_workholding_plate;
+    then_filtered_generate_cl_bundle(FilteredGenerateCl, "cli_r2.filtered_generate_cl")
+        obs: ["cl_operation_count" => |o| o.cl_operation_count.to_string()]
+        => verify: verify_r2_filtered_generate_cl;
+    then_reach_setup_id(ReachAnalysis, "cli_r2.reach_analysis")
+        => verify: verify_r2_reach;
+    then_verify_gcode_stl_exported(VerifyGcodePositive, "cli_r2.verify_gcode_positive")
+        => verify: verify_r2_verify_gcode_positive;
+    then_verify_gcode_crash(VerifyGcodeCrash, "cli_r2.verify_gcode_crash")
+        => verify: verify_r2_verify_gcode_crash;
+    then_validate_physics_json(ValidatePhysicsPass, "cli_r2.validate_physics_pass")
+        => verify: verify_r2_validate_pass;
+    then_simulate_tridexel_probes(SimulateMetrology, "cli_r2.simulate_metrology")
+        obs: ["tridexel_ray_hits" => |o| o.tridexel_ray_hits.to_string()]
+        => verify: verify_r2_sim_tridexel_probes;
+    then_simulate_heightmap_probes(SimulateMetrology, "cli_r2.simulate_metrology")
+        obs: ["heightmap_ray_hits" => |o| o.heightmap_ray_hits.to_string()]
+        => verify: verify_r2_sim_heightmap_probes;
+    then_simulate_smooth_preview(SimulateMetrology, "cli_r2.simulate_metrology")
+        => verify: verify_r2_sim_smooth_preview;
+    then_simulate_surface_finish(SimulateMetrology, "cli_r2.simulate_metrology")
+        => verify: verify_r2_sim_surface_finish;
+    then_simulate_stock_stl(SimulateMetrology, "cli_r2.simulate_metrology")
+        => verify: verify_r2_sim_stock_stl;
+    then_carryover_build_files(CarryoverBuild, "cli_r2.carryover_build")
+        obs: ["summary_file_count" => |o| o.summary_file_count.to_string()]
+        => verify: verify_r2_carryover_build;
+    then_reload_step_json(ReloadStep, "cli_r2.reload_step")
+        => verify: verify_r2_reload_step;
 }
 
-pub(super) fn then_sketch_moved(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SketchEdit(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.sketch_edit".to_string()));
-    };
-    ensure_step!(
-        out.moved_entity_id == "e_rect_1" && out.position_updated,
-        "CLI sketch move-entity failed: {out:?}"
-    );
-    Ok(())
+define_r2_then_check! {
+    then_sketch_moved(SketchEdit, "cli_r2.sketch_edit") =>
+        |out| out.moved_entity_id == "e_rect_1" && out.position_updated,
+        "CLI sketch move-entity failed: {out:?}";
+    then_sketch_construction_enabled(SketchEdit, "cli_r2.sketch_edit") =>
+        |out| out.construction_toggled,
+        "CLI sketch set-construction failed: {out:?}";
+    then_sketch_entity_removed(SketchEdit, "cli_r2.sketch_edit")
+        obs: ["removed_entity_id" => |o| o.removed_entity_id.clone()] =>
+        |out| out.removed_entity_id == "e_rect_1" && out.entity_absent,
+        "CLI sketch remove-entity failed: {out:?}";
+    then_sketch_misaligned_nonzero(SketchMisaligned, "cli_r2.sketch_misaligned") =>
+        |out| out.exited_nonzero && out.human_failed,
+        "CLI misaligned sketch extract did not exit non-zero: {out:?}";
+    then_tools_project_contains_dovetail(ToolsProjectEdit, "cli_r2.tools_project_edit") =>
+        |out| out.added_tool_ids.iter().any(|id| id == "t_dove_r2"),
+        "CLI dovetail tool t_dove_r2 missing after add: {out:?}";
+    then_tools_global_preferred(ToolsGlobalCrud, "cli_r2.tools_global_crud")
+        obs: ["preferred_count" => |o| o.preferred_count.to_string()] =>
+        |out| out.preferred_count != 0,
+        "CLI global preferred-only list reported 0 tools";
+    then_tools_global_duplicated(ToolsGlobalCrud, "cli_r2.tools_global_crud") =>
+        |out| out.duplicate_succeeded && out.tool_listed,
+        "CLI global tool duplicate missing from library: {out:?}";
+    then_preset_manual_present(PresetsCrud, "cli_r2.presets_crud") =>
+        |out| out.manual_preset_id == "al_manual_sfm" && out.preset_present,
+        "CLI manual preset al_manual_sfm missing: {out:?}";
+    then_preset_derived_present(PresetsCrud, "cli_r2.presets_crud") =>
+        |out| out.derived_preset_id == "al_derived_ovr" && out.preset_present,
+        "CLI derived preset al_derived_ovr missing: {out:?}";
+    then_preset_deleted_absent(PresetsCrud, "cli_r2.presets_crud")
+        obs: ["deleted_preset_id" => |o| o.deleted_preset_id.clone()] =>
+        |out| out.deleted_preset_id == "al_derived_ovr" && out.preset_absent,
+        "CLI deleted preset still present: {out:?}";
+    then_calc_narrow_boosted(CalcThinning, "cli_r2.calc_thinning")
+        obs: ["narrow_multiplier" => |o| format!("{:.3}", o.narrow_multiplier)] =>
+        |out| out.narrow_rpm > 9000.0 && out.narrow_feed_mm_min > 800.0 && out.narrow_thinning_active && out.narrow_multiplier > 1.05,
+        "CLI calc narrow chip thinning failed: {out:?}";
+    then_match_preset_human(MatchPreset, "cli_r2.match_preset") =>
+        |out| out.human_match_non_empty,
+        "CLI match-preset returned empty human output";
+    then_wcs_probed_pin(WcsPinAlign, "cli_r2.wcs_pin_align")
+        obs: ["setup_id" => |o| o.setup_id.clone()] =>
+        |out| !out.setup_id.is_empty() && out.probed_pin_datum_present,
+        "CLI WCS probed pin missing: {out:?}";
+    then_rotary_indexed_enabled(RotaryPostBodies, "cli_r2.rotary_post_bodies") =>
+        |out| out.rotary_indexed_enabled,
+        "setup 0 did not persist indexed rotary kinematics";
+    then_rotary_disabled(RotaryPostBodies, "cli_r2.rotary_post_bodies") =>
+        |out| out.rotary_disabled,
+        "setup 0 did not disable rotary kinematics";
+    then_setup_post_grbl(RotaryPostBodies, "cli_r2.rotary_post_bodies") =>
+        |out| out.set_post_human_and_json_ok,
+        "setup 0 did not persist post profile grbl";
+    then_target_bodies_restricted(RotaryPostBodies, "cli_r2.rotary_post_bodies") =>
+        |out| out.target_bodies_restricted_to_0,
+        "setup 0 did not restrict target bodies to index 0";
+    then_target_bodies_empty(RotaryPostBodies, "cli_r2.rotary_post_bodies") =>
+        |out| out.target_bodies_empty,
+        "setup 0 did not clear target body restrictions";
+    then_op_select_exits_zero(OpSelectBind, "cli_r2.op_select") =>
+        |out| out.cad_selection_succeeded && out.sketch_selection_succeeded,
+        "CLI op select outputs failed: {out:?}";
+    then_op_suppressed_in_setup0(OpLifecycle, "cli_r2.op_lifecycle") =>
+        |out| out.suppress_succeeded && out.op_suppressed_in_project,
+        "CLI op suppress failed: {out:?}";
+    then_op_duplicated_in_setup0(OpLifecycle, "cli_r2.op_lifecycle") =>
+        |out| out.duplicate_succeeded && out.dup_present_in_project,
+        "CLI op duplicate failed: {out:?}";
+    then_op_reordered_first_in_setup0(OpLifecycle, "cli_r2.op_lifecycle") =>
+        |out| out.reorder_succeeded && out.op_first_in_project,
+        "CLI op reorder failed: {out:?}";
+    then_op_removed_from_setup0(OpLifecycle, "cli_r2.op_lifecycle") =>
+        |out| out.remove_succeeded && out.duplicate_removed_in_project,
+        "CLI op remove failed: {out:?}";
+    then_project_pure_2d(ProjectLifecycle, "cli_r2.project_lifecycle") =>
+        |out| out.pure_2d,
+        "CLI project new did not report pure_2d true";
+    then_project_material_alu(ProjectLifecycle, "cli_r2.project_lifecycle") =>
+        |out| out.material_id == "aluminum-6061-t6",
+        "CLI project set-properties material mismatch: '{}'", out.material_id;
+    then_project_schema_version(ProjectLifecycle, "cli_r2.project_lifecycle")
+        obs: ["schema_version" => |o| o.schema_version.to_string()] =>
+        |out| out.schema_version >= 1,
+        "CLI project save schema_version < 1: {}", out.schema_version;
+    then_machine_swap_dry_run(MachineSwap, "cli_r2.machine_swap") =>
+        |out| out.dry_run_human_non_empty,
+        "CLI machine swap dry-run output was empty";
+    then_machine_swap_applied(MachineSwap, "cli_r2.machine_swap")
+        obs: ["target_machine_id" => |o| o.target_machine_id.clone()] =>
+        |out| out.target_machine_id == "generic",
+        "CLI machine swap target mismatch: '{}'", out.target_machine_id;
+    then_keepout_ko_box_1_present(KeepoutLifecycle, "cli_r2.keepout_lifecycle")
+        obs: ["keepout_id" => |o| o.created_keepout_id.clone()] =>
+        |out| out.created_keepout_id == "ko_box_1" && out.keepout_present,
+        "CLI keepout ko_box_1 missing after add: {out:?}";
+    then_keepout_applied_to_setup(KeepoutLifecycle, "cli_r2.keepout_lifecycle") =>
+        |out| !out.applied_setup_id.is_empty(),
+        "CLI keepout apply-to-setup missing setup_id";
+    then_keepout_ko_box_1_absent(KeepoutLifecycle, "cli_r2.keepout_lifecycle") =>
+        |out| out.removed_keepout_id == "ko_box_1" && out.keepout_absent,
+        "CLI keepout ko_box_1 still present after remove: {out:?}";
+    then_filtered_generate_passed(FilteredGenerateCl, "cli_r2.filtered_generate_cl") =>
+        |out| out.passed,
+        "CLI filtered generate did not report passed true";
+    then_advisor_strict_failed(AdvisorFix, "cli_r2.advisor_fix") =>
+        |out| out.strict_check_failed && out.strict_human_non_empty,
+        "CLI strict advisor check did not fail cleanly: {out:?}";
+    then_advisor_fix_applied(AdvisorFix, "cli_r2.advisor_fix")
+        obs: ["applied_fix_count" => |o| o.applied_fix_count.to_string()] =>
+        |out| out.applied_fix_count != 0,
+        "CLI advisor fix applied 0 fixes";
+    then_reach_positive_diameter(ReachAnalysis, "cli_r2.reach_analysis")
+        obs: ["tool_diameter_mm" => |o| format!("{:.2}", o.tool_diameter_mm)] =>
+        |out| out.tool_diameter_mm > 0.0 && out.oversized_tool_human_non_empty,
+        "CLI reach analysis diameter invalid: {out:?}";
+    then_verify_gcode_shapes_passed(VerifyGcodePositive, "cli_r2.verify_gcode_positive") =>
+        |out| out.bounds_passed && out.cyl_passed,
+        "CLI verify-gcode stock shapes failed: {out:?}";
+    then_validate_banner_passed(ValidatePhysicsPass, "cli_r2.validate_physics_pass") =>
+        |out| out.human_passed_banner && out.json_passed,
+        "CLI validate did not report PASSED: {out:?}";
+    then_carryover_build_banner(CarryoverBuild, "cli_r2.carryover_build") =>
+        |out| out.build_succeeded_banner,
+        "CLI build did not print Build SUCCEEDED";
+    then_reload_step_banner(ReloadStep, "cli_r2.reload_step") =>
+        |out| out.human_banner_present,
+        "CLI reload-step missing Associative STEP Reload banner";
+    then_bundle_packed_exists(BundleRoundTrip, "cli_r2.bundle_round_trip") =>
+        |out| out.pack_banner_present,
+        "CLI bundle pack did not produce chipz archive";
+    then_bundle_unpacked_setups(BundleRoundTrip, "cli_r2.bundle_round_trip")
+        obs: ["unpacked_setups" => |o| o.unpacked_setup_count.to_string()] =>
+        |out| out.unpack_banner_present && out.expected_setup_count != 0 && out.unpacked_setup_count == out.expected_setup_count,
+        "CLI bundle unpack setup count mismatch: {out:?}";
 }
 
-pub(super) fn then_sketch_construction_enabled(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SketchEdit(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.sketch_edit".to_string()));
-    };
-    ensure_step!(
-        out.construction_toggled,
-        "CLI sketch set-construction failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_sketch_entity_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SketchEdit(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.sketch_edit".to_string()));
-    };
-    world.record_observation("removed_entity_id", out.removed_entity_id.clone());
-    ensure_step!(
-        out.removed_entity_id == "e_rect_1" && out.entity_absent,
-        "CLI sketch remove-entity failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_sketch_extract(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SketchExtract(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.sketch_extract".to_string()));
-    };
-    world.record_observation(
-        "extracted_features",
-        out.extracted_feature_count.to_string(),
-    );
-    verify_r2_sketch_extract(&out)
-}
-
-pub(super) fn then_sketch_misaligned_nonzero(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SketchMisaligned(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.sketch_misaligned".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.exited_nonzero && out.human_failed,
-        "CLI misaligned sketch extract did not exit non-zero: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_sketch_misaligned_kind(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SketchMisaligned(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.sketch_misaligned".to_string(),
-        ));
-    };
-    world.record_observation("error_kind", out.error_kind.clone());
-    verify_r2_sketch_misaligned(&out)
-}
-
-pub(super) fn then_tools_project_contains_dovetail(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ToolsProjectEdit(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.tools_project_edit".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.added_tool_ids.iter().any(|id| id == "t_dove_r2"),
-        "CLI dovetail tool t_dove_r2 missing after add: {out:?}"
-    );
-    Ok(())
+define_r2_then_param! {
+    then_single_stock_mode(StockMode, "cli_r2.stock_mode", mode: CliStockMode)
+        obs: "stock_mode" => |r| r.mode.clone(),
+        => verify_r2_single_stock_mode;
+    then_single_transform_scope(TransformScope, "cli_r2.transform_scope", scope: CliTransformScope)
+        obs: "transform_scope" => |r| r.scope.clone(),
+        => verify_r2_single_transform_scope;
+    then_op_family_edited(OpStrategyFamily, "cli_r2.op_strategy_family", family: CliOpStrategyFamily)
+        obs: "op_id" => |o| o.op_id.clone(),
+        => verify_r2_op_family;
+    then_workholding_fixture_added(WorkholdingFixture, "cli_r2.workholding_fixture", fixture: WorkholdingFixtureKind)
+        obs: "fixture_id" => |o| o.fixture_id.clone(),
+        => verify_r2_workholding_fixture_added;
+    then_workholding_wizard(WorkholdingWizard, "cli_r2.workholding_wizard", wizard: WorkholdingWizardKind)
+        obs: "wizard" => |o| o.wizard.clone(),
+        => verify_r2_workholding_wizard;
+    then_profile_custom_listed(ProfileRoundTrip, "cli_r2.profile_round_trip", domain: CliProfileDomain)
+        obs: "profile_domain" => |o| o.domain.clone(),
+        => verify_r2_profile_listed;
+    then_inspect_single_format(InspectFormats, "cli_r2.inspect_formats", format: CliInspectFormatKind)
+        obs: "inspected_kind" => |o| o.inspected_kind.clone(),
+        => verify_r2_inspect_single_format;
 }
 
 pub(super) fn then_tools_project_edit_flat(
@@ -147,13 +308,7 @@ pub(super) fn then_tools_project_edit_flat(
 ) -> Result<(), StepError> {
     let expected_dia = args.var_num("dia")?;
     let expected_flutes = args.var_int("flutes")? as u32;
-    let Some(CliCommandCoverageOutcome::ToolsProjectEdit(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.tools_project_edit".to_string(),
-        ));
-    };
+    let out = require_r2_outcome!(world, ToolsProjectEdit, "cli_r2.tools_project_edit");
     world.record_observation("edited_tool_id", out.edited_tool_id.clone());
     world.record_observation(
         "persisted_diameter_mm",
@@ -164,13 +319,7 @@ pub(super) fn then_tools_project_edit_flat(
 }
 
 pub(super) fn then_tools_global_lists_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ToolsGlobalCrud(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.tools_global_crud".to_string(),
-        ));
-    };
+    let out = require_r2_outcome!(world, ToolsGlobalCrud, "cli_r2.tools_global_crud");
     ensure_step!(
         out.human_output_non_empty,
         "CLI global tool list returned empty output: {out:?}"
@@ -178,315 +327,21 @@ pub(super) fn then_tools_global_lists_cutter(world: &mut BddWorld) -> Result<(),
     verify_r2_tools_global_added(&out)
 }
 
-pub(super) fn then_tools_global_preferred(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ToolsGlobalCrud(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.tools_global_crud".to_string(),
-        ));
-    };
-    world.record_observation("preferred_count", out.preferred_count.to_string());
-    ensure_step!(
-        out.preferred_count != 0,
-        "CLI global preferred-only list reported 0 tools"
-    );
-    Ok(())
-}
-
-pub(super) fn then_tools_global_duplicated(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ToolsGlobalCrud(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.tools_global_crud".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.duplicate_succeeded && out.tool_listed,
-        "CLI global tool duplicate missing from library: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_tools_global_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ToolsGlobalCrud(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.tools_global_crud".to_string(),
-        ));
-    };
-    verify_r2_tools_global_removed(&out)
-}
-
-pub(super) fn then_preset_manual_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::PresetsCrud(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.presets_crud".to_string()));
-    };
-    ensure_step!(
-        out.manual_preset_id == "al_manual_sfm" && out.preset_present,
-        "CLI manual preset al_manual_sfm missing: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_preset_derived_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::PresetsCrud(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.presets_crud".to_string()));
-    };
-    ensure_step!(
-        out.derived_preset_id == "al_derived_ovr" && out.preset_present,
-        "CLI derived preset al_derived_ovr missing: {out:?}"
-    );
-    Ok(())
-}
-
 pub(super) fn then_preset_overwritten_rpm(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected_rpm = args.var_int("rpm")? as f64;
-    let Some(CliCommandCoverageOutcome::PresetsCrud(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.presets_crud".to_string()));
-    };
+    let out = require_r2_outcome!(world, PresetsCrud, "cli_r2.presets_crud");
     world.record_observation("persisted_rpm", format!("{:.1}", out.persisted_rpm));
     verify_r2_preset_overwritten_rpm(&out, expected_rpm)
-}
-
-pub(super) fn then_preset_deleted_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::PresetsCrud(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.presets_crud".to_string()));
-    };
-    world.record_observation("deleted_preset_id", out.deleted_preset_id.clone());
-    ensure_step!(
-        out.deleted_preset_id == "al_derived_ovr" && out.preset_absent,
-        "CLI deleted preset still present: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_calc_narrow_boosted(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::CalcThinning(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.calc_thinning".to_string()));
-    };
-    world.record_observation("narrow_multiplier", format!("{:.3}", out.narrow_multiplier));
-    ensure_step!(
-        out.narrow_rpm > 9000.0
-            && out.narrow_feed_mm_min > 800.0
-            && out.narrow_thinning_active
-            && out.narrow_multiplier > 1.05,
-        "CLI calc narrow chip thinning failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_calc_wide_unity(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::CalcThinning(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.calc_thinning".to_string()));
-    };
-    verify_r2_calc_thinning(&out)
-}
-
-pub(super) fn then_match_preset_human(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::MatchPreset(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.match_preset".to_string()));
-    };
-    ensure_step!(
-        out.human_match_non_empty,
-        "CLI match-preset returned empty human output"
-    );
-    Ok(())
-}
-
-pub(super) fn then_match_preset_resolved(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::MatchPreset(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.match_preset".to_string()));
-    };
-    verify_r2_match_preset(&out)
-}
-
-pub(super) fn then_fusion_import(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::FusionImport(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.fusion_import".to_string()));
-    };
-    world.record_observation("imported_tools", out.imported_tool_count.to_string());
-    verify_r2_fusion_import(&out)
-}
-
-pub(super) fn then_single_stock_mode(
-    world: &mut BddWorld,
-    mode: CliStockMode,
-) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::StockMode(rec)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.stock_mode".to_string()));
-    };
-    world.record_observation("stock_mode", rec.mode.clone());
-    verify_r2_single_stock_mode(&rec, mode)
-}
-
-pub(super) fn then_wcs_probed_pin(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::WcsPinAlign(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.wcs_pin_align".to_string()));
-    };
-    world.record_observation("setup_id", out.setup_id.clone());
-    ensure_step!(
-        !out.setup_id.is_empty() && out.probed_pin_datum_present,
-        "CLI WCS probed pin missing: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_wcs_alignment_persisted(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::WcsPinAlign(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.wcs_pin_align".to_string()));
-    };
-    verify_r2_wcs_pin_align(&out)
-}
-
-pub(super) fn then_carryover_linked(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::CarryoverLinkClear(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.carryover".to_string()));
-    };
-    verify_r2_carryover_linked(&out)
-}
-
-pub(super) fn then_carryover_cleared(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::CarryoverLinkClear(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.carryover".to_string()));
-    };
-    verify_r2_carryover_cleared(&out)
-}
-
-pub(super) fn then_rotary_indexed_enabled(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::RotaryPostBodies(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.rotary_post_bodies".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.rotary_indexed_enabled,
-        "setup 0 did not persist indexed rotary kinematics"
-    );
-    Ok(())
-}
-
-pub(super) fn then_rotary_disabled(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::RotaryPostBodies(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.rotary_post_bodies".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.rotary_disabled,
-        "setup 0 did not disable rotary kinematics"
-    );
-    Ok(())
-}
-
-pub(super) fn then_setup_post_grbl(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::RotaryPostBodies(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.rotary_post_bodies".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.set_post_human_and_json_ok,
-        "setup 0 did not persist post profile grbl"
-    );
-    Ok(())
-}
-
-pub(super) fn then_target_bodies_restricted(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::RotaryPostBodies(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.rotary_post_bodies".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.target_bodies_restricted_to_0,
-        "setup 0 did not restrict target bodies to index 0"
-    );
-    Ok(())
-}
-
-pub(super) fn then_target_bodies_empty(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::RotaryPostBodies(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.rotary_post_bodies".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.target_bodies_empty,
-        "setup 0 did not clear target body restrictions"
-    );
-    Ok(())
-}
-
-pub(super) fn then_single_transform_scope(
-    world: &mut BddWorld,
-    scope: CliTransformScope,
-) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::TransformScope(rec)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.transform_scope".to_string(),
-        ));
-    };
-    world.record_observation("transform_scope", rec.scope.clone());
-    verify_r2_single_transform_scope(&rec, scope)
 }
 
 pub(super) fn then_op_family_added(
     world: &mut BddWorld,
     family: CliOpStrategyFamily,
 ) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::OpStrategyFamily(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.op_strategy_family".to_string(),
-        ));
-    };
+    let out = require_r2_outcome!(world, OpStrategyFamily, "cli_r2.op_strategy_family");
     world.record_observation("op_id", out.op_id.clone());
     ensure_step!(
         out.family == family.as_str() && out.strategy_added && !out.op_id.is_empty(),
@@ -496,118 +351,8 @@ pub(super) fn then_op_family_added(
     Ok(())
 }
 
-pub(super) fn then_op_family_edited(
-    world: &mut BddWorld,
-    family: CliOpStrategyFamily,
-) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::OpStrategyFamily(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.op_strategy_family".to_string(),
-        ));
-    };
-    world.record_observation("op_id", out.op_id.clone());
-    verify_r2_op_family(&out, family)
-}
-
-pub(super) fn then_op_select_exits_zero(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::OpSelectBind(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.op_select".to_string()));
-    };
-    ensure_step!(
-        out.cad_selection_succeeded && out.sketch_selection_succeeded,
-        "CLI op select outputs failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_op_select_persisted(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::OpSelectBind(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.op_select".to_string()));
-    };
-    verify_r2_op_select(&out)
-}
-
-pub(super) fn then_op_suppressed_in_setup0(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::OpLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.op_lifecycle".to_string()));
-    };
-    ensure_step!(
-        out.suppress_succeeded && out.op_suppressed_in_project,
-        "CLI op suppress failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_op_duplicated_in_setup0(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::OpLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.op_lifecycle".to_string()));
-    };
-    ensure_step!(
-        out.duplicate_succeeded && out.dup_present_in_project,
-        "CLI op duplicate failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_op_reordered_first_in_setup0(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::OpLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.op_lifecycle".to_string()));
-    };
-    ensure_step!(
-        out.reorder_succeeded && out.op_first_in_project,
-        "CLI op reorder failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_op_removed_from_setup0(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::OpLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.op_lifecycle".to_string()));
-    };
-    ensure_step!(
-        out.remove_succeeded && out.duplicate_removed_in_project,
-        "CLI op remove failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_workholding_fixture_added(
-    world: &mut BddWorld,
-    fixture: WorkholdingFixtureKind,
-) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::WorkholdingFixture(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.workholding_fixture".to_string(),
-        ));
-    };
-    world.record_observation("fixture_id", out.fixture_id.clone());
-    verify_r2_workholding_fixture_added(&out, fixture)
-}
-
 pub(super) fn then_workholding_fixture_list_empty(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::WorkholdingFixture(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.workholding_fixture".to_string(),
-        ));
-    };
+    let out = require_r2_outcome!(world, WorkholdingFixture, "cli_r2.workholding_fixture");
     world.record_observation("removed_fixture_id", out.removed_id.clone());
     ensure_step!(
         out.removed_id == out.fixture_id,
@@ -617,134 +362,12 @@ pub(super) fn then_workholding_fixture_list_empty(world: &mut BddWorld) -> Resul
     verify_r2_workholding_fixture_removed(&out, kind)
 }
 
-pub(super) fn then_workholding_plate(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::WorkholdingPlate(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.workholding_plate".to_string(),
-        ));
-    };
-    world.record_observation("plate_fixture_id", out.fixture_id.clone());
-    verify_r2_workholding_plate(&out)
-}
-
-pub(super) fn then_workholding_wizard(
-    world: &mut BddWorld,
-    wizard: WorkholdingWizardKind,
-) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::WorkholdingWizard(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.workholding_wizard".to_string(),
-        ));
-    };
-    world.record_observation("wizard", out.wizard.clone());
-    verify_r2_workholding_wizard(&out, wizard)
-}
-
-pub(super) fn then_project_pure_2d(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ProjectLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.project_lifecycle".to_string(),
-        ));
-    };
-    ensure_step!(out.pure_2d, "CLI project new did not report pure_2d true");
-    Ok(())
-}
-
-pub(super) fn then_project_material_alu(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ProjectLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.project_lifecycle".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.material_id == "aluminum-6061-t6",
-        "CLI project set-properties material mismatch: '{}'",
-        out.material_id
-    );
-    Ok(())
-}
-
-pub(super) fn then_project_schema_version(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ProjectLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.project_lifecycle".to_string(),
-        ));
-    };
-    world.record_observation("schema_version", out.schema_version.to_string());
-    ensure_step!(
-        out.schema_version >= 1,
-        "CLI project save schema_version < 1: {}",
-        out.schema_version
-    );
-    Ok(())
-}
-
-pub(super) fn then_machine_swap_dry_run(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::MachineSwap(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.machine_swap".to_string()));
-    };
-    ensure_step!(
-        out.dry_run_human_non_empty,
-        "CLI machine swap dry-run output was empty"
-    );
-    Ok(())
-}
-
-pub(super) fn then_machine_swap_applied(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::MachineSwap(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.machine_swap".to_string()));
-    };
-    world.record_observation("target_machine_id", out.target_machine_id.clone());
-    ensure_step!(
-        out.target_machine_id == "generic",
-        "CLI machine swap target mismatch: '{}'",
-        out.target_machine_id
-    );
-    Ok(())
-}
-
-pub(super) fn then_keepout_ko_box_1_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::KeepoutLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.keepout_lifecycle".to_string(),
-        ));
-    };
-    world.record_observation("keepout_id", out.created_keepout_id.clone());
-    ensure_step!(
-        out.created_keepout_id == "ko_box_1" && out.keepout_present,
-        "CLI keepout ko_box_1 missing after add: {out:?}"
-    );
-    Ok(())
-}
-
 pub(super) fn then_keepout_ko_box_1_clearance(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
     let expected_radial = args.var_num("radial")?;
-    let Some(CliCommandCoverageOutcome::KeepoutLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.keepout_lifecycle".to_string(),
-        ));
-    };
+    let out = require_r2_outcome!(world, KeepoutLifecycle, "cli_r2.keepout_lifecycle");
     world.record_observation(
         "radial_clearance_mm",
         format!("{:.3}", out.radial_clearance_mm),
@@ -752,62 +375,11 @@ pub(super) fn then_keepout_ko_box_1_clearance(
     verify_r2_keepout_clearance(&out, expected_radial)
 }
 
-pub(super) fn then_keepout_applied_to_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::KeepoutLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.keepout_lifecycle".to_string(),
-        ));
-    };
-    ensure_step!(
-        !out.applied_setup_id.is_empty(),
-        "CLI keepout apply-to-setup missing setup_id"
-    );
-    Ok(())
-}
-
-pub(super) fn then_keepout_ko_box_1_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::KeepoutLifecycle(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.keepout_lifecycle".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.removed_keepout_id == "ko_box_1" && out.keepout_absent,
-        "CLI keepout ko_box_1 still present after remove: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_profile_custom_listed(
-    world: &mut BddWorld,
-    domain: CliProfileDomain,
-) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ProfileRoundTrip(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.profile_round_trip".to_string(),
-        ));
-    };
-    world.record_observation("profile_domain", out.domain.clone());
-    verify_r2_profile_listed(&out, domain)
-}
-
 pub(super) fn then_profile_custom_edited(
     world: &mut BddWorld,
     domain: CliProfileDomain,
 ) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ProfileRoundTrip(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.profile_round_trip".to_string(),
-        ));
-    };
+    let out = require_r2_outcome!(world, ProfileRoundTrip, "cli_r2.profile_round_trip");
     ensure_step!(
         out.domain == domain.as_str() && out.edit_action == "edit",
         "CLI custom '{}' profile edit failed: {out:?}",
@@ -820,13 +392,7 @@ pub(super) fn then_profile_custom_exported(
     world: &mut BddWorld,
     domain: CliProfileDomain,
 ) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ProfileRoundTrip(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.profile_round_trip".to_string(),
-        ));
-    };
+    let out = require_r2_outcome!(world, ProfileRoundTrip, "cli_r2.profile_round_trip");
     ensure_step!(
         out.domain == domain.as_str() && out.export_action == "export" && out.exported_file_exists,
         "CLI custom '{}' profile export failed: {out:?}",
@@ -839,13 +405,7 @@ pub(super) fn then_profile_custom_absent(
     world: &mut BddWorld,
     domain: CliProfileDomain,
 ) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ProfileRoundTrip(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.profile_round_trip".to_string(),
-        ));
-    };
+    let out = require_r2_outcome!(world, ProfileRoundTrip, "cli_r2.profile_round_trip");
     ensure_step!(
         out.delete_action == "delete",
         "CLI custom '{}' profile delete action mismatch: {out:?}",
@@ -858,311 +418,11 @@ pub(super) fn then_profile_builtin_single_reject(
     world: &mut BddWorld,
     domain: CliProfileDomain,
 ) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ProfileBuiltinReject(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.profile_builtin_reject".to_string(),
-        ));
-    };
+    let out = require_r2_outcome!(world, ProfileBuiltinReject, "cli_r2.profile_builtin_reject");
     ensure_step!(
-        out.domain == domain.as_str() && !(!out.edit_rejected && !out.delete_rejected),
+        out.domain == domain.as_str() && (out.edit_rejected || out.delete_rejected),
         "CLI built-in '{}' profile mutation was not rejected: {out:?}",
         domain.as_str()
-    );
-    Ok(())
-}
-
-pub(super) fn then_filtered_generate_passed(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::FilteredGenerateCl(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.filtered_generate_cl".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.passed,
-        "CLI filtered generate did not report passed true"
-    );
-    Ok(())
-}
-
-pub(super) fn then_filtered_generate_cl_bundle(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::FilteredGenerateCl(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.filtered_generate_cl".to_string(),
-        ));
-    };
-    world.record_observation("cl_operation_count", out.cl_operation_count.to_string());
-    verify_r2_filtered_generate_cl(&out)
-}
-
-pub(super) fn then_inspect_single_format(
-    world: &mut BddWorld,
-    format: CliInspectFormatKind,
-) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::InspectFormats(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.inspect_formats".to_string(),
-        ));
-    };
-    world.record_observation("inspected_kind", out.inspected_kind.clone());
-    verify_r2_inspect_single_format(&out, format)
-}
-
-pub(super) fn then_advisor_strict_failed(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::AdvisorFix(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.advisor_fix".to_string()));
-    };
-    ensure_step!(
-        out.strict_check_failed && out.strict_human_non_empty,
-        "CLI strict advisor check did not fail cleanly: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_advisor_fix_applied(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::AdvisorFix(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.advisor_fix".to_string()));
-    };
-    world.record_observation("applied_fix_count", out.applied_fix_count.to_string());
-    ensure_step!(
-        out.applied_fix_count != 0,
-        "CLI advisor fix applied 0 fixes"
-    );
-    Ok(())
-}
-
-pub(super) fn then_reach_positive_diameter(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ReachAnalysis(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.reach_analysis".to_string()));
-    };
-    world.record_observation("tool_diameter_mm", format!("{:.2}", out.tool_diameter_mm));
-    ensure_step!(
-        out.tool_diameter_mm > 0.0 && out.oversized_tool_human_non_empty,
-        "CLI reach analysis diameter invalid: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_reach_setup_id(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ReachAnalysis(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.reach_analysis".to_string()));
-    };
-    verify_r2_reach(&out)
-}
-
-pub(super) fn then_verify_gcode_shapes_passed(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::VerifyGcodePositive(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.verify_gcode_positive".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.bounds_passed && out.cyl_passed,
-        "CLI verify-gcode stock shapes failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_gcode_stl_exported(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::VerifyGcodePositive(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.verify_gcode_positive".to_string(),
-        ));
-    };
-    verify_r2_verify_gcode_positive(&out)
-}
-
-pub(super) fn then_verify_gcode_crash(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::VerifyGcodeCrash(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.verify_gcode_crash".to_string(),
-        ));
-    };
-    verify_r2_verify_gcode_crash(&out)
-}
-
-pub(super) fn then_validate_banner_passed(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ValidatePhysicsPass(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.validate_physics_pass".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.human_passed_banner && out.json_passed,
-        "CLI validate did not report PASSED: {out:?}"
-    );
-    Ok(())
-}
-
-pub(super) fn then_validate_physics_json(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ValidatePhysicsPass(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.validate_physics_pass".to_string(),
-        ));
-    };
-    verify_r2_validate_pass(&out)
-}
-
-pub(super) fn then_simulate_tridexel_probes(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SimulateMetrology(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.simulate_metrology".to_string(),
-        ));
-    };
-    world.record_observation("tridexel_ray_hits", out.tridexel_ray_hits.to_string());
-    verify_r2_sim_tridexel_probes(&out)
-}
-
-pub(super) fn then_simulate_heightmap_probes(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SimulateMetrology(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.simulate_metrology".to_string(),
-        ));
-    };
-    world.record_observation("heightmap_ray_hits", out.heightmap_ray_hits.to_string());
-    verify_r2_sim_heightmap_probes(&out)
-}
-
-pub(super) fn then_simulate_smooth_preview(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SimulateMetrology(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.simulate_metrology".to_string(),
-        ));
-    };
-    verify_r2_sim_smooth_preview(&out)
-}
-
-pub(super) fn then_simulate_surface_finish(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SimulateMetrology(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.simulate_metrology".to_string(),
-        ));
-    };
-    verify_r2_sim_surface_finish(&out)
-}
-
-pub(super) fn then_simulate_stock_stl(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::SimulateMetrology(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.simulate_metrology".to_string(),
-        ));
-    };
-    verify_r2_sim_stock_stl(&out)
-}
-
-pub(super) fn then_carryover_build_banner(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::CarryoverBuild(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.carryover_build".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.build_succeeded_banner,
-        "CLI build did not print Build SUCCEEDED"
-    );
-    Ok(())
-}
-
-pub(super) fn then_carryover_build_files(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::CarryoverBuild(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.carryover_build".to_string(),
-        ));
-    };
-    world.record_observation("summary_file_count", out.summary_file_count.to_string());
-    verify_r2_carryover_build(&out)
-}
-
-pub(super) fn then_reload_step_banner(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ReloadStep(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.reload_step".to_string()));
-    };
-    ensure_step!(
-        out.human_banner_present,
-        "CLI reload-step missing Associative STEP Reload banner"
-    );
-    Ok(())
-}
-
-pub(super) fn then_reload_step_json(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::ReloadStep(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState("cli_r2.reload_step".to_string()));
-    };
-    verify_r2_reload_step(&out)
-}
-
-pub(super) fn then_bundle_packed_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::BundleRoundTrip(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.bundle_round_trip".to_string(),
-        ));
-    };
-    ensure_step!(
-        out.pack_banner_present,
-        "CLI bundle pack did not produce chipz archive"
-    );
-    Ok(())
-}
-
-pub(super) fn then_bundle_unpacked_setups(world: &mut BddWorld) -> Result<(), StepError> {
-    let Some(CliCommandCoverageOutcome::BundleRoundTrip(out)) =
-        world.cli_command_coverage.last_outcome.clone()
-    else {
-        return Err(StepError::MissingState(
-            "cli_r2.bundle_round_trip".to_string(),
-        ));
-    };
-    world.record_observation("unpacked_setups", out.unpacked_setup_count.to_string());
-    ensure_step!(
-        out.unpack_banner_present
-            && out.expected_setup_count != 0
-            && out.unpacked_setup_count == out.expected_setup_count,
-        "CLI bundle unpack setup count mismatch: {out:?}"
     );
     Ok(())
 }

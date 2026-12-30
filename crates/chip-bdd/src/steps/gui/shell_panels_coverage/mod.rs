@@ -2,9 +2,10 @@
 //! - `behavior/gui/app_shell_menus_and_picking.feature` (`shell_picking`)
 //! - `behavior/gui/workholding_wizards_and_sketch_editor.feature` (`wizards_sketch`)
 //! - `behavior/gui/settings_machine_gcode_and_simulation_ui.feature` (`settings_sim_vp`)
+//! - `behavior/gui/desktop_toolbar_overlays_and_panels_p45.feature` (`toolbar_and_viewport_steps`)
 //!
 //! 100% routed through `world.driver.gui_shell_panels_execute(...)` with zero direct GUI state mutations,
-//! zero secondary app creation, and strict the reusable step-library rule public verifiers for every `Then` step.
+//! zero secondary app creation, and public read-only verifiers for every `Then` step.
 
 pub mod settings_sim_vp;
 pub mod shell_picking;
@@ -65,13 +66,49 @@ pub(super) fn register(reg: &mut StepRegistry) {
     toolbar_and_viewport_steps::register(reg);
 }
 
+/// Executes a `GuiShellPanelsRequest` through the active driver and stores the returned
+/// capture into the matching [`ShellPanelsR4State`] slot.
 pub(super) fn dispatch_r4(
     world: &mut BddWorld,
     req: GuiShellPanelsRequest,
-) -> Result<GuiShellPanelsOutcome, StepError> {
+) -> Result<(), StepError> {
     let ctx = require_state!(world.gui_state.app_ctx.clone());
     let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     let out = world.driver.gui_shell_panels_execute(app, &ctx, req)?;
     world.mark_driver_exercised();
-    Ok(out)
+    let st = &mut world.gui_state.shell_panels_r4;
+    match out {
+        GuiShellPanelsOutcome::MenusAndCommands(c) => st.menus_commands = Some(c),
+        GuiShellPanelsOutcome::DockPanesAndDiagnostics(c) => st.dock_panes = Some(c),
+        GuiShellPanelsOutcome::AsyncLoaderAndErrors(c) => st.async_loader = Some(c),
+        GuiShellPanelsOutcome::ViewportPickingAndGizmos(c) => st.viewport_picking = Some(c),
+        GuiShellPanelsOutcome::ExtendedMcpControls(c) => st.extended_mcp = Some(c),
+        GuiShellPanelsOutcome::WelcomeAndSampleGallery(c) => st.welcome_gallery = Some(c),
+        GuiShellPanelsOutcome::WorkholdingWizard(c) => st.workholding_wizard = Some(c),
+        GuiShellPanelsOutcome::SketchEditorAllEntities(c) => st.sketch_editor = Some(c),
+        GuiShellPanelsOutcome::ImportModalsPreview(c) => st.import_modals = Some(c),
+        GuiShellPanelsOutcome::SettingsAllSections(c) => st.settings = Some(c),
+        GuiShellPanelsOutcome::MachineManagerCrud(c) => st.machine_manager = Some(c),
+        GuiShellPanelsOutcome::GcodePreviewAndSafetyGates(c) => st.gcode_preview = Some(c),
+        GuiShellPanelsOutcome::SimulationUiControls(c) => st.simulation_ui = Some(c),
+        GuiShellPanelsOutcome::SimHeatmapVisual(c) => st.sim_heatmap = Some(c),
+        GuiShellPanelsOutcome::ViewportExtendedModes(c) => st.viewport_extended = Some(c),
+        GuiShellPanelsOutcome::M8ToolbarAndSampleLoaders(c) => st.m8_toolbar_samples = Some(c),
+        GuiShellPanelsOutcome::M8ViewportRotaryGpuCuttersMeasure(c) => {
+            st.m8_viewport_overlays = Some(c);
+        }
+        GuiShellPanelsOutcome::M8SpecialtyInspectorCards(c) => st.m8_specialty_cards = Some(c),
+        GuiShellPanelsOutcome::M8BrowserModelsAndTools(c) => st.m8_browser_sections = Some(c),
+        GuiShellPanelsOutcome::M8SettingsMcpPropsPostTabs(c) => {
+            st.m8_settings_props_post = Some(c);
+        }
+        GuiShellPanelsOutcome::M8BackplotStockModesAndGcode(c) => st.m8_backplot_gcode = Some(c),
+        GuiShellPanelsOutcome::M8BridgeFocusAndJobs(c) => st.m8_bridge_focus_jobs = Some(c),
+        GuiShellPanelsOutcome::M8PickingOrientation(c) => st.m8_picking_orientation = Some(c),
+        GuiShellPanelsOutcome::M8CommandPaletteStatusDiagnostics(c) => {
+            st.m8_palette_status_diag = Some(c);
+        }
+        GuiShellPanelsOutcome::M8WizardsVectorOptions(c) => st.m8_wizards_vector = Some(c),
+    }
+    Ok(())
 }

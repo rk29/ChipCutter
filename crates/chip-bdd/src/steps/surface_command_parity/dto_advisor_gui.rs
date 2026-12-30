@@ -11,14 +11,15 @@ use chip_project::{
     },
 };
 
+use super::dispatch_p60;
 use crate::{
     builders::geometry::build_block_step_and_doc_named,
     driver::surface_command_parity_types::{
-        AdvisorFixScopeObs, CanonicalDtoObs, DesktopSafetyGateObs, SurfaceCommandParityOutcome,
-        SurfaceCommandParityRequest,
+        AdvisorFixScopeObs, CanonicalDtoObs, DesktopSafetyGateObs,
+        SurfaceCommandParityRequest as Req,
     },
     registry::{StepError, StepRegistry},
-    steps::params::{AdvisorFixScope, CanonicalDtoReportKind},
+    steps::params::CanonicalDtoReportKind,
     template::StepArgs,
     world::BddWorld,
 };
@@ -30,54 +31,72 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_template(
         "I run machinability auto-fix with {scope:AdvisorFixScope} scope",
-        when_run_advisor_fix_scope,
+        |w: &mut BddWorld, args: &StepArgs| {
+            dispatch_p60(
+                w,
+                Req::RunAdvisorFixScope {
+                    scope: args.param("scope")?,
+                },
+            )
+        },
     );
     reg.then(
         "the advisor auto-fix report applies 0 fixes",
-        then_advisor_fix_applied_zero,
+        then_slot!(surface_command_parity.advisor_obs => verify_advisor_fix_applied_zero),
     );
     reg.then(
         "the advisor auto-fix report records remaining warning findings",
-        then_advisor_fix_has_remaining_warnings,
+        then_slot!(surface_command_parity.advisor_obs => verify_advisor_fix_has_remaining_warnings),
     );
     reg.then(
         "the advisor auto-fix report applies at least 1 fix",
-        then_advisor_fix_applied_at_least_one,
+        then_slot!(surface_command_parity.advisor_obs => verify_advisor_fix_applied_at_least_one),
     );
 
     reg.when_template(
         "I emit canonical {report:CanonicalDtoReportKind} JSON output on the active surface",
-        when_emit_canonical_dto,
+        |w: &mut BddWorld, args: &StepArgs| {
+            dispatch_p60(
+                w,
+                Req::EmitCanonicalDto {
+                    kind: args.param("report")?,
+                },
+            )
+        },
     );
     reg.then_template(
         "the emitted {report:CanonicalDtoReportKind} JSON deserializes into the canonical report schema",
-        then_canonical_dto_deserializes,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let obs = require_state!(w.surface_command_parity.dto_obs.as_ref(), "p60 dto_obs");
+            verify_canonical_dto_deserializes(obs, args.param("report")?)
+        },
     );
 
     reg.given(
         "a standalone G-code program containing a rapid plunge into stock",
-        given_standalone_gcode_plunge,
+        |w| {
+            w.install_project(chip_project::ProjectDocument::new("Standalone Backplot"));
+            Ok(())
+        },
     );
-    reg.when(
-        "I run desktop G-code backplot simulation",
-        when_desktop_backplot_sim,
-    );
+    reg.when("I run desktop G-code backplot simulation", |w| {
+        dispatch_p60(w, Req::DesktopBackplotPlungeCollision)
+    });
     reg.then(
         "the desktop backplot report tallies at least 1 simulation error diagnostic",
-        then_desktop_backplot_has_sim_error,
+        then_slot!(surface_command_parity.gui_gate_obs => verify_desktop_backplot_has_sim_error),
     );
 
     reg.given(
         "a multi-part desktop project exceeding the active machine travel envelope",
         given_multipart_exceeding_machine_travel,
     );
-    reg.when(
-        "I trigger desktop Validate Project Invariants",
-        when_desktop_validate_invariants,
-    );
+    reg.when("I trigger desktop Validate Project Invariants", |w| {
+        dispatch_p60(w, Req::DesktopValidateMultiPartTravel)
+    });
     reg.then(
         "desktop project validation reports a machine travel limit diagnostic",
-        then_desktop_validation_reports_travel_limit,
+        then_slot!(surface_command_parity.gui_gate_obs => verify_desktop_validation_reports_travel_limit),
     );
 
     reg.given(
@@ -86,11 +105,11 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I attempt desktop Export All Setups without safety override",
-        when_desktop_batch_export_without_override,
+        |w| dispatch_p60(w, Req::DesktopBatchExportCriticalBlocked),
     );
     reg.then(
         "desktop batch export is blocked by the simulation safety gate",
-        then_desktop_batch_export_blocked,
+        then_slot!(surface_command_parity.gui_gate_obs => verify_desktop_batch_export_blocked),
     );
 
     reg.given(
@@ -99,192 +118,34 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I request desktop Export All Setups with unverified-export override confirmed",
-        when_desktop_batch_export_unverified_override,
+        |w| dispatch_p60(w, Req::DesktopBatchExportUnverifiedOverride),
     );
     reg.then(
         "desktop batch export emits G-code files after recording the unverified warning",
-        then_desktop_batch_export_emitted_with_warning,
+        then_slot!(surface_command_parity.gui_gate_obs => verify_desktop_batch_export_emitted_with_warning),
     );
 }
 
-fn given_pocket_op_with_warning_only_findings(world: &mut BddWorld) -> Result<(), StepError> {
-    // Ensure a clean tool with both Aluminum 6061 and Machinable Wax presets so switching
-    // workpiece material without `--apply-presets` yields a deterministic Warning-only
-    // preset-mismatch finding (0 Critical, >= 1 fixable Warning).
-    let starter = chip_tools::default_starter_tool_library();
-    let mut tool = starter.tools[0].clone();
-    tool.id = chip_tools::ToolId("t_warn_preset".to_string());
-    tool.tool_number = 1;
-    let al_preset_id = tool
-        .presets
-        .iter()
-        .find(|p| p.material_id.as_deref() == Some("aluminum-6061"))
-        .map(|p| p.id.clone())
-        .unwrap_or_else(|| {
-            let mut p = tool.presets[0].clone();
-            p.id = "al_6061_warn".to_string();
-            p.name = "Al 6061".to_string();
-            p.material_id = Some("aluminum-6061".to_string());
-            tool.presets.push(p);
-            "al_6061_warn".to_string()
-        });
-    if !tool
-        .presets
-        .iter()
-        .any(|p| p.material_id.as_deref() == Some("machinable-wax"))
-    {
-        let mut wax = tool.presets[0].clone();
-        wax.id = "wax_warn".to_string();
-        wax.name = "Machinable Wax".to_string();
-        wax.material_id = Some("machinable-wax".to_string());
-        tool.presets.push(wax);
-    }
-    let setup_id = world
-        .project_doc()
-        .and_then(|d| d.setups.first())
-        .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
-    let mut sk = chip_sketch::SketchLayer::new("sk_adv_warn", "Advisor Warn Sketch", setup_id);
-    sk.entities.push(chip_sketch::SketchEntityEntry {
-        id: "r_warn".to_string(),
-        name: "Pocket Rect".to_string(),
-        sub_layer: None,
-        is_construction: false,
-        entity: chip_sketch::SketchEntity::Rectangle {
-            anchor: chip_sketch::RectAnchorMode::Center,
-            x: ParamLength::from_mm(0.0),
-            y: ParamLength::from_mm(0.0),
-            width: ParamLength::from_mm(24.0),
-            height: ParamLength::from_mm(16.0),
-            corner_radius: ParamLength::from_mm(0.0),
-            rotation_deg: 0.0,
-        },
-    });
-    sk.rebuild_regions(None);
-    world.execute_project_command(ProjectCommand::AddSketch {
-        sketch: Box::new(sk),
-        initial_transform: None,
-        undo_label: None,
-    })?;
-    world.execute_project_command(ProjectCommand::AddOperation {
-        setup_idx: 0,
-        kind: OperationKind::Pocket2D,
-        adaptive_2d: false,
-        name: Some("Preset Mismatch Warning Pocket".to_string()),
-        tool_id: None,
-        tool_library: None,
-        explicit_id: Some("op_warn".to_string()),
-    })?;
-    world.execute_project_command(ProjectCommand::AssignOperationTool {
-        setup_idx: 0,
-        op_idx: 0,
-        tool,
-        preset_id: Some(al_preset_id),
-        clear_feed_overrides: true,
-    })?;
-    let mut op = world
-        .project_doc()
-        .ok_or_else(|| StepError::MissingState("project".into()))?
-        .setups[0]
-        .operations[0]
-        .clone();
-    op.selections = vec![chip_cam::GeometrySelectionItem::SketchEntity {
-        sketch_id: "sk_adv_warn".to_string(),
-        entity_id: "r_warn".to_string(),
-        reverse: false,
-        side_flip: false,
-    }];
-    op.heights.top = chip_cam::HeightSpec::new(chip_cam::HeightReference::StockTop, 0.0);
-    op.heights.bottom = chip_cam::HeightSpec::new(chip_cam::HeightReference::StockTop, -2.0);
-    op.passes.max_stepdown = ParamLength::from_mm(1.0);
-    world.execute_project_command(ProjectCommand::UpdateOperationConfig {
-        setup_idx: 0,
-        op_idx: 0,
-        operation: Box::new(op),
-        undo_label: None,
-        embed_tools: Vec::new(),
-    })?;
-    // Switch workpiece material without `--apply-presets` so the op holds a Warning-only mismatch.
-    world.execute_project_command(
-        ProjectCommand::update_project_properties()
-            .with_workpiece_material(chip_tools::ProjectMaterialSelection::builtin(
-                "machinable-wax",
-            ))
-            .with_apply_matching_presets(false)
-            .build(),
-    )?;
-    Ok(())
-}
-
-fn when_run_advisor_fix_scope(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let scope: AdvisorFixScope = args.param("scope")?;
-    let out =
-        world.dispatch_surface_command_parity(SurfaceCommandParityRequest::RunAdvisorFixScope {
-            scope,
-        })?;
-    if let SurfaceCommandParityOutcome::AdvisorFixScope(obs) = out {
-        world.surface_command_parity.advisor_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_advisor_fix_applied_zero(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.advisor_obs.as_ref());
-    verify_advisor_fix_applied_zero(obs)
-}
-
-pub(crate) fn verify_advisor_fix_applied_zero(obs: &AdvisorFixScopeObs) -> Result<(), StepError> {
-    ensure_step!(
+define_capture_verifiers! {
+    pub(crate) fn verify_advisor_fix_applied_zero(obs: &AdvisorFixScopeObs) =>
         obs.applied_count == 0,
-        "expected 0 applied fixes in critical-only mode, got {}",
-        obs.applied_count
-    );
-    Ok(())
-}
-
-fn then_advisor_fix_has_remaining_warnings(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.advisor_obs.as_ref());
-    verify_advisor_fix_has_remaining_warnings(obs)
-}
-
-pub(crate) fn verify_advisor_fix_has_remaining_warnings(
-    obs: &AdvisorFixScopeObs,
-) -> Result<(), StepError> {
-    ensure_step!(
+        "expected 0 applied fixes in critical-only mode, got {}", obs.applied_count;
+    pub(crate) fn verify_advisor_fix_has_remaining_warnings(obs: &AdvisorFixScopeObs) =>
         obs.remaining_warning_count != 0,
-        "expected >= 1 remaining warning finding after critical-only auto-fix"
-    );
-    Ok(())
-}
-
-fn then_advisor_fix_applied_at_least_one(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.advisor_obs.as_ref());
-    verify_advisor_fix_applied_at_least_one(obs)
-}
-
-pub(crate) fn verify_advisor_fix_applied_at_least_one(
-    obs: &AdvisorFixScopeObs,
-) -> Result<(), StepError> {
-    ensure_step!(
+        "expected >= 1 remaining warning finding after critical-only auto-fix";
+    pub(crate) fn verify_advisor_fix_applied_at_least_one(obs: &AdvisorFixScopeObs) =>
         obs.applied_count != 0,
-        "expected >= 1 applied fix in all-severities mode, got 0"
-    );
-    Ok(())
-}
-
-fn when_emit_canonical_dto(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let kind: CanonicalDtoReportKind = args.param("report")?;
-    let out = world
-        .dispatch_surface_command_parity(SurfaceCommandParityRequest::EmitCanonicalDto { kind })?;
-    if let SurfaceCommandParityOutcome::CanonicalDto(obs) = out {
-        world.surface_command_parity.dto_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_canonical_dto_deserializes(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let kind: CanonicalDtoReportKind = args.param("report")?;
-    let obs = require_state!(world.surface_command_parity.dto_obs.as_ref(), "p60 dto_obs");
-    verify_canonical_dto_deserializes(obs, kind)
+        "expected >= 1 applied fix in all-severities mode, got 0";
+    pub(crate) fn verify_desktop_backplot_has_sim_error(obs: &DesktopSafetyGateObs) =>
+        obs.backplot_sim_error_count != 0,
+        "expected >= 1 desktop backplot sim_error diagnostic, got 0";
+    pub(crate) fn verify_desktop_batch_export_blocked(obs: &DesktopSafetyGateObs) =>
+        obs.export_blocked,
+        "expected desktop Export All Setups to be blocked by critical simulation error";
+    pub(crate) fn verify_desktop_batch_export_emitted_with_warning(obs: &DesktopSafetyGateObs) =>
+        obs.export_unverified_warning_recorded && obs.exported_file_count != 0,
+        "expected unverified warning recorded and >= 1 exported file, got warned={} files={}",
+        obs.export_unverified_warning_recorded, obs.exported_file_count;
 }
 
 pub(crate) fn verify_canonical_dto_deserializes(
@@ -330,10 +191,9 @@ pub(crate) fn verify_canonical_dto_deserializes(
             let dto: VerifyGcodeReportJson = serde_json::from_str(&obs.raw_json)
                 .map_err(|e| StepError::Assertion(format!("invalid VerifyGcodeReportJson: {e}")))?;
             ensure_step!(
-                !(dto
-                    .backend
+                dto.backend
                     .as_ref()
-                    .is_none_or(|b| b.adapter_name.trim().is_empty())),
+                    .is_some_and(|b| !b.adapter_name.trim().is_empty()),
                 "empty VerifyGcodeReportJson.backend.adapter_name"
             );
         }
@@ -351,33 +211,114 @@ pub(crate) fn verify_canonical_dto_deserializes(
     Ok(())
 }
 
-fn given_standalone_gcode_plunge(world: &mut BddWorld) -> Result<(), StepError> {
-    world.install_project(chip_project::ProjectDocument::new("Standalone Backplot"));
-    Ok(())
-}
-
-fn when_desktop_backplot_sim(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::DesktopBackplotPlungeCollision,
-    )?;
-    if let SurfaceCommandParityOutcome::DesktopSafetyGate(obs) = out {
-        world.surface_command_parity.gui_gate_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_desktop_backplot_has_sim_error(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.gui_gate_obs.as_ref());
-    verify_desktop_backplot_has_sim_error(obs)
-}
-
-pub(crate) fn verify_desktop_backplot_has_sim_error(
+pub(crate) fn verify_desktop_validation_reports_travel_limit(
     obs: &DesktopSafetyGateObs,
 ) -> Result<(), StepError> {
+    let has_travel = obs.validation_messages.iter().any(|m| {
+        let low = m.to_ascii_lowercase();
+        low.contains("travel") || low.contains("envelope") || low.contains("exceeds machine")
+    });
     ensure_step!(
-        obs.backplot_sim_error_count != 0,
-        "expected >= 1 desktop backplot sim_error diagnostic, got 0"
+        has_travel,
+        "expected machine travel limit diagnostic, got {:?}",
+        obs.validation_messages
     );
+    Ok(())
+}
+
+fn given_pocket_op_with_warning_only_findings(world: &mut BddWorld) -> Result<(), StepError> {
+    let starter = chip_tools::default_starter_tool_library();
+    let mut tool = starter.tools[0].clone();
+    tool.id = chip_tools::ToolId("t_warn_preset".to_string());
+    tool.tool_number = 1;
+    let al_preset_id = tool
+        .presets
+        .iter()
+        .find(|p| p.material_id.as_deref() == Some("aluminum-6061"))
+        .map(|p| p.id.clone())
+        .unwrap_or_else(|| {
+            let mut p = tool.presets[0].clone();
+            p.id = "al_6061_warn".to_string();
+            p.name = "Al 6061".to_string();
+            p.material_id = Some("aluminum-6061".to_string());
+            tool.presets.push(p);
+            "al_6061_warn".to_string()
+        });
+    if !tool
+        .presets
+        .iter()
+        .any(|p| p.material_id.as_deref() == Some("machinable-wax"))
+    {
+        let mut wax = tool.presets[0].clone();
+        wax.id = "wax_warn".to_string();
+        wax.name = "Machinable Wax".to_string();
+        wax.material_id = Some("machinable-wax".to_string());
+        tool.presets.push(wax);
+    }
+    let setup_id = world
+        .project_doc()
+        .and_then(|d| d.setups.first())
+        .map_or_else(|| "setup_1".to_string(), |s| s.id.clone());
+    let sk = crate::builders::geometry::make_centered_rect_sketch(
+        "sk_adv_warn",
+        "Advisor Warn Sketch",
+        &setup_id,
+        0.0,
+        0.0,
+        24.0,
+        16.0,
+    );
+    world.execute_project_command(ProjectCommand::AddSketch {
+        sketch: Box::new(sk),
+        initial_transform: None,
+        undo_label: None,
+    })?;
+    world.execute_project_command(ProjectCommand::AddOperation {
+        setup_idx: 0,
+        kind: OperationKind::Pocket2D,
+        adaptive_2d: false,
+        name: Some("Preset Mismatch Warning Pocket".to_string()),
+        tool_id: None,
+        tool_library: None,
+        explicit_id: Some("op_warn".to_string()),
+    })?;
+    world.execute_project_command(ProjectCommand::AssignOperationTool {
+        setup_idx: 0,
+        op_idx: 0,
+        tool,
+        preset_id: Some(al_preset_id),
+        clear_feed_overrides: true,
+    })?;
+    let mut op = world
+        .project_doc()
+        .ok_or_else(|| StepError::MissingState("project".into()))?
+        .setups[0]
+        .operations[0]
+        .clone();
+    op.selections = vec![chip_cam::GeometrySelectionItem::SketchEntity {
+        sketch_id: "sk_adv_warn".to_string(),
+        entity_id: "rect_1".to_string(),
+        reverse: false,
+        side_flip: false,
+    }];
+    op.heights.top = chip_cam::HeightSpec::new(chip_cam::HeightReference::StockTop, 0.0);
+    op.heights.bottom = chip_cam::HeightSpec::new(chip_cam::HeightReference::StockTop, -2.0);
+    op.passes.max_stepdown = ParamLength::from_mm(1.0);
+    world.execute_project_command(ProjectCommand::UpdateOperationConfig {
+        setup_idx: 0,
+        op_idx: 0,
+        operation: Box::new(op),
+        undo_label: None,
+        embed_tools: Vec::new(),
+    })?;
+    world.execute_project_command(
+        ProjectCommand::update_project_properties()
+            .with_workpiece_material(chip_tools::ProjectMaterialSelection::builtin(
+                "machinable-wax",
+            ))
+            .with_apply_matching_presets(false)
+            .build(),
+    )?;
     Ok(())
 }
 
@@ -434,54 +375,30 @@ fn given_multipart_exceeding_machine_travel(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn when_desktop_validate_invariants(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::DesktopValidateMultiPartTravel,
-    )?;
-    if let SurfaceCommandParityOutcome::DesktopSafetyGate(obs) = out {
-        world.surface_command_parity.gui_gate_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_desktop_validation_reports_travel_limit(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.gui_gate_obs.as_ref());
-    verify_desktop_validation_reports_travel_limit(obs)
-}
-
-pub(crate) fn verify_desktop_validation_reports_travel_limit(
-    obs: &DesktopSafetyGateObs,
-) -> Result<(), StepError> {
-    let has_travel = obs.validation_messages.iter().any(|m| {
-        let low = m.to_ascii_lowercase();
-        low.contains("travel") || low.contains("envelope") || low.contains("exceeds machine")
-    });
-    ensure_step!(
-        has_travel,
-        "expected machine travel limit diagnostic, got {:?}",
-        obs.validation_messages
-    );
-    Ok(())
-}
-
-fn given_desktop_project_critical_collision(world: &mut BddWorld) -> Result<(), StepError> {
-    let (step_text, doc) = build_block_step_and_doc_named("block.step", 40.0, 30.0, 12.0)?;
-    let mut proj = chip_project::ProjectDocument::new("Critical Collision Gate");
+fn seed_desktop_block_project(
+    world: &mut BddWorld,
+    title: &str,
+    step_name: &str,
+) -> Result<Option<chip_tools::ToolId>, StepError> {
+    let (step_text, doc) = build_block_step_and_doc_named(step_name, 40.0, 30.0, 12.0)?;
+    let mut proj = chip_project::ProjectDocument::new(title);
     proj.tools = chip_tools::default_starter_tool_library().tools;
     proj.models.push(chip_project::ModelEntry::new(
         "m_part",
-        "block.step",
+        step_name,
         chip_project::compute_sha256_hex(step_text.as_bytes()),
     ));
     world.install_project(proj);
     world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("block.step", step_text.into_bytes());
-    let tool_id = world
+    world.set_primary_model_bytes(step_name, step_text.into_bytes());
+    Ok(world
         .project_doc()
         .and_then(|d| d.tools.first())
-        .map(|t| t.id.clone());
-    // Place a toe clamp directly across the stock top with auto-avoid disabled so the facing
-    // operation generates cleanly and Heightmap simulation records a Critical Fixture Collision.
+        .map(|t| t.id.clone()))
+}
+
+fn given_desktop_project_critical_collision(world: &mut BddWorld) -> Result<(), StepError> {
+    let tool_id = seed_desktop_block_project(world, "Critical Collision Gate", "block.step")?;
     let clamp = chip_cam::FixtureBody::default_toe_clamp(
         "crash_clamp",
         "Blocking Center Clamp",
@@ -510,47 +427,8 @@ fn given_desktop_project_critical_collision(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn when_desktop_batch_export_without_override(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::DesktopBatchExportCriticalBlocked,
-    )?;
-    if let SurfaceCommandParityOutcome::DesktopSafetyGate(obs) = out {
-        world.surface_command_parity.gui_gate_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_desktop_batch_export_blocked(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.gui_gate_obs.as_ref());
-    verify_desktop_batch_export_blocked(obs)
-}
-
-pub(crate) fn verify_desktop_batch_export_blocked(
-    obs: &DesktopSafetyGateObs,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.export_blocked,
-        "expected desktop Export All Setups to be blocked by critical simulation error"
-    );
-    Ok(())
-}
-
 fn given_desktop_project_unverified_generated(world: &mut BddWorld) -> Result<(), StepError> {
-    let (step_text, doc) = build_block_step_and_doc_named("block_ok.step", 40.0, 30.0, 12.0)?;
-    let mut proj = chip_project::ProjectDocument::new("Unverified Batch Export");
-    proj.tools = chip_tools::default_starter_tool_library().tools;
-    proj.models.push(chip_project::ModelEntry::new(
-        "m_part",
-        "block_ok.step",
-        chip_project::compute_sha256_hex(step_text.as_bytes()),
-    ));
-    world.install_project(proj);
-    world.cad_doc = Some(doc);
-    world.set_primary_model_bytes("block_ok.step", step_text.into_bytes());
-    let tool_id = world
-        .project_doc()
-        .and_then(|d| d.tools.first())
-        .map(|t| t.id.clone());
+    let tool_id = seed_desktop_block_project(world, "Unverified Batch Export", "block_ok.step")?;
     world.execute_project_command(ProjectCommand::AddOperation {
         setup_idx: 0,
         kind: OperationKind::Facing,
@@ -560,32 +438,5 @@ fn given_desktop_project_unverified_generated(world: &mut BddWorld) -> Result<()
         tool_library: None,
         explicit_id: None,
     })?;
-    Ok(())
-}
-
-fn when_desktop_batch_export_unverified_override(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::DesktopBatchExportUnverifiedOverride,
-    )?;
-    if let SurfaceCommandParityOutcome::DesktopSafetyGate(obs) = out {
-        world.surface_command_parity.gui_gate_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_desktop_batch_export_emitted_with_warning(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.gui_gate_obs.as_ref());
-    verify_desktop_batch_export_emitted_with_warning(obs)
-}
-
-pub(crate) fn verify_desktop_batch_export_emitted_with_warning(
-    obs: &DesktopSafetyGateObs,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.export_unverified_warning_recorded && obs.exported_file_count != 0,
-        "expected unverified warning recorded and >= 1 exported file, got warned={} files={}",
-        obs.export_unverified_warning_recorded,
-        obs.exported_file_count
-    );
     Ok(())
 }

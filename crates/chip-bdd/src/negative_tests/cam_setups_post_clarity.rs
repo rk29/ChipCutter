@@ -1,36 +1,34 @@
 //! Deterministic negative-assertion unit tests for Milestone `p48-m3` (`behavior/cam/`,
 //! `behavior/setups/`, and `behavior/sketches/`).
-//!
-//! Every new or tightened `Then` verifier introduced in `p48-m3` is proven to return
-//! `Err(StepError::Assertion(_))` when given defective, inverted, or missing domain state.
 
 use chip_cad::FaceId;
 use chip_cam::{
     ArcDir, ArcPlane, ClEvent, CutterCompMode, DrillCycleKind, GeneratedToolpath,
     MachinabilityCheckKind, MachinabilityFinding, MachinabilitySeverity, MotionRole, OperationKind,
-    OperationMachinabilityReport, PartSelector, ReachAnalysisResult, RotaryAxisKind,
-    SegmentMotion3D, SetupMachinabilityReport, SheetNestPlacementRecord, SheetNestReport,
-    StockTransform, ToolpathSegment3D, ToolpathStats,
+    PartSelector, ReachAnalysisResult, RotaryAxisKind, SegmentMotion3D, SetupMachinabilityReport,
+    SheetNestPlacementRecord, SheetNestReport, StockTransform, ToolpathSegment3D,
 };
 use chip_math::{ArcPolyline2D, DVec2, DVec3, ParamLength};
 use chip_project::{
     DiagnosticSeverity, ProjectMachinabilityReport, ProjectValidationReport, ValidationDiagnostic,
 };
-use chip_sim::{SimDiagnostic, SimIssueKind, SimSeverity};
+use chip_sim::{SimIssueKind, SimSeverity};
 use chip_sketch::{SketchEntity, SketchEntityEntry, SketchLayer};
 use chip_stock::StockErrorReport;
 use chip_tools::{CoolantMode, FusionImportReport, ToolLibrary};
 
+use super::{
+    assert_assertion_err, empty_tp, lin_cut, lin_rapid, make_driver_sim,
+    make_op_machinability_report, make_sim_diag,
+};
 use crate::{
     builders::tools::flat_endmill,
     driver::{
-        DriverSimResult,
         nesting_patterns_types::{P47RejectedRequestOutcome, P47SheetNestOutcome},
         part_placement_types::{
             P46AlignReport, P46ArrangeReport, P46PartBounds, P46SketchTransformReport,
         },
     },
-    registry::StepError,
     steps::{
         cam_2d::{
             verify_adaptive_both_ways_micro_lift, verify_adaptive_climb_thinned,
@@ -103,50 +101,6 @@ use crate::{
     workflows::orientation_workholding::OrientedStockRequest,
 };
 
-fn assert_assertion_err<T: std::fmt::Debug>(res: Result<T, StepError>, label: &str) {
-    assert!(
-        matches!(res, Err(StepError::Assertion(_))),
-        "{label}: expected Err(StepError::Assertion(_)), got {res:?}"
-    );
-}
-
-fn empty_tp() -> GeneratedToolpath {
-    GeneratedToolpath {
-        op_id: "op_test".to_string(),
-        segments_wcs: Vec::new(),
-        events: Vec::new(),
-        stats: ToolpathStats::default(),
-        warnings: Vec::new(),
-        tab_markers_wcs: Vec::new(),
-        clearing_stage: None,
-        rapid_lifts_inserted: 0,
-        max_lifted_z_wcs: 0.0,
-    }
-}
-
-fn lin_cut(a: DVec3, b: DVec3, feed: f64) -> ToolpathSegment3D {
-    ToolpathSegment3D {
-        start_wcs: a,
-        end_wcs: b,
-        start_rotary_deg: 0.0,
-        end_rotary_deg: 0.0,
-        motion: SegmentMotion3D::Linear {
-            feed_mm_min: feed,
-            role: MotionRole::Cut,
-        },
-    }
-}
-
-fn lin_rapid(a: DVec3, b: DVec3) -> ToolpathSegment3D {
-    ToolpathSegment3D {
-        start_wcs: a,
-        end_wcs: b,
-        start_rotary_deg: 0.0,
-        end_rotary_deg: 0.0,
-        motion: SegmentMotion3D::Rapid,
-    }
-}
-
 fn rot_cut(a: DVec3, b: DVec3, a0: f64, a1: f64) -> ToolpathSegment3D {
     ToolpathSegment3D {
         start_wcs: a,
@@ -160,45 +114,27 @@ fn rot_cut(a: DVec3, b: DVec3, a0: f64, a1: f64) -> ToolpathSegment3D {
     }
 }
 
-fn make_op_report(findings: Vec<MachinabilityFinding>) -> OperationMachinabilityReport {
+fn make_setup_report(findings: Vec<MachinabilityFinding>) -> SetupMachinabilityReport {
     let sev = findings
         .iter()
         .map(|f| f.severity)
         .max()
         .unwrap_or(MachinabilitySeverity::Ok);
-    OperationMachinabilityReport {
-        setup_id: "setup_1".to_string(),
-        setup_name: "Setup 1".to_string(),
-        op_id: "op_1".to_string(),
-        op_name: "Op 1".to_string(),
-        op_kind: OperationKind::Pocket2D,
-        tool_id: None,
-        tool_name: None,
-        suppressed: false,
-        severity: sev,
-        axial_depth_mm: 2.0,
-        radial_engagement_mm: 2.0,
-        total_cut_depth_mm: 2.0,
-        metrics: None,
-        findings,
-    }
-}
-
-fn make_setup_report(findings: Vec<MachinabilityFinding>) -> SetupMachinabilityReport {
-    let op_rep = make_op_report(findings);
+    let mut op_rep = make_op_machinability_report(sev, findings);
+    op_rep.op_kind = OperationKind::Pocket2D;
     let mut proj_rep = ProjectMachinabilityReport {
-        project_name: "Test Project".to_string(),
-        machine_id: "test_machine".to_string(),
-        machine_name: "Test Machine".to_string(),
-        material_id: "test_material".to_string(),
-        material_name: "Test Material".to_string(),
+        project_name: "Test Project".into(),
+        machine_id: "test_machine".into(),
+        machine_name: "Test Machine".into(),
+        material_id: "test_material".into(),
+        material_name: "Test Material".into(),
         severity: MachinabilitySeverity::Ok,
         critical_count: 0,
         warning_count: 0,
         info_count: 0,
         setups: vec![SetupMachinabilityReport {
-            setup_id: "setup_1".to_string(),
-            setup_name: "Setup 1".to_string(),
+            setup_id: "setup_1".into(),
+            setup_name: "Setup 1".into(),
             severity: MachinabilitySeverity::Ok,
             critical_count: 0,
             warning_count: 0,
@@ -222,9 +158,8 @@ fn neg_p48_m3_sketches_hershey_vector_and_transforms_reject_defects() {
     };
     assert_assertion_err(
         verify_single_hershey_font_open_strokes(&closed_obs, 8.0),
-        "Hershey with region_count=1",
+        "Hershey region_count=1",
     );
-
     assert_assertion_err(
         verify_vector_parse_error(
             VectorParseErrorKind::SvgParseError,
@@ -239,13 +174,13 @@ fn neg_p48_m3_sketches_hershey_vector_and_transforms_reject_defects() {
             VectorErrorFixture::MalformedDxfFile,
             Some("dxf parse failed"),
         ),
-        "mismatched SVG error kind for DXF fixture",
+        "mismatched SVG error kind",
     );
 
     let mut sk = SketchLayer::new("sk1", "Test", "setup_1");
     sk.entities.push(SketchEntityEntry {
-        id: "hole_keep".to_string(),
-        name: "Hole".to_string(),
+        id: "hole_keep".into(),
+        name: "Hole".into(),
         sub_layer: None,
         is_construction: false,
         entity: SketchEntity::new_circle(
@@ -260,7 +195,7 @@ fn neg_p48_m3_sketches_hershey_vector_and_transforms_reject_defects() {
     );
     assert_assertion_err(
         verify_removed_entity_and_remaining_regions(&sk, "hole_keep", 1),
-        "removed entity still present",
+        "removed entity present",
     );
     let before = vec![DVec2::ZERO, DVec2::X, DVec2::Y, DVec2::ONE];
     assert_assertion_err(
@@ -273,7 +208,7 @@ fn neg_p48_m3_sketches_hershey_vector_and_transforms_reject_defects() {
     );
 
     let pre = P46SketchTransformReport {
-        sketch_id: "sk1".to_string(),
+        sketch_id: "sk1".into(),
         entity_count: 2,
         region_count: 1,
         bbox_min_mm: [0.0, 0.0],
@@ -281,78 +216,72 @@ fn neg_p48_m3_sketches_hershey_vector_and_transforms_reject_defects() {
         entity_centers: vec![[10.0, 5.0]],
         circle_radii: vec![3.0],
     };
-    let bad_zero_reg = P46SketchTransformReport {
-        region_count: 0,
-        ..pre.clone()
-    };
     assert_assertion_err(
-        verify_min_regions_regenerated(&bad_zero_reg, 1),
-        "zero regenerated regions",
+        verify_min_regions_regenerated(
+            &P46SketchTransformReport {
+                region_count: 0,
+                ..pre.clone()
+            },
+            1,
+        ),
+        "zero regions",
     );
     assert_assertion_err(
         verify_single_axis_fit(&pre, SketchFitMode::FitWidth, 50.0, 2.0),
-        "width did not fit target",
+        "width mismatch",
     );
     assert_assertion_err(
         verify_layer_translated(&pre, &pre, 12.0, -4.0),
-        "untranslated sketch layer",
+        "untranslated",
     );
-    assert_assertion_err(
-        verify_layer_centered_at_origin(&pre, &pre),
-        "off-origin sketch center",
-    );
-    assert_assertion_err(
-        verify_layer_rotated(&pre, &pre, 90.0),
-        "unrotated 90-deg sketch layer",
-    );
+    assert_assertion_err(verify_layer_centered_at_origin(&pre, &pre), "off-origin");
+    assert_assertion_err(verify_layer_rotated(&pre, &pre, 90.0), "unrotated");
 }
 
 // ── 2. Setups Negative Tests ─────────────────────────────────────────────────────────────────────
 
 #[test]
 fn neg_p48_m3_setups_validation_arrange_pattern_and_nesting_reject_defects() {
-    let empty_val = ProjectValidationReport {
-        diagnostics: Vec::new(),
-    };
+    let empty_val = ProjectValidationReport::default();
     assert_assertion_err(
         verify_inverted_heights_validation_error(&empty_val),
-        "missing inverted height diagnostic",
+        "missing inverted height",
     );
     assert_assertion_err(
         verify_stock_validation_error(&empty_val, StockValidationErrorKind::StockSmallerThanPart),
-        "missing stock-smaller diagnostic",
+        "missing stock-smaller",
     );
     assert_assertion_err(
         verify_stock_validation_error(&empty_val, StockValidationErrorKind::SameSetupCarryover),
-        "missing same-setup carryover diagnostic",
+        "missing same-setup carryover",
     );
     let wrong_val = ProjectValidationReport {
         diagnostics: vec![ValidationDiagnostic {
             severity: DiagnosticSeverity::Error,
-            scope: "Setup".to_string(),
-            message: "unrelated warning".to_string(),
+            scope: "Setup".into(),
+            message: "unrelated warning".into(),
         }],
     };
     assert_assertion_err(
         verify_stock_validation_error(&wrong_val, StockValidationErrorKind::NonPositiveStockBounds),
-        "wrong error text for non-positive stock bounds",
+        "wrong error text",
     );
 
     let p_a = P46PartBounds {
-        part_key: "part_a".to_string(),
-        model_id: "part_a".to_string(),
-        min_mm: [0.0, 0.0, 0.0],
+        part_key: "part_a".into(),
+        model_id: "part_a".into(),
+        min_mm: [0.0; 3],
         max_mm: [20.0, 20.0, 10.0],
-        translate_mm: [0.0, 0.0, 0.0],
-        rotate_deg: [0.0, 0.0, 0.0],
+        translate_mm: [0.0; 3],
+        rotate_deg: [0.0; 3],
     };
     let p_b = P46PartBounds {
-        part_key: "part_b".to_string(),
-        model_id: "part_b".to_string(),
+        part_key: "part_b".into(),
+        model_id: "part_b".into(),
         min_mm: [5.0, 0.0, 4.0],
         max_mm: [25.0, 20.0, 24.0],
         translate_mm: [5.0, 0.0, 4.0],
-        rotate_deg: [0.0, 0.0, 0.0],
+        rotate_deg: [0.0; 3],
     };
     let overlapping = P46ArrangeReport {
         row_count: 1,
@@ -361,22 +290,21 @@ fn neg_p48_m3_setups_validation_arrange_pattern_and_nesting_reject_defects() {
     };
     assert_assertion_err(
         verify_linear_x_arranged_parts(&overlapping, 5.0),
-        "overlapping linear-x parts",
+        "overlapping linear-x",
     );
     assert_assertion_err(
         verify_wrapped_grid_arranged_parts(&overlapping, 5.0),
-        "overlapping wrapped-grid parts",
+        "overlapping wrapped-grid",
     );
-    let unaligned = P46AlignReport {
-        parts: vec![p_a.clone(), p_b.clone()],
-    };
     assert_assertion_err(
         verify_aligned_single_plane(
             &[p_a.clone(), p_b.clone()],
-            &unaligned,
+            &P46AlignReport {
+                parts: vec![p_a.clone(), p_b],
+            },
             MultiModelAlignPlane::Bottom,
         ),
-        "misaligned bottom plane",
+        "misaligned bottom",
     );
     assert_assertion_err(
         verify_single_arrange_fault_rejected(
@@ -385,17 +313,17 @@ fn neg_p48_m3_setups_validation_arrange_pattern_and_nesting_reject_defects() {
             std::slice::from_ref(&p_a),
             std::slice::from_ref(&p_a),
         ),
-        "unrelated arrange fault message",
+        "unrelated arrange fault",
     );
 
     let bad_rej = P47RejectedRequestOutcome {
         rejected: true,
-        error_message: "generic unrelated failure".to_string(),
+        error_message: "generic unrelated failure".into(),
         placements_unchanged: true,
     };
     assert_assertion_err(
         verify_part_pattern_fault_rejected(&bad_rej, PartPatternFault::NonPositiveCount),
-        "mismatched part pattern fault",
+        "mismatched pattern fault",
     );
     assert_assertion_err(
         verify_sheet_nest_fault_rejected(&bad_rej, SheetNestFault::NonPositiveSheetWidth),
@@ -404,7 +332,7 @@ fn neg_p48_m3_setups_validation_arrange_pattern_and_nesting_reject_defects() {
 
     let bad_grain = P47SheetNestOutcome {
         report: SheetNestReport {
-            setup_id: "setup_1".to_string(),
+            setup_id: "setup_1".into(),
             sheet_width_mm: 200.0,
             sheet_height_mm: 150.0,
             border_margin_mm: 6.0,
@@ -413,9 +341,9 @@ fn neg_p48_m3_setups_validation_arrange_pattern_and_nesting_reject_defects() {
             placed_count: 1,
             utilization_pct: 20.0,
             placed_instances: vec![SheetNestPlacementRecord {
-                part_key: "m1#inst_1".to_string(),
+                part_key: "m1#inst_1".into(),
                 source_part: PartSelector::whole_model("m1"),
-                instance_id: "inst_1".to_string(),
+                instance_id: "inst_1".into(),
                 translate_xy_mm: [10.0, 10.0],
                 rotate_z_deg: 37.0,
                 mirror_x: false,
@@ -436,7 +364,7 @@ fn neg_p48_m3_setups_validation_arrange_pattern_and_nesting_reject_defects() {
     };
     assert_assertion_err(
         verify_single_grain_rotation_outcome(GrainRotationMode::Locked, 0.0, &bad_grain),
-        "Locked grain rotated to 37 deg",
+        "Locked grain rotated",
     );
 
     let stk_req = OrientedStockRequest {
@@ -451,50 +379,17 @@ fn neg_p48_m3_setups_validation_arrange_pattern_and_nesting_reject_defects() {
     };
     assert_assertion_err(
         verify_reloaded_stock_transform(&stk_req, StockTransform::default()),
-        "drifted reloaded stock transform",
+        "drifted stock transform",
     );
 
-    let bad_sim = DriverSimResult {
-        carried_over_from_setup: None,
-        stock_kind: "tri_dexel".to_string(),
-        initial_stock_volume_mm3: 10_000.0,
-        starting_stock_volume_mm3: 10_000.0,
-        remaining_stock_volume_mm3: 9_000.0,
-        removed_volume_mm3: 1_000.0,
-        total_time_sec: 10.0,
-        critical_error_count: 1,
-        warning_count: 0,
-        diagnostics: vec![SimDiagnostic {
-            severity: SimSeverity::CriticalError,
-            kind: SimIssueKind::RapidIntoStock,
-            op_idx: 0,
-            op_id: "op_1".to_string(),
-            op_name: "Op 1".to_string(),
-            tool_number: 1,
-            global_seg_idx: 0,
-            timeline_time_sec: 0.5,
-            location_wcs: DVec3::new(0.0, 0.0, -2.0),
-            max_excess_mm: 2.0,
-            message: "rapid plunge into stock".to_string(),
-            fixture_id: None,
-            fixture_name: None,
-            part_name: None,
-            source_line: None,
-            source_gcode: None,
-        }],
-        error_report: None,
-        surface_finish_report: None,
-        smooth_preview: None,
-        ray_probes: Vec::new(),
-        tab_verification: None,
-        rotary_zone_metrics: None,
-        full_result: None,
-        backend_is_gpu: false,
-        exported_stock_stl_bytes: None,
-    };
+    let bad_sim = make_driver_sim(vec![make_sim_diag(
+        SimIssueKind::RapidIntoStock,
+        SimSeverity::CriticalError,
+        "op_1",
+    )]);
     assert_assertion_err(
         verify_zero_rapid_into_stock_in_results(&[bad_sim], "multi-setup"),
-        "non-zero RapidIntoStock diagnostic",
+        "non-zero RapidIntoStock",
     );
 }
 
@@ -508,11 +403,11 @@ fn neg_p48_m3_cam_2d_waterline_and_deburr_reject_defects() {
     };
     assert_assertion_err(
         verify_rest_corner_slowdown(&flat_feed_tp),
-        "constant feedrate with no corner slowdown",
+        "no corner slowdown",
     );
     assert_assertion_err(
         verify_finishing_plate_clearance(&flat_feed_tp, -4.0),
-        "finishing pass encroached on fixture plate top",
+        "finishing encroached plate",
     );
 
     let e = empty_tp();
@@ -522,7 +417,7 @@ fn neg_p48_m3_cam_2d_waterline_and_deburr_reject_defects() {
     );
     assert_assertion_err(
         verify_adaptive_conventional_nominal(&e, 1000.0),
-        "empty adaptive conventional",
+        "empty adaptive conv",
     );
     assert_assertion_err(
         verify_adaptive_both_ways_micro_lift(&e, -3.0, 0.25, 5.0),
@@ -530,11 +425,11 @@ fn neg_p48_m3_cam_2d_waterline_and_deburr_reject_defects() {
     );
     assert_assertion_err(
         verify_empty_selection_pocket_error(&[]),
-        "missing empty-selection pocket error",
+        "missing empty-selection error",
     );
     assert_assertion_err(
         verify_oversized_stepover_pocket_error(&[]),
-        "missing oversized-stepover pocket error",
+        "missing oversized-stepover error",
     );
     let ok_import = Ok(FusionImportReport {
         library: ToolLibrary::default(),
@@ -544,40 +439,38 @@ fn neg_p48_m3_cam_2d_waterline_and_deburr_reject_defects() {
     });
     assert_assertion_err(
         verify_fusion_malformed_rejected(&ok_import),
-        "malformed Fusion import unexpectedly succeeded",
+        "malformed Fusion succeeded",
     );
 
-    let empty_val = ProjectValidationReport {
-        diagnostics: Vec::new(),
-    };
+    let empty_val = ProjectValidationReport::default();
     assert_assertion_err(
         verify_incompatible_underside_deburr_error(&empty_val),
-        "missing incompatible underside deburr error",
+        "missing underside deburr error",
     );
     assert_assertion_err(
         verify_dovetail_angle_mismatch_error(&empty_val),
-        "missing dovetail angle mismatch error",
+        "missing dovetail angle error",
     );
     assert_assertion_err(
         verify_insufficient_neck_clearance_error(&empty_val),
-        "missing insufficient neck clearance error",
+        "missing neck clearance error",
     );
 
     assert_assertion_err(
         verify_waterline_even_stepdowns(&e, 0.0, -8.0, 2.5, 4),
-        "empty waterline even stepdowns",
+        "empty waterline even",
     );
     assert_assertion_err(
         verify_waterline_uneven_stepdowns(&e, 0.0, 2.5, 0.5, 4),
-        "empty waterline uneven stepdowns",
+        "empty waterline uneven",
     );
     assert_assertion_err(
         verify_waterline_by_level_climb(&e, 15.0),
-        "empty waterline by-level climb",
+        "empty waterline by-level",
     );
     assert_assertion_err(
         verify_waterline_by_depth_region_conventional(&e, 15.0),
-        "empty waterline by-depth conventional",
+        "empty waterline by-depth",
     );
 }
 
@@ -588,27 +481,27 @@ fn neg_p48_m3_overhang_reach_and_advisor_reject_defects() {
     let e = empty_tp();
     assert_assertion_err(
         verify_3axis_reach_limit_warning(&e, ReachLimitWarnKind::Shank),
-        "missing shank reach warning",
+        "missing shank reach",
     );
     assert_assertion_err(
         verify_3axis_reach_limit_warning(&e, ReachLimitWarnKind::Holder),
-        "missing holder reach warning",
+        "missing holder reach",
     );
     assert_assertion_err(
         verify_overhang_bridge_default_warning(&e, OperationKind::Pocket2D),
-        "missing pocket overhang warning",
+        "missing pocket overhang",
     );
     assert_assertion_err(
         verify_overhang_avoiding_drilling_skips_occluded(&e),
-        "missing occluded-hole skip warning",
+        "missing occluded-hole skip",
     );
     let mut bad_prism = empty_tp();
     bad_prism
         .warnings
-        .push("Detected overhanging roof above pocket".to_string());
+        .push("Detected overhanging roof above pocket".into());
     assert_assertion_err(
         verify_prismatic_op_zero_overhang_warnings(&bad_prism),
-        "false overhang warning on prismatic part",
+        "false overhang warning",
     );
 
     let empty_reach = ReachAnalysisResult::default();
@@ -620,7 +513,7 @@ fn neg_p48_m3_overhang_reach_and_advisor_reject_defects() {
             Some(1.5),
             None,
         ),
-        "missing tight-corner reach warning",
+        "missing tight-corner warning",
     );
     assert_assertion_err(
         verify_single_tool_reach_finding(
@@ -630,21 +523,21 @@ fn neg_p48_m3_overhang_reach_and_advisor_reject_defects() {
             None,
             Some(25.0),
         ),
-        "missing flute-length reach warning",
+        "missing flute-length warning",
     );
 
-    let ok_op = make_op_report(Vec::new());
+    let ok_op = make_op_machinability_report(MachinabilitySeverity::Ok, Vec::new());
     assert_assertion_err(
         verify_spindle_power_tier_outcome(
             &ok_op,
             MachinePowerTier::LowerPowerMachine,
             SpindleStallOutcome::FlagsCriticalStall,
         ),
-        "missing critical spindle power stall",
+        "missing spindle stall",
     );
     assert_assertion_err(
         verify_deep_helical_bore_three_hazards(&ok_op),
-        "missing three deep helical bore hazards",
+        "missing three deep helical hazards",
     );
 
     let empty_setup = make_setup_report(Vec::new());
@@ -663,8 +556,8 @@ fn neg_p48_m3_overhang_reach_and_advisor_reject_defects() {
     let unresolved = make_setup_report(vec![MachinabilityFinding {
         kind: MachinabilityCheckKind::ChiploadOverload,
         severity: MachinabilitySeverity::Critical,
-        title: "Chipload overload".to_string(),
-        detail: "exceeds limit".to_string(),
+        title: "Chipload overload".into(),
+        detail: "exceeds limit".into(),
         suggested_fix: None,
     }]);
     assert_assertion_err(
@@ -672,7 +565,7 @@ fn neg_p48_m3_overhang_reach_and_advisor_reject_defects() {
             &unresolved,
             AdvisorSingleHazardKind::ChiploadOverload,
         ),
-        "unresolved ChiploadOverload hazard",
+        "unresolved ChiploadOverload",
     );
 }
 
@@ -695,35 +588,36 @@ fn neg_p48_m3_rotary_and_metrology_reject_defects() {
             RotaryAxisKind::XAxis,
             DVec3::ZERO,
         ),
-        "simultaneous 4-axis stayed on centerline",
+        "stayed on centerline",
     );
     assert_assertion_err(
         verify_fixed_lateral_offset_flowline(&centerline_tp, 0.0, 4.0),
-        "fixed lateral offset missed +4 mm offset",
+        "missed +4 mm offset",
     );
     assert_assertion_err(
         verify_rotary_gen_error(
-            &[("op".to_string(), "unrelated error".to_string())],
+            &[("op".into(), "unrelated error".into())],
             CamRotaryGenErrorKind::RequiresSimultaneous4AxisSetup,
         ),
-        "wrong rotary generation error text",
+        "wrong rotary gen error",
     );
     assert_assertion_err(
         verify_wrap_over_360_warning(&empty_tp()),
-        "missing 360-deg wrap overlap warning",
+        "missing 360-deg wrap warning",
     );
     assert_assertion_err(
         verify_box_stock_rotary_metrics("Spiral", &empty_tp(), 20.0, 2.0, 1.5),
-        "empty box-stock rotary toolpath",
+        "empty box-stock rotary",
     );
     assert_assertion_err(
         verify_polar_void_vs_volumetric_warning(false, true, false),
-        "polar void warning missing",
+        "missing polar void warning",
     );
     assert_assertion_err(
         verify_polar_void_vs_volumetric_warning(true, true, true),
-        "volumetric sim emitted unexpected polar void warning",
+        "unexpected volumetric polar void",
     );
+
     let bad_metrology = StockErrorReport {
         tolerance_mm: 0.1,
         target_volume_mm3: 10_000.0,
@@ -751,7 +645,7 @@ fn neg_p48_m3_rotary_and_metrology_reject_defects() {
     };
     assert_assertion_err(
         verify_stubbed_shaft_metrology(Some(&bad_metrology), Some(&bad_metrology)),
-        "missing holding stub separation metrics",
+        "missing stub metrics",
     );
 
     let out_of_u = GeneratedToolpath {
@@ -765,7 +659,7 @@ fn neg_p48_m3_rotary_and_metrology_reject_defects() {
     };
     assert_assertion_err(
         verify_rotary2linear_step_window(&out_of_u, (30.0, 150.0), (0.0, 12.0)),
-        "rotary2linear segment outside axial U bounds",
+        "outside axial U bounds",
     );
 }
 
@@ -774,7 +668,6 @@ fn neg_p48_m3_rotary_and_metrology_reject_defects() {
 #[test]
 fn neg_p48_m3_extended_strategies_and_specialty_fusion_reject_defects() {
     let e = empty_tp();
-
     assert_assertion_err(
         verify_parallel_cross_pass_toolpath(&e, 0.0),
         "empty parallel cross-pass",
@@ -785,13 +678,12 @@ fn neg_p48_m3_extended_strategies_and_specialty_fusion_reject_defects() {
     );
     assert_assertion_err(
         verify_keyway_entry_bore_center_toolpath(&e, DVec2::ZERO),
-        "empty keyway toolpath",
+        "empty keyway",
     );
     assert_assertion_err(
         verify_open_air_undercut_toolpath("side-groove", &e, 20.0),
-        "empty side-groove toolpath",
+        "empty side-groove",
     );
-
     assert_assertion_err(
         verify_angled_face_mill_toolpath(&e),
         "empty angled face-mill",
@@ -823,7 +715,7 @@ fn neg_p48_m3_extended_strategies_and_specialty_fusion_reject_defects() {
     };
     assert_assertion_err(
         verify_margin_drill_cycle_toolpath(&bad_spot, MarginDrillCycleKind::SpotDrillWithDwell),
-        "spot drill with zero dwell",
+        "zero dwell",
     );
     assert_assertion_err(
         verify_auto_by_tool_bore_toolpath(&e),
@@ -835,7 +727,7 @@ fn neg_p48_m3_extended_strategies_and_specialty_fusion_reject_defects() {
     );
     assert_assertion_err(
         verify_compensated_trace_toolpath(&e),
-        "empty compensated curve trace",
+        "empty compensated trace",
     );
     let no_spiral_contour = GeneratedToolpath {
         events: vec![ClEvent::CutterComp {
@@ -860,11 +752,11 @@ fn neg_p48_m3_extended_strategies_and_specialty_fusion_reject_defects() {
     };
     assert_assertion_err(
         verify_spiral_wear_contour_toolpath(&no_spiral_contour),
-        "wear-comp contour without spiral Z descent",
+        "no spiral Z descent",
     );
     assert_assertion_err(
         verify_deburr_multi_pass_spring_toolpath(&e, 2),
-        "empty multi-pass spring deburr",
+        "empty multi-pass deburr",
     );
     let mut bad_u3d = empty_tp();
     bad_u3d
@@ -872,29 +764,30 @@ fn neg_p48_m3_extended_strategies_and_specialty_fusion_reject_defects() {
         .push(lin_rapid(DVec3::ZERO, DVec3::new(0.0, 0.0, 10.0)));
     assert_assertion_err(
         verify_undercut_cusp_and_leadout_toolpath(&bad_u3d, 2.0),
-        "undercut missing Z levels and horizontal lead-out",
+        "undercut missing Z levels",
     );
 
     assert_assertion_err(
         verify_blind_slot_rejection_error(
-            &[("op".to_string(), "unrelated error".to_string())],
+            &[("op".into(), "unrelated error".into())],
             BlindSlotRejectFault::MissingEntryBore,
         ),
-        "wrong error for blind slot missing entry bore",
+        "wrong error for blind slot",
     );
     assert_assertion_err(
         verify_blind_slot_rejection_error(
-            &[("op".to_string(), "entry bore required".to_string())],
+            &[("op".into(), "entry bore required".into())],
             BlindSlotRejectFault::NeckReachExceeded,
         ),
-        "entry-bore error must not satisfy neck-reach-exceeded",
+        "mismatched blind slot fault",
     );
 
-    let wrong_geom_tool = flat_endmill("t1", 1, 8.0)
-        .coolant(CoolantMode::Flood)
-        .build();
     let mut lib = ToolLibrary::default();
-    lib.tools.push(wrong_geom_tool);
+    lib.tools.push(
+        flat_endmill("t1", 1, 8.0)
+            .coolant(CoolantMode::Flood)
+            .build(),
+    );
     let report = FusionImportReport {
         library: lib,
         imported_tool_count: 1,
@@ -903,14 +796,14 @@ fn neg_p48_m3_extended_strategies_and_specialty_fusion_reject_defects() {
     };
     assert_assertion_err(
         verify_single_specialty_fusion_cutter(&report, FusionSpecialtyCutterKind::Lollipop, 8.0),
-        "flat endmill must not satisfy Lollipop specialty cutter check",
+        "flat != Lollipop",
     );
     assert_assertion_err(
         verify_fusion_coolant_modes(&report),
-        "missing Disabled coolant mode in Fusion import report",
+        "missing Disabled coolant",
     );
     assert_assertion_err(
         verify_fusion_zero_diameter_skipped(&report),
-        "non-zero imported count must fail zero-diameter-skipped check",
+        "non-zero count",
     );
 }

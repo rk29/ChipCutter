@@ -164,6 +164,110 @@ macro_rules! require_exec_ok {
     };
 }
 
+// ── Step Handler & Capture Verifier Macros ───────────────────────────────────────────────────────
+
+/// Generates a non-capturing `StepHandler` closure that extracts an `Option<T>` slot from
+/// [`crate::world::BddWorld`] and passes a reference to `$verifier` (optionally recording a
+/// trace observation first) or evaluates an inline closure body.
+///
+/// Always pass the resulting expression directly to `reg.then("...", then_slot!(...))` so
+/// `StepRegistry`'s `#[track_caller]` records the exact registration line in `source_file`/`source_line`.
+macro_rules! then_slot {
+    ($($field:ident).+ => $verifier:path) => {
+        |world: &mut $crate::world::BddWorld| -> ::std::result::Result<(), $crate::registry::StepError> {
+            let cap = require_state!(world.$($field).+.as_ref());
+            $verifier(cap)
+        }
+    };
+    ($($field:ident).+, $label:literal => $verifier:path) => {
+        |world: &mut $crate::world::BddWorld| -> ::std::result::Result<(), $crate::registry::StepError> {
+            let cap = require_state!(world.$($field).+.as_ref(), $label);
+            $verifier(cap)
+        }
+    };
+    ($($field:ident).+, $label:literal => |$cap:ident| $body:expr) => {
+        |world: &mut $crate::world::BddWorld| -> ::std::result::Result<(), $crate::registry::StepError> {
+            let $cap = require_state!(world.$($field).+.as_ref(), $label);
+            $body
+        }
+    };
+    ($($field:ident).+, obs: $key:literal => |$cap:ident| $val:expr, $verifier:path) => {
+        |world: &mut $crate::world::BddWorld| -> ::std::result::Result<(), $crate::registry::StepError> {
+            let $cap = require_state!(world.$($field).+.clone());
+            world.record_observation($key, $val);
+            $verifier(&$cap)
+        }
+    };
+    ($($field:ident).+ => |$cap:ident| $body:expr) => {
+        |world: &mut $crate::world::BddWorld| -> ::std::result::Result<(), $crate::registry::StepError> {
+            let $cap = require_state!(world.$($field).+.as_ref());
+            $body
+        }
+    };
+    ($($field:ident).+, obs: $key:literal => |$ocap:ident| $val:expr, |$cap:ident| $body:expr) => {
+        |world: &mut $crate::world::BddWorld| -> ::std::result::Result<(), $crate::registry::StepError> {
+            let $ocap = require_state!(world.$($field).+.clone());
+            world.record_observation($key, $val);
+            let $cap = &$ocap;
+            $body
+        }
+    };
+}
+
+/// Declares concise pure read-only `fn(&Capture) -> Result<(), StepError>` verifier functions
+/// backed by `ensure_step!`.
+macro_rules! define_capture_verifiers {
+    (
+        $(
+            $(#[$meta:meta])*
+            $vis:vis fn $name:ident($cap:ident: &$ty:ty) => $cond:expr, $fmt:literal $(, $arg:expr)* ;
+        )*
+    ) => {
+        $(
+            $(#[$meta])*
+            $vis fn $name($cap: &$ty) -> ::std::result::Result<(), $crate::registry::StepError> {
+                ensure_step!($cond, $fmt $(, $arg)*);
+                Ok(())
+            }
+        )*
+    };
+}
+
+/// Declares composite `fn(&Capture) -> Result<(), StepError>` verifiers that sequence
+/// multiple existing single-responsibility verifiers.
+macro_rules! define_composite_verifiers {
+    (
+        $(
+            $(#[$meta:meta])*
+            $vis:vis fn $name:ident($cap:ident: &$ty:ty) => [$($sub:path),+ $(,)?];
+        )*
+    ) => {
+        $(
+            $(#[$meta])*
+            $vis fn $name($cap: &$ty) -> ::std::result::Result<(), $crate::registry::StepError> {
+                $( $sub($cap)?; )+
+                Ok(())
+            }
+        )*
+    };
+}
+
+/// Generates a non-capturing `StepHandler` closure that requires the active project document
+/// via `world.require_project()?` and invokes `$verifier(project)` or an inline body.
+macro_rules! then_project {
+    ($verifier:path) => {
+        |world: &mut $crate::world::BddWorld| -> ::std::result::Result<(), $crate::registry::StepError> {
+            $verifier(world.require_project()?)
+        }
+    };
+    (|$proj:ident, $world:ident| $body:expr) => {
+        |$world: &mut $crate::world::BddWorld| -> ::std::result::Result<(), $crate::registry::StepError> {
+            let $proj = $world.require_project()?;
+            $body
+        }
+    };
+}
+
 // ── World & Driver Helpers ───────────────────────────────────────────────────────────────────────
 
 /// Shared user-driver toolpath generation path used by every `Given` toolpath precondition and

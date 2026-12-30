@@ -4,132 +4,198 @@ use crate::{
     driver::cli_command_coverage_types::*,
     registry::StepError,
     steps::params::{
-        CliOpStrategyFamily, CliProfileDomain, CliStockMode, CliTransformScope,
-        WorkholdingFixtureKind, WorkholdingWizardKind,
+        CliInspectFormatKind, CliOpStrategyFamily, CliProfileDomain, CliStockMode,
+        CliTransformScope, WorkholdingFixtureKind, WorkholdingWizardKind,
     },
 };
 
 // ── Pure Read-Only Single-Scenario Verifiers (public for negative tests) ─────────────────────────
 
-pub fn verify_r2_reject_batch(out: &CliR2RejectBatchOutcome) -> Result<(), StepError> {
-    ensure_step!(
+define_capture_verifiers! {
+    pub fn verify_r2_reject_batch(out: &CliR2RejectBatchOutcome) =>
         out.expected_count != 0
             && out.rejected_count == out.expected_count
             && out.all_messages_non_empty,
-        "CLI rejection batch failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_sketch_primitives(out: &CliR2SketchPrimitivesOutcome) -> Result<(), StepError> {
-    ensure_step!(
+        "CLI rejection batch failed: {out:?}";
+    pub fn verify_r2_sketch_primitives(out: &CliR2SketchPrimitivesOutcome) =>
         !out.sketch_id.is_empty()
             && out.json_valid
             && out.entity_count >= 3
             && out.region_count >= 1
             && out.hole_count >= 4,
-        "CLI sketch primitives check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_sketch_edit(out: &CliR2SketchEditOutcome) -> Result<(), StepError> {
-    ensure_step!(
+        "CLI sketch primitives check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_sketch_edit(out: &CliR2SketchEditOutcome) =>
         out.moved_entity_id == "e_rect_1"
             && out.construction_toggled
             && out.removed_entity_id == "e_rect_1"
             && out.human_output_non_empty,
-        "CLI sketch edit check failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_sketch_extract(out: &CliR2SketchExtractOutcome) -> Result<(), StepError> {
-    ensure_step!(
+        "CLI sketch edit check failed: {out:?}";
+    pub fn verify_r2_sketch_extract(out: &CliR2SketchExtractOutcome) =>
         out.aligned && out.extracted_feature_count != 0 && out.human_output_non_empty,
-        "CLI sketch extract check failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_sketch_misaligned(out: &CliR2SketchMisalignedOutcome) -> Result<(), StepError> {
-    ensure_step!(
+        "CLI sketch extract check failed: {out:?}";
+    pub fn verify_r2_sketch_misaligned(out: &CliR2SketchMisalignedOutcome) =>
         out.exited_nonzero
             && out.aligned_flag == Some(false)
             && out.error_kind == "sketch_not_aligned_with_setup_z"
             && out.human_failed,
-        "CLI sketch misaligned check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_tools_project_edit(out: &CliR2ToolsProjectEditOutcome) -> Result<(), StepError> {
-    ensure_step!(
+        "CLI sketch misaligned check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_tools_project_edit(out: &CliR2ToolsProjectEditOutcome) =>
         out.added_tool_ids.len() >= 2
             && out.edited_tool_id == "t_flat_r2"
             && (out.persisted_diameter_mm - 7.5).abs() <= 1e-6
             && out.persisted_flutes == 4
             && out.inspect_human_non_empty,
-        "CLI tools project edit check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_tools_global_crud(out: &CliR2ToolsGlobalCrudOutcome) -> Result<(), StepError> {
-    ensure_step!(
+        "CLI tools project edit check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_tools_global_crud(out: &CliR2ToolsGlobalCrudOutcome) =>
         out.preferred_count != 0
             && out.duplicate_succeeded
             && out.remove_succeeded
             && out.human_output_non_empty,
-        "CLI tools global CRUD check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_presets_crud(out: &CliR2PresetsCrudOutcome) -> Result<(), StepError> {
-    ensure_step!(
+        "CLI tools global CRUD check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_presets_crud(out: &CliR2PresetsCrudOutcome) =>
         out.manual_preset_id == "al_manual_sfm"
             && out.derived_preset_id == "al_derived_ovr"
             && out.overwrite_succeeded
             && out.deleted_preset_id == "al_derived_ovr",
-        "CLI presets CRUD check failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_calc_thinning(out: &CliR2CalcThinningOutcome) -> Result<(), StepError> {
-    ensure_step!(
+        "CLI presets CRUD check failed: {out:?}";
+    pub fn verify_r2_calc_thinning(out: &CliR2CalcThinningOutcome) =>
         out.narrow_rpm > 9000.0
             && out.narrow_feed_mm_min > 800.0
             && out.narrow_thinning_active
             && out.narrow_multiplier > 1.05
             && !out.wide_thinning_active
             && (out.wide_multiplier - 1.0).abs() <= 1e-6,
-        "CLI calc radial chip thinning check failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_match_preset(out: &CliR2MatchPresetOutcome) -> Result<(), StepError> {
-    ensure_step!(
+        "CLI calc radial chip thinning check failed: {out:?}";
+    pub fn verify_r2_match_preset(out: &CliR2MatchPresetOutcome) =>
         out.human_match_non_empty && out.resolved_preset_present,
-        "CLI match-preset check failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_fusion_import(out: &CliR2FusionImportOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.imported_tool_count == 2
-            && out.imported_preset_count == 2
+        "CLI match-preset check failed: {out:?}";
+    pub fn verify_r2_fusion_import(out: &CliR2FusionImportOutcome) =>
+        out.imported_tool_count == 2 && out.imported_preset_count == 2 && out.human_output_non_empty,
+        "CLI Fusion import check failed: {out:?}";
+    pub fn verify_r2_wcs_pin_align(out: &CliR2WcsPinAlignOutcome) =>
+        !out.setup_id.is_empty()
+            && out.probed_pin_datum_present
+            && out.alignment_updated
             && out.human_output_non_empty,
-        "CLI Fusion import check failed: {out:?}"
-    );
-    Ok(())
+        "CLI WCS pin/align check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_carryover(out: &CliR2CarryoverOutcome) =>
+        out.link_succeeded && out.clear_succeeded && out.carryover_cleared_in_project,
+        "CLI carryover link/clear check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_rotary_post_bodies(out: &CliR2RotaryBodiesPart) =>
+        out.rotary_modes_verified >= 2
+            && out.set_post_human_and_json_ok
+            && out.target_bodies_set_and_cleared_ok,
+        "CLI rotary/post/target-bodies check failed: {out:?}";
+    pub fn verify_r2_op_select(out: &CliR2OpSelectOutcome) =>
+        out.cad_selection_succeeded && out.sketch_selection_succeeded && out.selection_persisted,
+        "CLI operation select check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_op_lifecycle(out: &CliR2OpLifecycleOutcome) =>
+        out.suppress_succeeded
+            && out.duplicate_succeeded
+            && out.reorder_succeeded
+            && out.remove_succeeded
+            && out.duplicate_removed_in_project,
+        "CLI operation lifecycle check failed: {out:?}";
+    pub fn verify_r2_workholding_plate(out: &CliR2PlateAssemblyOutcome) =>
+        !out.fixture_id.is_empty() && !out.pin_id.is_empty() && !out.clamp_id.is_empty(),
+        "CLI fixture plate assembly check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_project_lifecycle(out: &CliR2ProjectLifecycleOutcome) =>
+        out.pure_2d && out.material_id == "aluminum-6061-t6" && out.schema_version >= 1,
+        "CLI project lifecycle check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_machine_swap(out: &CliR2MachineSwapOutcome) =>
+        out.dry_run_human_non_empty && out.target_machine_id == "generic",
+        "CLI machine swap check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_keepout_lifecycle(out: &CliR2KeepoutLifecycleOutcome) =>
+        out.created_keepout_id == "ko_box_1"
+            && !out.applied_setup_id.is_empty()
+            && out.removed_keepout_id == "ko_box_1",
+        "CLI keep-out lifecycle check failed: {out:?}";
+    pub fn verify_r2_filtered_generate_cl(out: &CliR2FilteredGenerateOutcome) =>
+        out.passed && out.cl_schema_version == 1 && out.cl_operation_count != 0,
+        "CLI filtered generate CL-data check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_inspect_formats(out: &CliR2InspectFormatsOutcome) =>
+        out.step_kind == "step"
+            && out.mesh_kind == "mesh"
+            && out.vector_kind == "vector_2d"
+            && out.imperial_human_non_empty,
+        "CLI inspect formats check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_advisor_fix(out: &CliR2AdvisorFixOutcome) =>
+        out.strict_check_failed && out.strict_human_non_empty && out.applied_fix_count != 0,
+        "CLI advisor check/fix failed: {out:?}";
+    pub fn verify_r2_reach(out: &CliR2ReachOutcome) =>
+        !out.setup_id.is_empty() && out.tool_diameter_mm > 0.0 && out.oversized_tool_human_non_empty,
+        "CLI reach analysis check failed: {out:?}";
+    pub fn verify_r2_verify_gcode_positive(out: &CliR2VerifyGcodePositiveOutcome) =>
+        out.bounds_passed && out.cyl_passed && out.stl_exported,
+        "CLI verify-gcode positive check failed: {out:?}";
+    pub fn verify_r2_verify_gcode_crash(out: &CliR2VerifyGcodeCrashOutcome) =>
+        out.exited_nonzero && out.human_output_non_empty,
+        "CLI verify-gcode strict crash check failed: {out:?}";
+    pub fn verify_r2_validate_pass(out: &CliR2ValidatePassOutcome) =>
+        out.human_passed_banner
+            && out.human_physics_section
+            && out.json_passed
+            && out.json_physics_present,
+        "CLI validate physics pass check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_simulate_metrology(out: &CliR2SimulateMetrologyOutcome) =>
+        out.tridexel_ray_hits != 0
+            && out.heightmap_ray_hits != 0
+            && out.smooth_preview_present
+            && out.surface_finish_present
+            && out.stock_stl_exists,
+        "CLI simulate metrology check failed: {out:?}";
+    pub fn verify_r2_sim_tridexel_probes(out: &CliR2SimulateMetrologyOutcome) =>
+        out.tridexel_ray_hits != 0,
+        "CLI tri-dexel simulation reported 0 hit ray probes: {out:?}";
+    pub fn verify_r2_sim_heightmap_probes(out: &CliR2SimulateMetrologyOutcome) =>
+        out.heightmap_ray_hits != 0,
+        "CLI heightmap simulation reported 0 hit ray probes: {out:?}";
+    pub fn verify_r2_sim_smooth_preview(out: &CliR2SimulateMetrologyOutcome) =>
+        out.smooth_preview_present,
+        "CLI simulation missing smooth preview metrics: {out:?}";
+    pub fn verify_r2_sim_surface_finish(out: &CliR2SimulateMetrologyOutcome) =>
+        out.surface_finish_present,
+        "CLI simulation missing surface finish metrics: {out:?}";
+    pub fn verify_r2_sim_stock_stl(out: &CliR2SimulateMetrologyOutcome) =>
+        out.stock_stl_exists,
+        "CLI simulation did not export final stock STL: {out:?}";
+    pub fn verify_r2_carryover_build(out: &CliR2CarryoverBuildOutcome) =>
+        out.build_succeeded_banner && out.summary_file_count >= 2,
+        "CLI carryover build check failed: {out:?}";
+    pub fn verify_r2_reload_step(out: &CliR2ReloadStepOutcome) =>
+        out.human_banner_present && out.json_passed,
+        "CLI reload-step check failed: {out:?}";
+    #[cfg(test)]
+    pub fn verify_r2_bundle_round_trip(out: &CliR2BundleRoundTripOutcome) =>
+        out.pack_banner_present
+            && out.unpack_banner_present
+            && out.expected_setup_count != 0
+            && out.unpacked_setup_count == out.expected_setup_count,
+        "CLI bundle round-trip check failed: {out:?}";
+    pub fn verify_r2_carryover_linked(out: &CliR2CarryoverOutcome) =>
+        out.link_succeeded && out.carryover_linked_to_setup0,
+        "CLI carryover link failed: {out:?}";
+    pub fn verify_r2_carryover_cleared(out: &CliR2CarryoverOutcome) =>
+        out.clear_succeeded && out.carryover_cleared_in_project,
+        "CLI carryover clear failed: {out:?}";
+    pub fn verify_r2_tools_global_added(out: &CliR2ToolsGlobalCrudOutcome) =>
+        out.tool_listed, "CLI global tool add not listed: {out:?}";
+    pub fn verify_r2_tools_global_removed(out: &CliR2ToolsGlobalCrudOutcome) =>
+        out.remove_succeeded && out.tool_absent,
+        "CLI global tool remove failed: {out:?}";
 }
 
 pub fn verify_r2_single_stock_mode(
@@ -143,37 +209,6 @@ pub fn verify_r2_single_stock_mode(
             && rec.human_and_json_ok,
         "CLI stock mode '{}' check failed: {rec:?}",
         mode.as_str()
-    );
-    Ok(())
-}
-
-pub fn verify_r2_wcs_pin_align(out: &CliR2WcsPinAlignOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        !out.setup_id.is_empty()
-            && out.probed_pin_datum_present
-            && out.alignment_updated
-            && out.human_output_non_empty,
-        "CLI WCS pin/align check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_carryover(out: &CliR2CarryoverOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.link_succeeded && out.clear_succeeded && out.carryover_cleared_in_project,
-        "CLI carryover link/clear check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_rotary_post_bodies(out: &CliR2RotaryBodiesPart) -> Result<(), StepError> {
-    ensure_step!(
-        out.rotary_modes_verified >= 2
-            && out.set_post_human_and_json_ok
-            && out.target_bodies_set_and_cleared_ok,
-        "CLI rotary/post/target-bodies check failed: {out:?}"
     );
     Ok(())
 }
@@ -208,27 +243,6 @@ pub fn verify_r2_op_family(
     Ok(())
 }
 
-pub fn verify_r2_op_select(out: &CliR2OpSelectOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.cad_selection_succeeded && out.sketch_selection_succeeded && out.selection_persisted,
-        "CLI operation select check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_op_lifecycle(out: &CliR2OpLifecycleOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.suppress_succeeded
-            && out.duplicate_succeeded
-            && out.reorder_succeeded
-            && out.remove_succeeded
-            && out.duplicate_removed_in_project,
-        "CLI operation lifecycle check failed: {out:?}"
-    );
-    Ok(())
-}
-
 #[cfg(test)]
 pub fn verify_r2_workholding_fixture(
     out: &CliR2FixtureKindOutcome,
@@ -245,10 +259,28 @@ pub fn verify_r2_workholding_fixture(
     Ok(())
 }
 
-pub fn verify_r2_workholding_plate(out: &CliR2PlateAssemblyOutcome) -> Result<(), StepError> {
+pub fn verify_r2_workholding_fixture_added(
+    out: &CliR2FixtureKindOutcome,
+    fixture: WorkholdingFixtureKind,
+) -> Result<(), StepError> {
     ensure_step!(
-        !out.fixture_id.is_empty() && !out.pin_id.is_empty() && !out.clamp_id.is_empty(),
-        "CLI fixture plate assembly check failed: {out:?}"
+        out.kind == fixture.as_str() && !out.fixture_id.is_empty() && out.listed_in_setup,
+        "CLI workholding add '{}' failed: {out:?}",
+        fixture.as_str()
+    );
+    Ok(())
+}
+
+pub fn verify_r2_workholding_fixture_removed(
+    out: &CliR2FixtureKindOutcome,
+    fixture: WorkholdingFixtureKind,
+) -> Result<(), StepError> {
+    ensure_step!(
+        out.kind == fixture.as_str()
+            && !out.removed_id.is_empty()
+            && out.remaining_fixture_count == 0,
+        "CLI workholding remove '{}' failed: {out:?}",
+        fixture.as_str()
     );
     Ok(())
 }
@@ -284,35 +316,6 @@ pub fn verify_r2_workholding_wizard(
 }
 
 #[cfg(test)]
-pub fn verify_r2_project_lifecycle(out: &CliR2ProjectLifecycleOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.pure_2d && out.material_id == "aluminum-6061-t6" && out.schema_version >= 1,
-        "CLI project lifecycle check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_machine_swap(out: &CliR2MachineSwapOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.dry_run_human_non_empty && out.target_machine_id == "generic",
-        "CLI machine swap check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_keepout_lifecycle(out: &CliR2KeepoutLifecycleOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.created_keepout_id == "ko_box_1"
-            && !out.applied_setup_id.is_empty()
-            && out.removed_keepout_id == "ko_box_1",
-        "CLI keep-out lifecycle check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
 pub fn verify_r2_profile_round_trip(
     out: &CliR2ProfileRoundTripOutcome,
     domain: CliProfileDomain,
@@ -343,29 +346,33 @@ pub fn verify_r2_profile_builtin_reject(
     Ok(())
 }
 
-pub fn verify_r2_filtered_generate_cl(out: &CliR2FilteredGenerateOutcome) -> Result<(), StepError> {
+pub fn verify_r2_profile_listed(
+    out: &CliR2ProfileRoundTripOutcome,
+    domain: CliProfileDomain,
+) -> Result<(), StepError> {
     ensure_step!(
-        out.passed && out.cl_schema_version == 1 && out.cl_operation_count != 0,
-        "CLI filtered generate CL-data check failed: {out:?}"
+        out.domain == domain.as_str() && out.profile_listed,
+        "CLI profile '{}' not listed in catalog: {out:?}",
+        domain.as_str()
     );
     Ok(())
 }
 
-#[cfg(test)]
-pub fn verify_r2_inspect_formats(out: &CliR2InspectFormatsOutcome) -> Result<(), StepError> {
+pub fn verify_r2_profile_absent(
+    out: &CliR2ProfileRoundTripOutcome,
+    domain: CliProfileDomain,
+) -> Result<(), StepError> {
     ensure_step!(
-        out.step_kind == "step"
-            && out.mesh_kind == "mesh"
-            && out.vector_kind == "vector_2d"
-            && out.imperial_human_non_empty,
-        "CLI inspect formats check failed: {out:?}"
+        out.domain == domain.as_str() && out.profile_absent,
+        "CLI profile '{}' still present after deletion: {out:?}",
+        domain.as_str()
     );
     Ok(())
 }
 
 pub fn verify_r2_inspect_single_format(
     out: &CliR2InspectFormatsOutcome,
-    format: crate::steps::params::CliInspectFormatKind,
+    format: CliInspectFormatKind,
 ) -> Result<(), StepError> {
     let expected = format.expected_json_kind();
     ensure_step!(
@@ -413,218 +420,6 @@ pub fn verify_r2_keepout_clearance(
         "CLI keepout radial clearance {:.3} != expected {:.3}",
         out.radial_clearance_mm,
         expected_radial_mm
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_advisor_fix(out: &CliR2AdvisorFixOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.strict_check_failed && out.strict_human_non_empty && out.applied_fix_count != 0,
-        "CLI advisor check/fix failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_reach(out: &CliR2ReachOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        !out.setup_id.is_empty()
-            && out.tool_diameter_mm > 0.0
-            && out.oversized_tool_human_non_empty,
-        "CLI reach analysis check failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_verify_gcode_positive(
-    out: &CliR2VerifyGcodePositiveOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.bounds_passed && out.cyl_passed && out.stl_exported,
-        "CLI verify-gcode positive check failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_verify_gcode_crash(out: &CliR2VerifyGcodeCrashOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.exited_nonzero && out.human_output_non_empty,
-        "CLI verify-gcode strict crash check failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_validate_pass(out: &CliR2ValidatePassOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.human_passed_banner
-            && out.human_physics_section
-            && out.json_passed
-            && out.json_physics_present,
-        "CLI validate physics pass check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_simulate_metrology(out: &CliR2SimulateMetrologyOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.tridexel_ray_hits != 0
-            && out.heightmap_ray_hits != 0
-            && out.smooth_preview_present
-            && out.surface_finish_present
-            && out.stock_stl_exists,
-        "CLI simulate metrology check failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_sim_tridexel_probes(out: &CliR2SimulateMetrologyOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.tridexel_ray_hits != 0,
-        "CLI tri-dexel simulation reported 0 hit ray probes: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_sim_heightmap_probes(
-    out: &CliR2SimulateMetrologyOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.heightmap_ray_hits != 0,
-        "CLI heightmap simulation reported 0 hit ray probes: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_sim_smooth_preview(out: &CliR2SimulateMetrologyOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.smooth_preview_present,
-        "CLI simulation missing smooth preview metrics: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_sim_surface_finish(out: &CliR2SimulateMetrologyOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.surface_finish_present,
-        "CLI simulation missing surface finish metrics: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_sim_stock_stl(out: &CliR2SimulateMetrologyOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.stock_stl_exists,
-        "CLI simulation did not export final stock STL: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_carryover_build(out: &CliR2CarryoverBuildOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.build_succeeded_banner && out.summary_file_count >= 2,
-        "CLI carryover build check failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_reload_step(out: &CliR2ReloadStepOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.human_banner_present && out.json_passed,
-        "CLI reload-step check failed: {out:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_bundle_round_trip(out: &CliR2BundleRoundTripOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.pack_banner_present
-            && out.unpack_banner_present
-            && out.expected_setup_count != 0
-            && out.unpacked_setup_count == out.expected_setup_count,
-        "CLI bundle round-trip check failed: {out:?}"
-    );
-    Ok(())
-}
-
-// ── Single-Action Current-State Focused Verifiers ────────────────────────────────────────────────
-
-pub fn verify_r2_carryover_linked(out: &CliR2CarryoverOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.link_succeeded && out.carryover_linked_to_setup0,
-        "CLI carryover link failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_carryover_cleared(out: &CliR2CarryoverOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.clear_succeeded && out.carryover_cleared_in_project,
-        "CLI carryover clear failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_workholding_fixture_added(
-    out: &CliR2FixtureKindOutcome,
-    fixture: WorkholdingFixtureKind,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.kind == fixture.as_str() && !out.fixture_id.is_empty() && out.listed_in_setup,
-        "CLI workholding add '{}' failed: {out:?}",
-        fixture.as_str()
-    );
-    Ok(())
-}
-
-pub fn verify_r2_workholding_fixture_removed(
-    out: &CliR2FixtureKindOutcome,
-    fixture: WorkholdingFixtureKind,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.kind == fixture.as_str()
-            && !out.removed_id.is_empty()
-            && out.remaining_fixture_count == 0,
-        "CLI workholding remove '{}' failed: {out:?}",
-        fixture.as_str()
-    );
-    Ok(())
-}
-
-pub fn verify_r2_tools_global_added(out: &CliR2ToolsGlobalCrudOutcome) -> Result<(), StepError> {
-    ensure_step!(out.tool_listed, "CLI global tool add not listed: {out:?}");
-    Ok(())
-}
-
-pub fn verify_r2_tools_global_removed(out: &CliR2ToolsGlobalCrudOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.remove_succeeded && out.tool_absent,
-        "CLI global tool remove failed: {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_profile_listed(
-    out: &CliR2ProfileRoundTripOutcome,
-    domain: CliProfileDomain,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.domain == domain.as_str() && out.profile_listed,
-        "CLI profile '{}' not listed in catalog: {out:?}",
-        domain.as_str()
-    );
-    Ok(())
-}
-
-pub fn verify_r2_profile_absent(
-    out: &CliR2ProfileRoundTripOutcome,
-    domain: CliProfileDomain,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.domain == domain.as_str() && out.profile_absent,
-        "CLI profile '{}' still present after deletion: {out:?}",
-        domain.as_str()
     );
     Ok(())
 }

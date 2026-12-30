@@ -91,71 +91,166 @@ pub fn register(reg: &mut StepRegistry) {
     // Then
     reg.then_template(
         "the roughing pocket maximum stepdown equals {stepdown:VarNum} mm",
-        then_roughing_pocket_stepdown_equals,
+        then_op_stepdown_equals,
     );
     reg.then(
         "the roughing pocket operation is flagged out of date",
-        then_roughing_pocket_out_of_date,
+        then_project!(|p, w| super::keepout::verify_op_dirty(
+            p,
+            w.active_setup_idx,
+            w.cam_config_commands.rough_op_idx.unwrap_or(0),
+            "roughing pocket",
+        )),
     );
     reg.then(
         "the unrelated facing operation remains out of date",
-        then_unrelated_facing_remains_out_of_date,
+        then_project!(|p, w| super::keepout::verify_op_dirty(
+            p,
+            w.active_setup_idx,
+            w.cam_config_commands.facing_op_idx.unwrap_or(0),
+            "unrelated facing",
+        )),
     );
     reg.then(
         "the roughing pocket operation uses the assigned cutter embedded in the project",
-        then_roughing_uses_assigned_embedded_cutter,
+        then_project!(|p, w| {
+            let tid = require_state!(w.cam_config_commands.assigned_tool_id.as_ref());
+            verify_op_uses_embedded_tool(
+                p,
+                w.active_setup_idx,
+                w.cam_config_commands.rough_op_idx.unwrap_or(0),
+                tid,
+            )
+        }),
     );
     reg.then(
         "the roughing pocket operation cutting preset matches the project workpiece material",
-        then_roughing_preset_matches_material,
+        then_project!(|p, w| verify_op_preset_matches_material(
+            p,
+            w.active_setup_idx,
+            w.cam_config_commands.rough_op_idx.unwrap_or(0),
+        )),
     );
     reg.then(
         "the roughing pocket operation holds the updated machining selection",
-        then_roughing_holds_updated_selection,
+        then_project!(|p, w| {
+            let sk = require_state!(w.cam_config_commands.alternate_pocket_sketch_id.as_deref());
+            verify_op_holds_sketch_selection(
+                p,
+                w.active_setup_idx,
+                w.cam_config_commands.rough_op_idx.unwrap_or(0),
+                sk,
+            )
+        }),
     );
     reg.then_template(
         "the contour operation contains {count:usize} manual holding tab(s) at normalized position {pos:VarNum}",
-        then_contour_has_manual_tab_at,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_manual_holding_tab(
+                w.require_project()?,
+                w.active_setup_idx,
+                w.cam_config_commands.contour_op_idx.unwrap_or(0),
+                a.usize("count")?,
+                a.var_num("pos")?,
+            )
+        },
     );
     reg.then(
         "the contour operation is flagged out of date",
-        then_contour_op_out_of_date,
+        then_project!(|p, w| super::keepout::verify_op_dirty(
+            p,
+            w.active_setup_idx,
+            w.cam_config_commands.contour_op_idx.unwrap_or(0),
+            "contour",
+        )),
     );
     reg.then(
         "the active roughing operation receives the safe machinability fix",
-        then_active_roughing_received_fix,
+        then_project!(|p, w| {
+            let before = require_state!(w.cam_config_commands.active_rough_before_fix.as_ref());
+            let count = w.cam_config_commands.advisor_applied_count.unwrap_or(0);
+            verify_active_op_received_advisor_fix(
+                p,
+                w.active_setup_idx,
+                w.cam_config_commands.rough_op_idx.unwrap_or(0),
+                before,
+                count,
+            )
+        }),
     );
     reg.then(
         "the active roughing operation is flagged out of date",
-        then_active_roughing_out_of_date,
+        then_project!(|p, w| super::keepout::verify_op_dirty(
+            p,
+            w.active_setup_idx,
+            w.cam_config_commands.rough_op_idx.unwrap_or(0),
+            "active roughing",
+        )),
     );
     reg.then(
         "the suppressed contour operation cutting parameters remain unchanged",
-        then_suppressed_contour_unchanged,
+        then_project!(|p, w| {
+            let before =
+                require_state!(w.cam_config_commands.suppressed_contour_before_fix.as_ref());
+            verify_suppressed_op_unchanged(
+                p,
+                w.active_setup_idx,
+                w.cam_config_commands.contour_op_idx.unwrap_or(2),
+                before,
+            )
+        }),
     );
     reg.then(
         "the operation embedded cutter stores a concrete preset for the project workpiece material",
-        then_cutter_stores_concrete_preset,
+        then_project!(|p, w| {
+            let pid = require_state!(w.cam_config_commands.derived_preset_id.as_deref());
+            verify_embedded_cutter_stores_concrete_preset(
+                p,
+                w.active_setup_idx,
+                w.cam_config_commands.rough_op_idx.unwrap_or(0),
+                pid,
+            )
+        }),
     );
     reg.then(
         "the operation selects the saved concrete material preset",
-        then_op_selects_saved_concrete_preset,
+        then_project!(|p, w| {
+            let pid = require_state!(w.cam_config_commands.derived_preset_id.as_deref());
+            verify_op_selects_saved_preset(
+                p,
+                w.active_setup_idx,
+                w.cam_config_commands.rough_op_idx.unwrap_or(0),
+                pid,
+            )
+        }),
     );
     reg.then(
         "the operation feed overrides are cleared",
-        then_op_feed_overrides_cleared,
+        then_project!(|p, w| verify_op_feed_overrides_cleared(
+            p,
+            w.active_setup_idx,
+            w.cam_config_commands.rough_op_idx.unwrap_or(0),
+        )),
     );
     reg.then(
         "the operation is flagged out of date",
-        then_active_op_out_of_date,
+        then_project!(|p, w| super::keepout::verify_op_dirty(
+            p,
+            w.active_setup_idx,
+            w.cam_config_commands.rough_op_idx.unwrap_or(0),
+            "operation",
+        )),
     );
     reg.then_param(
         "the operation configuration request is rejected with a {fault:OpConfigFault} error",
-        then_op_config_rejected_with_fault,
+        |w: &mut BddWorld, fault: OpConfigFault| {
+            let obs = require_state!(w.cam_config_commands.op_fault.as_ref(), "p55.op_fault");
+            verify_op_fault_rejected(obs, fault)
+        },
     );
     reg.then(
         "the active operation configuration remains unchanged",
-        then_active_op_config_unchanged,
+        then_slot!(cam_config_commands.op_fault, "p55.op_fault" => verify_op_config_unchanged),
     );
     reg.then_template(
         "the operation maximum stepdown equals {stepdown:VarNum} mm",
@@ -951,193 +1046,7 @@ pub fn verify_op_config_unchanged(obs: &P55OpFaultObs) -> Result<(), StepError> 
     Ok(())
 }
 
-// ── Then ─────────────────────────────────────────────────────────────────────────────────────────
-
-fn then_roughing_pocket_stepdown_equals(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let stepdown = args.var_num("stepdown")?;
-    let proj = world.require_project()?;
-    verify_op_stepdown(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-        stepdown,
-    )
-}
-
-fn then_roughing_pocket_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    super::keepout::verify_op_dirty(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-        "roughing pocket",
-    )
-}
-
-fn then_unrelated_facing_remains_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    super::keepout::verify_op_dirty(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.facing_op_idx.unwrap_or(0),
-        "unrelated facing",
-    )
-}
-
-fn then_roughing_uses_assigned_embedded_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let tid = require_state!(world.cam_config_commands.assigned_tool_id.as_ref());
-    verify_op_uses_embedded_tool(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-        tid,
-    )
-}
-
-fn then_roughing_preset_matches_material(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_op_preset_matches_material(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-    )
-}
-
-fn then_roughing_holds_updated_selection(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let sk = require_state!(
-        world
-            .cam_config_commands
-            .alternate_pocket_sketch_id
-            .as_deref()
-    );
-    verify_op_holds_sketch_selection(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-        sk,
-    )
-}
-
-fn then_contour_has_manual_tab_at(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let count = args.usize("count")?;
-    let pos = args.var_num("pos")?;
-    let proj = world.require_project()?;
-    verify_manual_holding_tab(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.contour_op_idx.unwrap_or(0),
-        count,
-        pos,
-    )
-}
-
-fn then_contour_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    super::keepout::verify_op_dirty(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.contour_op_idx.unwrap_or(0),
-        "contour",
-    )
-}
-
-fn then_active_roughing_received_fix(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let before = require_state!(world.cam_config_commands.active_rough_before_fix.as_ref());
-    let count = world.cam_config_commands.advisor_applied_count.unwrap_or(0);
-    verify_active_op_received_advisor_fix(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-        before,
-        count,
-    )
-}
-
-fn then_active_roughing_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    super::keepout::verify_op_dirty(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-        "active roughing",
-    )
-}
-
-fn then_suppressed_contour_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let before = require_state!(
-        world
-            .cam_config_commands
-            .suppressed_contour_before_fix
-            .as_ref()
-    );
-    verify_suppressed_op_unchanged(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.contour_op_idx.unwrap_or(2),
-        before,
-    )
-}
-
-fn then_cutter_stores_concrete_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let pid = require_state!(world.cam_config_commands.derived_preset_id.as_deref());
-    verify_embedded_cutter_stores_concrete_preset(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-        pid,
-    )
-}
-
-fn then_op_selects_saved_concrete_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let pid = require_state!(world.cam_config_commands.derived_preset_id.as_deref());
-    verify_op_selects_saved_preset(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-        pid,
-    )
-}
-
-fn then_op_feed_overrides_cleared(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_op_feed_overrides_cleared(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-    )
-}
-
-fn then_active_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    super::keepout::verify_op_dirty(
-        proj,
-        world.active_setup_idx,
-        world.cam_config_commands.rough_op_idx.unwrap_or(0),
-        "operation",
-    )
-}
-
-fn then_op_config_rejected_with_fault(
-    world: &mut BddWorld,
-    fault: OpConfigFault,
-) -> Result<(), StepError> {
-    let obs = require_state!(world.cam_config_commands.op_fault.as_ref(), "p55.op_fault");
-    verify_op_fault_rejected(obs, fault)
-}
-
-fn then_active_op_config_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.cam_config_commands.op_fault.as_ref(), "p55.op_fault");
-    verify_op_config_unchanged(obs)
-}
+// ── Shared Then Helper ───────────────────────────────────────────────────────────────────────────
 
 fn then_op_stepdown_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let stepdown = args.var_num("stepdown")?;

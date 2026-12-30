@@ -5,10 +5,10 @@ use std::path::PathBuf;
 
 use chip_project::create_private_temp_extract_dir;
 
+use super::dispatch_p60;
 use crate::{
     driver::surface_command_parity_types::{
-        CUSTOM_GLOBAL_TOOL_ID, MachineLibraryObs, SurfaceCommandParityOutcome,
-        SurfaceCommandParityRequest,
+        CUSTOM_GLOBAL_TOOL_ID, MachineLibraryObs, SurfaceCommandParityRequest as Req,
     },
     registry::{StepError, StepRegistry},
     steps::params::MachineSetupCatalogKind,
@@ -17,48 +17,94 @@ use crate::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "an isolated machine setup library workspace",
-        given_isolated_library_workspace,
-    );
+    reg.given("an isolated machine setup library workspace", |w| {
+        ensure_isolated_workspace(w).map(|_| ())
+    });
     reg.given_template(
         "a custom {catalog:MachineSetupCatalogKind} entry exists in the machine setup library",
-        given_custom_entry_exists,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let (config_dir, _) = ensure_isolated_workspace(w)?;
+            let catalog = args.param("catalog")?;
+            let _ = w.dispatch_surface_command_parity(Req::LibraryCreateCustom {
+                config_dir,
+                catalog,
+            })?;
+            Ok(())
+        },
     );
     reg.when_template(
         "I create a custom {catalog:MachineSetupCatalogKind} entry via machine setup library commands",
-        when_create_custom_entry,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let (config_dir, _) = ensure_isolated_workspace(w)?;
+            dispatch_p60(w, Req::LibraryCreateCustom { config_dir, catalog: args.param("catalog")? })
+        },
     );
     reg.then_template(
         "the custom {catalog:MachineSetupCatalogKind} entry is persisted in the machine setup library",
-        then_custom_entry_persisted,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let obs = require_state!(w.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
+            verify_custom_entry_persisted(obs, args.param("catalog")?)
+        },
     );
 
     reg.when_template(
         "I attempt to mutate a built-in {catalog:MachineSetupCatalogKind} entry via machine setup library commands",
-        when_mutate_builtin_entry,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let (config_dir, _) = ensure_isolated_workspace(w)?;
+            dispatch_p60(w, Req::LibraryMutateBuiltin { config_dir, catalog: args.param("catalog")? })
+        },
     );
     reg.then_template(
         "the machine setup library rejects the {catalog:MachineSetupCatalogKind} mutation as read-only",
-        then_builtin_mutation_rejected_read_only,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let obs = require_state!(w.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
+            verify_builtin_mutation_rejected_read_only(obs, args.param("catalog")?)
+        },
     );
 
     reg.when_template(
         "I delete the custom {catalog:MachineSetupCatalogKind} entry via machine setup library commands",
-        when_delete_custom_entry,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let (config_dir, _) = ensure_isolated_workspace(w)?;
+            dispatch_p60(w, Req::LibraryDeleteCustom { config_dir, catalog: args.param("catalog")? })
+        },
     );
     reg.then_template(
         "the custom {catalog:MachineSetupCatalogKind} entry is absent from the machine setup library",
-        then_custom_entry_absent,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let obs = require_state!(w.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
+            verify_custom_entry_absent(obs, args.param("catalog")?)
+        },
     );
 
     reg.given_template(
         "a saved project embedding a custom tool of diameter {orig_dia:VarNum} mm",
-        given_saved_project_with_custom_tool,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let orig_dia_mm = args.var_num("orig_dia")?;
+            let (config_dir, project_path) = ensure_isolated_workspace(w)?;
+            w.surface_command_parity.seeded_orig_dia_mm = Some(orig_dia_mm);
+            let _ = w.dispatch_surface_command_parity(Req::LibrarySeedDriftedProject {
+                config_dir,
+                project_path,
+                orig_dia_mm,
+                updated_global_dia_mm: None,
+            })?;
+            Ok(())
+        },
     );
     reg.when_template(
         "I update the custom tool diameter in the global tool library to {new_dia:VarNum} mm",
-        when_update_global_tool_diameter,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let (config_dir, project_path) = ensure_isolated_workspace(w)?;
+            dispatch_p60(
+                w,
+                Req::LibraryUpdateGlobalToolDia {
+                    config_dir,
+                    project_path,
+                    new_dia_mm: args.var_num("new_dia")?,
+                },
+            )
+        },
     );
     reg.then_template(
         "reopening the project preserves its embedded tool diameter of {orig_dia:VarNum} mm",
@@ -67,7 +113,21 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.given_template(
         "the global tool library has updated that custom tool diameter to {new_dia:VarNum} mm",
-        given_global_tool_updated_for_drift,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let new_dia_mm = args.var_num("new_dia")?;
+            let orig_dia_mm = require_state!(
+                w.surface_command_parity.seeded_orig_dia_mm,
+                "seeded_orig_dia_mm"
+            );
+            let (config_dir, project_path) = ensure_isolated_workspace(w)?;
+            let _ = w.dispatch_surface_command_parity(Req::LibrarySeedDriftedProject {
+                config_dir,
+                project_path,
+                orig_dia_mm,
+                updated_global_dia_mm: Some(new_dia_mm),
+            })?;
+            Ok(())
+        },
     );
     reg.when(
         "I open the project on desktop and confirm Re-Sync from Machine Setup",
@@ -75,38 +135,58 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "the loaded desktop project tool diameter equals {dia:VarNum} mm",
-        then_loaded_desktop_tool_dia_equals,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let obs = require_state!(w.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
+            verify_observed_project_tool_dia(obs, args.var_num("dia")?)
+        },
     );
     reg.then(
         "the dependent desktop operation is marked out of date",
-        then_dependent_desktop_op_dirty,
+        then_slot!(surface_command_parity.lib_obs, "p60 lib_obs" => verify_dependent_desktop_op_dirty),
     );
 
     reg.given(
         "the desktop project has been re-synced from Machine Setup on load",
-        given_desktop_project_resynced_on_load,
+        when_desktop_open_and_confirm_resync,
     );
-    reg.when(
-        "I invoke desktop Undo after drift re-sync",
-        when_desktop_undo_after_resync,
-    );
+    reg.when("I invoke desktop Undo after drift re-sync", |w| {
+        dispatch_p60(w, Req::DesktopUndoAfterDriftResync)
+    });
 
     reg.when(
         "I open the project on desktop and choose Keep Project Values",
-        when_desktop_open_and_keep_values,
+        |w| {
+            let (config_dir, project_path) = ensure_isolated_workspace(w)?;
+            dispatch_p60(
+                w,
+                Req::DesktopOpenDriftedAndKeep {
+                    config_dir,
+                    project_path,
+                },
+            )
+        },
     );
     reg.then(
         "the loaded desktop project has 0 pending edit history entries",
-        then_loaded_desktop_zero_pending_history,
+        then_slot!(surface_command_parity.lib_obs, "p60 lib_obs" => verify_loaded_desktop_zero_pending_history),
     );
 
     reg.when(
         "I inspect the drifted project for machine setup drift",
-        when_inspect_drifted_project_non_destructive,
+        |w| {
+            let (config_dir, project_path) = ensure_isolated_workspace(w)?;
+            dispatch_p60(
+                w,
+                Req::InspectDriftedProjectNonDestructive {
+                    config_dir,
+                    project_path,
+                },
+            )
+        },
     );
     reg.then(
         "the non-destructive drift report identifies the drifted custom tool",
-        then_non_destructive_drift_identifies_tool,
+        then_slot!(surface_command_parity.lib_obs, "p60 lib_obs" => verify_non_destructive_drift_identifies_tool),
     );
     reg.then_template(
         "the project on disk retains its embedded tool diameter of {orig_dia:VarNum} mm",
@@ -134,42 +214,23 @@ fn ensure_isolated_workspace(world: &mut BddWorld) -> Result<(PathBuf, PathBuf),
     Ok((cfg, proj))
 }
 
-fn given_isolated_library_workspace(world: &mut BddWorld) -> Result<(), StepError> {
-    let _ = ensure_isolated_workspace(world)?;
-    Ok(())
-}
-
-fn given_custom_entry_exists(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let catalog: MachineSetupCatalogKind = args.param("catalog")?;
-    let (config_dir, _) = ensure_isolated_workspace(world)?;
-    let _ = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::LibraryCreateCustom {
+fn when_desktop_open_and_confirm_resync(world: &mut BddWorld) -> Result<(), StepError> {
+    let (config_dir, project_path) = ensure_isolated_workspace(world)?;
+    dispatch_p60(
+        world,
+        Req::DesktopOpenDriftedAndResync {
             config_dir,
-            catalog,
+            project_path,
         },
-    )?;
-    Ok(())
+    )
 }
 
-fn when_create_custom_entry(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let catalog: MachineSetupCatalogKind = args.param("catalog")?;
-    let (config_dir, _) = ensure_isolated_workspace(world)?;
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::LibraryCreateCustom {
-            config_dir,
-            catalog,
-        },
-    )?;
-    if let SurfaceCommandParityOutcome::MachineLibrary(obs) = out {
-        world.surface_command_parity.lib_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_custom_entry_persisted(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let catalog: MachineSetupCatalogKind = args.param("catalog")?;
+fn then_reopened_project_preserves_dia(
+    world: &mut BddWorld,
+    args: &StepArgs,
+) -> Result<(), StepError> {
     let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
-    verify_custom_entry_persisted(obs, catalog)
+    verify_observed_project_tool_dia(obs, args.var_num("orig_dia")?)
 }
 
 pub(crate) fn verify_custom_entry_persisted(
@@ -186,30 +247,6 @@ pub(crate) fn verify_custom_entry_persisted(
     Ok(())
 }
 
-fn when_mutate_builtin_entry(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let catalog: MachineSetupCatalogKind = args.param("catalog")?;
-    let (config_dir, _) = ensure_isolated_workspace(world)?;
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::LibraryMutateBuiltin {
-            config_dir,
-            catalog,
-        },
-    )?;
-    if let SurfaceCommandParityOutcome::MachineLibrary(obs) = out {
-        world.surface_command_parity.lib_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_builtin_mutation_rejected_read_only(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let catalog: MachineSetupCatalogKind = args.param("catalog")?;
-    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
-    verify_builtin_mutation_rejected_read_only(obs, catalog)
-}
-
 pub(crate) fn verify_builtin_mutation_rejected_read_only(
     obs: &MachineLibraryObs,
     expected_catalog: MachineSetupCatalogKind,
@@ -221,27 +258,6 @@ pub(crate) fn verify_builtin_mutation_rejected_read_only(
         obs.error_message
     );
     Ok(())
-}
-
-fn when_delete_custom_entry(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let catalog: MachineSetupCatalogKind = args.param("catalog")?;
-    let (config_dir, _) = ensure_isolated_workspace(world)?;
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::LibraryDeleteCustom {
-            config_dir,
-            catalog,
-        },
-    )?;
-    if let SurfaceCommandParityOutcome::MachineLibrary(obs) = out {
-        world.surface_command_parity.lib_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_custom_entry_absent(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let catalog: MachineSetupCatalogKind = args.param("catalog")?;
-    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
-    verify_custom_entry_absent(obs, catalog)
 }
 
 pub(crate) fn verify_custom_entry_absent(
@@ -256,80 +272,14 @@ pub(crate) fn verify_custom_entry_absent(
     Ok(())
 }
 
-fn given_saved_project_with_custom_tool(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let orig_dia_mm = args.var_num("orig_dia")?;
-    let (config_dir, project_path) = ensure_isolated_workspace(world)?;
-    world.surface_command_parity.seeded_orig_dia_mm = Some(orig_dia_mm);
-    let _ = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::LibrarySeedDriftedProject {
-            config_dir,
-            project_path,
-            orig_dia_mm,
-            updated_global_dia_mm: None,
-        },
-    )?;
-    Ok(())
-}
-
-fn given_global_tool_updated_for_drift(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let new_dia_mm = args.var_num("new_dia")?;
-    let orig_dia_mm = world
-        .surface_command_parity
-        .seeded_orig_dia_mm
-        .ok_or_else(|| StepError::MissingState("seeded_orig_dia_mm".into()))?;
-    let (config_dir, project_path) = ensure_isolated_workspace(world)?;
-    let _ = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::LibrarySeedDriftedProject {
-            config_dir,
-            project_path,
-            orig_dia_mm,
-            updated_global_dia_mm: Some(new_dia_mm),
-        },
-    )?;
-    Ok(())
-}
-
-fn when_update_global_tool_diameter(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let new_dia_mm = args.var_num("new_dia")?;
-    let (config_dir, project_path) = ensure_isolated_workspace(world)?;
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::LibraryUpdateGlobalToolDia {
-            config_dir,
-            project_path,
-            new_dia_mm,
-        },
-    )?;
-    if let SurfaceCommandParityOutcome::MachineLibrary(obs) = out {
-        world.surface_command_parity.lib_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_reopened_project_preserves_dia(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected = args.var_num("orig_dia")?;
-    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
-    verify_observed_project_tool_dia(obs, expected)
-}
-
 pub(crate) fn verify_observed_project_tool_dia(
     obs: &MachineLibraryObs,
     expected_dia_mm: f64,
 ) -> Result<(), StepError> {
-    let actual = obs
-        .observed_project_tool_dia_mm
-        .ok_or_else(|| StepError::Assertion("observed project tool diameter missing".into()))?;
+    let actual = require_step!(
+        obs.observed_project_tool_dia_mm,
+        "observed project tool diameter missing"
+    );
     ensure_approx_eq!(
         actual,
         expected_dia_mm,
@@ -339,104 +289,14 @@ pub(crate) fn verify_observed_project_tool_dia(
     Ok(())
 }
 
-fn when_desktop_open_and_confirm_resync(world: &mut BddWorld) -> Result<(), StepError> {
-    let (config_dir, project_path) = ensure_isolated_workspace(world)?;
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::DesktopOpenDriftedAndResync {
-            config_dir,
-            project_path,
-        },
-    )?;
-    if let SurfaceCommandParityOutcome::MachineLibrary(obs) = out {
-        world.surface_command_parity.lib_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn given_desktop_project_resynced_on_load(world: &mut BddWorld) -> Result<(), StepError> {
-    when_desktop_open_and_confirm_resync(world)
-}
-
-fn when_desktop_undo_after_resync(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::DesktopUndoAfterDriftResync,
-    )?;
-    if let SurfaceCommandParityOutcome::MachineLibrary(obs) = out {
-        world.surface_command_parity.lib_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn when_desktop_open_and_keep_values(world: &mut BddWorld) -> Result<(), StepError> {
-    let (config_dir, project_path) = ensure_isolated_workspace(world)?;
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::DesktopOpenDriftedAndKeep {
-            config_dir,
-            project_path,
-        },
-    )?;
-    if let SurfaceCommandParityOutcome::MachineLibrary(obs) = out {
-        world.surface_command_parity.lib_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_loaded_desktop_tool_dia_equals(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected = args.var_num("dia")?;
-    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
-    verify_observed_project_tool_dia(obs, expected)
-}
-
-fn then_dependent_desktop_op_dirty(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
-    verify_dependent_desktop_op_dirty(obs)
-}
-
-pub(crate) fn verify_dependent_desktop_op_dirty(obs: &MachineLibraryObs) -> Result<(), StepError> {
-    ensure_step!(
+define_capture_verifiers! {
+    pub(crate) fn verify_dependent_desktop_op_dirty(obs: &MachineLibraryObs) =>
         obs.dependent_op_dirty,
-        "expected dependent desktop operation to be marked Dirty after drift re-sync"
-    );
-    Ok(())
-}
-
-fn then_loaded_desktop_zero_pending_history(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
-    verify_loaded_desktop_zero_pending_history(obs)
-}
-
-pub(crate) fn verify_loaded_desktop_zero_pending_history(
-    obs: &MachineLibraryObs,
-) -> Result<(), StepError> {
-    ensure_step!(
+        "expected dependent desktop operation to be marked Dirty after drift re-sync";
+    pub(crate) fn verify_loaded_desktop_zero_pending_history(obs: &MachineLibraryObs) =>
         obs.drift_prompt_shown && obs.pending_edit_history_len == 0,
         "expected drift prompt shown and 0 pending edit history entries, got shown={} history_len={}",
-        obs.drift_prompt_shown,
-        obs.pending_edit_history_len
-    );
-    Ok(())
-}
-
-fn when_inspect_drifted_project_non_destructive(world: &mut BddWorld) -> Result<(), StepError> {
-    let (config_dir, project_path) = ensure_isolated_workspace(world)?;
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::InspectDriftedProjectNonDestructive {
-            config_dir,
-            project_path,
-        },
-    )?;
-    if let SurfaceCommandParityOutcome::MachineLibrary(obs) = out {
-        world.surface_command_parity.lib_obs = Some(obs);
-    }
-    Ok(())
-}
-
-fn then_non_destructive_drift_identifies_tool(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.lib_obs.as_ref(), "p60 lib_obs");
-    verify_non_destructive_drift_identifies_tool(obs)
+        obs.drift_prompt_shown, obs.pending_edit_history_len;
 }
 
 pub(crate) fn verify_non_destructive_drift_identifies_tool(

@@ -30,30 +30,7 @@ use crate::{
             CliSketchCompletenessAction, CliWorkholdingCompletenessAction, MachineSetupCatalogKind,
         },
         surface_command_parity::{
-            cli_completeness::{
-                verify_cli_completeness_fault_rejected, verify_cli_keepout_persisted,
-                verify_cli_materialized_preset_present, verify_cli_model_unit_override_persisted,
-                verify_cli_op_tabs_persisted, verify_cli_sketch_persisted,
-                verify_cli_workholding_persisted,
-            },
-            dto_advisor_gui::{
-                verify_advisor_fix_applied_at_least_one, verify_advisor_fix_applied_zero,
-                verify_advisor_fix_has_remaining_warnings, verify_canonical_dto_deserializes,
-                verify_desktop_backplot_has_sim_error, verify_desktop_batch_export_blocked,
-                verify_desktop_batch_export_emitted_with_warning,
-                verify_desktop_validation_reports_travel_limit,
-            },
-            machine_library_resync::{
-                verify_builtin_mutation_rejected_read_only, verify_custom_entry_absent,
-                verify_custom_entry_persisted, verify_dependent_desktop_op_dirty,
-                verify_loaded_desktop_zero_pending_history,
-                verify_non_destructive_drift_identifies_tool, verify_observed_project_tool_dia,
-            },
-            mcp_parity::{
-                verify_mcp_carryover_build_passed, verify_mcp_carryover_provenance_warning,
-                verify_mcp_filtered_advisor_single_op, verify_mcp_fixture_clearance_matches,
-                verify_mcp_missing_fixture_rejected,
-            },
+            cli_completeness::*, dto_advisor_gui::*, machine_library_resync::*, mcp_parity::*,
         },
     },
 };
@@ -62,7 +39,7 @@ fn blank_cli_obs(doc: ProjectDocument, detail_id: &str) -> CliCompletenessObs {
     CliCompletenessObs {
         reloaded_project: doc,
         json_output: Value::Null,
-        detail_id: detail_id.to_string(),
+        detail_id: detail_id.into(),
         exit_code: 0,
         stderr: String::new(),
     }
@@ -70,7 +47,6 @@ fn blank_cli_obs(doc: ProjectDocument, detail_id: &str) -> CliCompletenessObs {
 
 #[test]
 fn cli_workholding_verifiers_accept_valid_and_reject_defective_state() {
-    // EditFixture
     let mut doc = ProjectDocument::new("WH");
     let mut f = FixtureBody::default_toe_clamp("c1", "Updated Clamp", DVec2::ZERO, 0.0);
     f.clearance_margin = ParamLength::from_mm(3.25);
@@ -82,7 +58,7 @@ fn cli_workholding_verifiers_accept_valid_and_reject_defective_state() {
         )
         .is_ok()
     );
-    doc.setups[0].fixtures[0].name = "Wrong Name".to_string();
+    doc.setups[0].fixtures[0].name = "Wrong Name".into();
     assert!(
         verify_cli_workholding_persisted(
             &blank_cli_obs(doc.clone(), "c1"),
@@ -91,7 +67,6 @@ fn cli_workholding_verifiers_accept_valid_and_reject_defective_state() {
         .is_err()
     );
 
-    // DuplicateFixture
     assert!(
         verify_cli_workholding_persisted(
             &blank_cli_obs(doc.clone(), "c2"),
@@ -108,7 +83,6 @@ fn cli_workholding_verifiers_accept_valid_and_reject_defective_state() {
         .is_ok()
     );
 
-    // ReorderFixture
     assert!(
         verify_cli_workholding_persisted(
             &blank_cli_obs(doc.clone(), "c1"),
@@ -124,7 +98,6 @@ fn cli_workholding_verifiers_accept_valid_and_reject_defective_state() {
         .is_err()
     );
 
-    // SetAutoAvoid
     doc.setups[0].auto_avoid_fixtures_on_rapids = true;
     assert!(
         verify_cli_workholding_persisted(
@@ -142,7 +115,6 @@ fn cli_workholding_verifiers_accept_valid_and_reject_defective_state() {
         .is_ok()
     );
 
-    // Plate hardware (remove, edit-pin, edit-clamp)
     let mut pdoc = ProjectDocument::new("Plate");
     let mut plate =
         FixtureBody::default_fixture_plate("p1", "Plate", FixturePlatePreset::SmwMetric20mm);
@@ -180,7 +152,6 @@ fn cli_workholding_verifiers_accept_valid_and_reject_defective_state() {
         )
         .is_ok()
     );
-    // Still has 1 pin -> RemovePlateHardware must reject
     assert!(
         verify_cli_workholding_persisted(
             &blank_cli_obs(pdoc.clone(), "pin_1"),
@@ -190,7 +161,7 @@ fn cli_workholding_verifiers_accept_valid_and_reject_defective_state() {
     );
     if let FixtureKind::FixturePlate { pins, clamps, .. } = &mut pdoc.setups[0].fixtures[0].kind {
         pins.clear();
-        clamps[0].name = "Wrong".to_string();
+        clamps[0].name = "Wrong".into();
     }
     assert!(
         verify_cli_workholding_persisted(
@@ -210,7 +181,6 @@ fn cli_workholding_verifiers_accept_valid_and_reject_defective_state() {
 
 #[test]
 fn cli_op_keepout_sketch_model_and_fault_verifiers_reject_defective_state() {
-    // Tabs
     let mut doc = ProjectDocument::new("Tabs");
     let mut op = Operation::new("c1", "Contour", OperationKind::Contour2D);
     if let Some(StrategyParams::Contour2D(ref mut c)) = op.strategy {
@@ -225,7 +195,6 @@ fn cli_op_keepout_sketch_model_and_fault_verifiers_reject_defective_state() {
     assert!(verify_cli_op_tabs_persisted(&blank_cli_obs(doc.clone(), "c1"), 25.0).is_ok());
     assert!(verify_cli_op_tabs_persisted(&blank_cli_obs(doc.clone(), "c1"), 40.0).is_err());
 
-    // Materialized preset
     doc.tools = default_starter_tool_library().tools;
     let real_pid = doc.tools[0].presets[0].id.clone();
     assert!(verify_cli_materialized_preset_present(&blank_cli_obs(doc.clone(), &real_pid)).is_ok());
@@ -233,30 +202,14 @@ fn cli_op_keepout_sketch_model_and_fault_verifiers_reject_defective_state() {
         verify_cli_materialized_preset_present(&blank_cli_obs(doc.clone(), "missing")).is_err()
     );
 
-    // Keepout
-    assert!(
-        verify_cli_keepout_persisted(
-            &blank_cli_obs(doc.clone(), "ko_1"),
-            CliKeepoutCompletenessAction::PromoteToShared
-        )
-        .is_err()
-    );
-    assert!(
-        verify_cli_keepout_persisted(
-            &blank_cli_obs(doc.clone(), "ko_1"),
-            CliKeepoutCompletenessAction::DetachToLocal
-        )
-        .is_err()
-    );
-    assert!(
-        verify_cli_keepout_persisted(
-            &blank_cli_obs(doc.clone(), "ko_1"),
-            CliKeepoutCompletenessAction::ReorderShared
-        )
-        .is_err()
-    );
+    for a in [
+        CliKeepoutCompletenessAction::PromoteToShared,
+        CliKeepoutCompletenessAction::DetachToLocal,
+        CliKeepoutCompletenessAction::ReorderShared,
+    ] {
+        assert!(verify_cli_keepout_persisted(&blank_cli_obs(doc.clone(), "ko_1"), a).is_err());
+    }
 
-    // Sketch
     assert!(
         verify_cli_sketch_persisted(
             &blank_cli_obs(doc.clone(), "sk1"),
@@ -264,36 +217,15 @@ fn cli_op_keepout_sketch_model_and_fault_verifiers_reject_defective_state() {
         )
         .is_ok()
     );
-    assert!(
-        verify_cli_sketch_persisted(
-            &blank_cli_obs(doc.clone(), "sk1"),
-            CliSketchCompletenessAction::DuplicateSketch
-        )
-        .is_err()
-    );
-    assert!(
-        verify_cli_sketch_persisted(
-            &blank_cli_obs(doc.clone(), "sk1"),
-            CliSketchCompletenessAction::ReorderSketch
-        )
-        .is_err()
-    );
-    assert!(
-        verify_cli_sketch_persisted(
-            &blank_cli_obs(doc.clone(), "sk1"),
-            CliSketchCompletenessAction::EditSketch
-        )
-        .is_err()
-    );
-    assert!(
-        verify_cli_sketch_persisted(
-            &blank_cli_obs(doc.clone(), "e1"),
-            CliSketchCompletenessAction::DuplicateEntity
-        )
-        .is_err()
-    );
+    for (id, a) in [
+        ("sk1", CliSketchCompletenessAction::DuplicateSketch),
+        ("sk1", CliSketchCompletenessAction::ReorderSketch),
+        ("sk1", CliSketchCompletenessAction::EditSketch),
+        ("e1", CliSketchCompletenessAction::DuplicateEntity),
+    ] {
+        assert!(verify_cli_sketch_persisted(&blank_cli_obs(doc.clone(), id), a).is_err());
+    }
 
-    // Model unit override
     let mut m = ModelEntry::new("m1", "a.step", "abc");
     doc.models.push(m.clone());
     assert!(verify_cli_model_unit_override_persisted(&blank_cli_obs(doc.clone(), "m1")).is_err());
@@ -301,14 +233,13 @@ fn cli_op_keepout_sketch_model_and_fault_verifiers_reject_defective_state() {
     doc.models[0] = m;
     assert!(verify_cli_model_unit_override_persisted(&blank_cli_obs(doc.clone(), "m1")).is_ok());
 
-    // Fault exit code
     let mut fault_obs = blank_cli_obs(doc, "");
     assert!(
         verify_cli_completeness_fault_rejected(&fault_obs, CliCompletenessFault::UnknownModelEdit)
             .is_err()
     );
     fault_obs.exit_code = 1;
-    fault_obs.stderr = "model not found".to_string();
+    fault_obs.stderr = "model not found".into();
     assert!(
         verify_cli_completeness_fault_rejected(&fault_obs, CliCompletenessFault::UnknownModelEdit)
             .is_ok()
@@ -321,24 +252,24 @@ fn mcp_parity_verifiers_accept_valid_and_reject_defective_state() {
         fixture_clearance_mm: Some(3.5),
         carryover_setups_passed: 2,
         carryover_used_tridexel: true,
-        provenance_warnings: vec!["Untrusted custom_proj_grbl post profile".to_string()],
+        provenance_warnings: vec!["Untrusted custom_proj_grbl post profile".into()],
         filtered_op_count: Some(1),
         rejected: true,
-        error_message: "fixture not found".to_string(),
+        error_message: "fixture not found".into(),
     };
+    let bad = McpParityObs::default();
     assert!(verify_mcp_fixture_clearance_matches(&good, 3.5).is_ok());
     assert!(verify_mcp_fixture_clearance_matches(&good, 1.0).is_err());
-    assert!(verify_mcp_carryover_build_passed(&good).is_ok());
-    assert!(verify_mcp_carryover_provenance_warning(&good).is_ok());
-    assert!(verify_mcp_filtered_advisor_single_op(&good).is_ok());
-    assert!(verify_mcp_missing_fixture_rejected(&good).is_ok());
-
-    let bad = McpParityObs::default();
     assert!(verify_mcp_fixture_clearance_matches(&bad, 3.5).is_err());
-    assert!(verify_mcp_carryover_build_passed(&bad).is_err());
-    assert!(verify_mcp_carryover_provenance_warning(&bad).is_err());
-    assert!(verify_mcp_filtered_advisor_single_op(&bad).is_err());
-    assert!(verify_mcp_missing_fixture_rejected(&bad).is_err());
+    for f in [
+        verify_mcp_carryover_build_passed,
+        verify_mcp_carryover_provenance_warning,
+        verify_mcp_filtered_advisor_single_op,
+        verify_mcp_missing_fixture_rejected,
+    ] {
+        assert!(f(&good).is_ok());
+        assert!(f(&bad).is_err());
+    }
 }
 
 #[test]
@@ -361,10 +292,9 @@ fn advisor_dto_and_desktop_safety_gate_verifiers_reject_defective_state() {
     assert!(verify_advisor_fix_has_remaining_warnings(&fixed_adv).is_err());
     assert!(verify_advisor_fix_applied_at_least_one(&fixed_adv).is_ok());
 
-    // Canonical DTO rejection on malformed JSON or empty required fields
     let bad_dto = CanonicalDtoObs {
         kind: CanonicalDtoReportKind::GenerateReport,
-        raw_json: "{}".to_string(),
+        raw_json: "{}".into(),
         adapter_name_present: false,
     };
     assert!(
@@ -376,7 +306,7 @@ fn advisor_dto_and_desktop_safety_gate_verifiers_reject_defective_state() {
     );
 
     let gen_json = serde_json::to_string(&GenerateReportJson {
-        project_name: "Test".to_string(),
+        project_name: "Test".into(),
         passed: true,
         generated_count: 1,
         cached_count: 0,
@@ -395,14 +325,13 @@ fn advisor_dto_and_desktop_safety_gate_verifiers_reject_defective_state() {
             &CanonicalDtoObs {
                 kind: CanonicalDtoReportKind::GenerateReport,
                 raw_json: gen_json,
-                adapter_name_present: false,
+                adapter_name_present: false
             },
             CanonicalDtoReportKind::GenerateReport
         )
         .is_ok()
     );
 
-    // Ensure all 6 DTO types are covered against invalid payloads
     for kind in [
         CanonicalDtoReportKind::ClExportBundle,
         CanonicalDtoReportKind::BuildSummary,
@@ -412,7 +341,7 @@ fn advisor_dto_and_desktop_safety_gate_verifiers_reject_defective_state() {
     ] {
         let broken = CanonicalDtoObs {
             kind,
-            raw_json: "{\"broken\":true}".to_string(),
+            raw_json: "{\"broken\":true}".into(),
             adapter_name_present: false,
         };
         assert!(verify_canonical_dto_deserializes(&broken, kind).is_err());
@@ -429,24 +358,23 @@ fn advisor_dto_and_desktop_safety_gate_verifiers_reject_defective_state() {
         std::any::type_name::<SetupSimReportJson>(),
     );
 
-    // Desktop safety gates
     let bad_gate = DesktopSafetyGateObs::default();
-    assert!(verify_desktop_backplot_has_sim_error(&bad_gate).is_err());
-    assert!(verify_desktop_validation_reports_travel_limit(&bad_gate).is_err());
-    assert!(verify_desktop_batch_export_blocked(&bad_gate).is_err());
-    assert!(verify_desktop_batch_export_emitted_with_warning(&bad_gate).is_err());
-
     let good_gate = DesktopSafetyGateObs {
         backplot_sim_error_count: 2,
-        validation_messages: vec!["setup_1: exceeds machine travel envelope".to_string()],
+        validation_messages: vec!["setup_1: exceeds machine travel envelope".into()],
         export_blocked: true,
         export_unverified_warning_recorded: true,
         exported_file_count: 1,
     };
-    assert!(verify_desktop_backplot_has_sim_error(&good_gate).is_ok());
-    assert!(verify_desktop_validation_reports_travel_limit(&good_gate).is_ok());
-    assert!(verify_desktop_batch_export_blocked(&good_gate).is_ok());
-    assert!(verify_desktop_batch_export_emitted_with_warning(&good_gate).is_ok());
+    for f in [
+        verify_desktop_backplot_has_sim_error,
+        verify_desktop_validation_reports_travel_limit,
+        verify_desktop_batch_export_blocked,
+        verify_desktop_batch_export_emitted_with_warning,
+    ] {
+        assert!(f(&bad_gate).is_err());
+        assert!(f(&good_gate).is_ok());
+    }
 }
 
 #[test]
@@ -465,20 +393,20 @@ fn machine_library_and_drift_verifiers_accept_valid_and_reject_defective_state()
 
     let good = MachineLibraryObs {
         catalog_kind: Some(MachineSetupCatalogKind::GlobalTool),
-        entry_id: CUSTOM_GLOBAL_TOOL_ID.to_string(),
+        entry_id: CUSTOM_GLOBAL_TOOL_ID.into(),
         entry_present: true,
         rejected_read_only: true,
-        error_message: "read-only".to_string(),
+        error_message: "read-only".into(),
         observed_project_tool_dia_mm: Some(5.25),
         dependent_op_dirty: true,
         pending_edit_history_len: 0,
         drift_report: Some(MachineLibraryDriftReport {
-            machine_id: "generic".to_string(),
+            machine_id: "generic".into(),
             tool_drifts: vec![ToolDriftEntry {
-                tool_id: ToolId(CUSTOM_GLOBAL_TOOL_ID.to_string()),
-                tool_name: "Shop Custom".to_string(),
-                changed_fields: vec!["diameter_mm".to_string()],
-                details: vec!["diameter_mm: 5.25 -> 8.00".to_string()],
+                tool_id: ToolId(CUSTOM_GLOBAL_TOOL_ID.into()),
+                tool_name: "Shop Custom".into(),
+                changed_fields: vec!["diameter_mm".into()],
+                details: vec!["diameter_mm: 5.25 -> 8.00".into()],
             }],
             machine_field_drifts: Vec::new(),
         }),

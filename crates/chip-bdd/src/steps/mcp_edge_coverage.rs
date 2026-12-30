@@ -31,49 +31,126 @@ pub struct McpEdgeCoverageState {
     pub last_rejection: Option<(bool, String)>,
 }
 
+macro_rules! mcp_edge_when {
+    ($req:ident => $out:ident, $slot:ident) => {
+        |world: &mut BddWorld| {
+            let outcome =
+                run_edge_workflow(world, |project, model_bytes| McpEdgeWorkflowRequest::$req {
+                    project,
+                    model_bytes,
+                })?;
+            match outcome {
+                McpEdgeWorkflowOutcome::$out(cap) => {
+                    world.mcp_edge_coverage.$slot = Some(cap);
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!(
+                    "unexpected outcome: {other:?}"
+                ))),
+            }
+        }
+    };
+    (reject: $req:ident) => {
+        |world: &mut BddWorld| {
+            let outcome =
+                run_edge_workflow(world, |project, model_bytes| McpEdgeWorkflowRequest::$req {
+                    project,
+                    model_bytes,
+                })?;
+            match outcome {
+                McpEdgeWorkflowOutcome::RejectionObserved { rejected, detail } => {
+                    world.mcp_edge_coverage.last_rejection = Some((rejected, detail));
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!(
+                    "unexpected outcome: {other:?}"
+                ))),
+            }
+        }
+    };
+    (seed: $req:ident) => {
+        |world: &mut BddWorld| {
+            let _ = world
+                .driver
+                .mcp_execute_edge_workflow(McpEdgeWorkflowRequest::$req)?;
+            world.mark_driver_exercised();
+            Ok(())
+        }
+    };
+    (profile: $req:ident) => {
+        |world: &mut BddWorld| dispatch_profile(world, McpEdgeWorkflowRequest::$req)
+    };
+}
+
 /// Registers all `mcp_executor_edge_coverage.feature` step bindings on `reg`.
 pub fn register(reg: &mut StepRegistry) {
     // ── Rotary, WCS, Poses ───────────────────────────────────────────────────────────────────────
     reg.when(
         "I configure a 4th-axis B-axis rotary setup with cylindrical stock through local automation",
-        when_configure_rotary_and_cylinder,
+        mcp_edge_when!(ConfigureRotaryAndCylinderStock => RotaryStockWcsPoses, rotary_pose),
     );
     reg.then(
         "setup inspection reports rotary mode enabled on the Y axis and cylindrical stock bounds",
-        then_rotary_and_cylinder_verified,
+        then_slot!(
+            mcp_edge_coverage.rotary_pose,
+            obs: "rotary_cylinder" => |c| format!(
+                "rotary={} axis_ok={} cyl={}",
+                c.rotary_enabled, c.rotary_axis_updated, c.cylinder_stock_reported
+            ),
+            verify_mcp_rotary_and_cylinder
+        ),
     );
 
     reg.when(
         "I configure stock-box and model-box WCS datums through local automation",
-        when_configure_wcs_datums,
+        mcp_edge_when!(ConfigureWcsDatums => RotaryStockWcsPoses, rotary_pose),
     );
     reg.then(
         "local automation applies both work coordinate datum modes",
-        then_wcs_datums_verified,
+        then_slot!(mcp_edge_coverage.rotary_pose, obs: "wcs_modes_applied" => |c| c.wcs_modes_applied.to_string(), verify_mcp_wcs_datums),
     );
 
     reg.when(
         "I configure rigid setup model and per-part poses through local automation",
-        when_configure_rigid_poses,
+        mcp_edge_when!(ConfigureRigidPoses => RotaryStockWcsPoses, rotary_pose),
     );
     reg.then(
         "local automation reports an updated model transform and at least 1 part placement",
-        then_rigid_poses_verified,
+        then_slot!(
+            mcp_edge_coverage.rotary_pose,
+            obs: "rigid_poses" => |c| format!("model={} part={}", c.model_pose_applied, c.part_pose_applied),
+            verify_mcp_rigid_poses
+        ),
     );
 
     reg.when(
         "I submit an invalid rotary axis identifier through local automation",
-        when_reject_invalid_rotary_axis,
+        mcp_edge_when!(RejectInvalidRotaryAxis => RotaryStockWcsPoses, rotary_pose),
     );
     reg.then(
         "local automation returns a structured error for the invalid rotary axis",
-        then_invalid_rotary_axis_rejected,
+        then_slot!(mcp_edge_coverage.rotary_pose, obs: "invalid_rotary_axis_rejected" => |c| c.invalid_rotary_axis_rejected.to_string(), verify_mcp_invalid_rotary_axis_rejected),
     );
 
     // ── Fixtures ─────────────────────────────────────────────────────────────────────────────────
     reg.when_param(
         "I place a {kind:WorkholdingFixturePreset} fixture through local automation",
-        when_place_fixture_catalog,
+        |world: &mut BddWorld, kind: WorkholdingFixturePreset| match run_edge_workflow(
+            world,
+            |project, model_bytes| McpEdgeWorkflowRequest::PlaceFixtureCatalog {
+                project,
+                model_bytes,
+                fixture_kind: kind,
+            },
+        )? {
+            McpEdgeWorkflowOutcome::FixturePlaced(entry) => {
+                world.mcp_edge_coverage.placed_fixtures.push(entry);
+                Ok(())
+            }
+            other => Err(StepError::Execution(format!(
+                "unexpected outcome: {other:?}"
+            ))),
+        },
     );
     reg.then_param(
         "local automation lists the placed {kind:WorkholdingFixturePreset} fixture with geometric telemetry",
@@ -82,7 +159,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "I submit an invalid workholding fixture configuration through local automation",
-        when_reject_invalid_fixture,
+        mcp_edge_when!(reject: RejectInvalidFixture),
     );
     reg.then(
         "local automation returns a structured error for the invalid workholding fixture",
@@ -92,7 +169,22 @@ pub fn register(reg: &mut StepRegistry) {
     // ── Workholding Wizards ──────────────────────────────────────────────────────────────────────
     reg.when_param(
         "I run the {wizard:WorkholdingWizardKind} workholding wizard through local automation",
-        when_run_workholding_wizard,
+        |world: &mut BddWorld, wizard: WorkholdingWizardKind| match run_edge_workflow(
+            world,
+            |project, model_bytes| McpEdgeWorkflowRequest::RunWorkholdingWizard {
+                project,
+                model_bytes,
+                wizard_kind: wizard,
+            },
+        )? {
+            McpEdgeWorkflowOutcome::WizardRan(entry) => {
+                world.mcp_edge_coverage.wizard_runs.push(entry);
+                Ok(())
+            }
+            other => Err(StepError::Execution(format!(
+                "unexpected outcome: {other:?}"
+            ))),
+        },
     );
     reg.then_param(
         "the {wizard:WorkholdingWizardKind} workholding wizard creates a second setup with verified geometry and exports",
@@ -101,7 +193,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "I submit an unknown workholding wizard identifier through local automation",
-        when_reject_unknown_wizard,
+        mcp_edge_when!(reject: RejectUnknownWizard),
     );
     reg.then(
         "local automation returns a structured error for the unknown workholding wizard",
@@ -115,201 +207,208 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I author parametric sketch primitives through local automation",
-        when_author_sketch_primitives,
+        mcp_edge_when!(AuthorSketchPrimitives => ParametricSketches, sketch_authoring),
     );
     reg.then(
         "local automation reports all 8 authored sketch entities",
-        then_sketch_primitives_entities_verified,
+        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_entities" => |c| c.inspected_entity_count.to_string(), verify_mcp_sketch_entities_authored),
     );
     reg.then(
         "local automation reports at least 1 closed sketch region",
-        then_sketch_primitives_regions_verified,
+        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_regions" => |c| c.region_count_after_rebuild.to_string(), verify_mcp_sketch_regions_closed),
     );
-
     reg.when(
         "I translate the sketch circle entity through local automation",
-        when_move_sketch_circle,
+        mcp_edge_when!(MoveSketchCircle => ParametricSketches, sketch_authoring),
     );
     reg.then(
         "local automation confirms the translated sketch entity",
-        then_sketch_circle_moved,
+        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_moved" => |c| c.moved_entity_count.to_string(), verify_mcp_sketch_circle_moved),
     );
-
     reg.when(
         "I enable construction mode on the sketch circle entity through local automation",
-        when_toggle_sketch_circle_construction,
+        mcp_edge_when!(ToggleSketchCircleConstruction => ParametricSketches, sketch_authoring),
     );
     reg.then(
         "the sketch circle entity is marked as construction geometry",
-        then_sketch_circle_construction,
+        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_construction" => |c| c.construction_toggled.to_string(), verify_mcp_sketch_circle_construction),
     );
-
     reg.when(
         "I extract machining features from the parametric sketch through local automation",
-        when_extract_sketch_features,
+        mcp_edge_when!(ExtractSketchFeatures => ParametricSketches, sketch_authoring),
     );
     reg.then(
         "local automation reports at least 1 extracted sketch feature",
-        then_sketch_features_extracted,
+        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_features" => |c| c.extracted_feature_count.to_string(), verify_mcp_sketch_features_extracted),
     );
-
     reg.when(
         "I remove the sketch circle entity through local automation",
-        when_remove_sketch_circle,
+        mcp_edge_when!(RemoveSketchCircle => ParametricSketches, sketch_authoring),
     );
     reg.then(
         "the removed sketch circle entity is absent from sketch inspection",
-        then_sketch_circle_removed,
+        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_entity_removed" => |c| c.entity_removed.to_string(), verify_mcp_sketch_circle_removed),
     );
-
     reg.when(
         "I remove the parametric sketch through local automation",
-        when_remove_parametric_sketch,
+        mcp_edge_when!(RemoveParametricSketch => ParametricSketches, sketch_authoring),
     );
     reg.then(
         "the removed parametric sketch is absent from sketch listing",
-        then_parametric_sketch_removed,
+        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_removed" => |c| c.sketch_removed.to_string(), verify_mcp_parametric_sketch_removed),
     );
 
     // ── Specialty Cutters & Profiles ─────────────────────────────────────────────────────────────
     reg.when(
         "I add specialty cutters through local automation",
-        when_add_specialty_cutters,
+        mcp_edge_when!(AddSpecialtyCutters => ToolsMachinesPosts, profiles_lifecycle),
     );
     reg.then(
         "all 5 specialty cutters and global cutter inspection persist",
-        then_specialty_cutters_added_verified,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "specialty_cutters" => |c| c.added_cutter_kinds.len().to_string(), verify_mcp_specialty_cutters_added),
     );
-
     reg.when(
         "I edit the project cutter through local automation",
-        when_edit_project_cutter_and_preset,
+        mcp_edge_when!(EditProjectCutterAndPreset => ToolsMachinesPosts, profiles_lifecycle),
     );
     reg.then(
         "the edited project cutter name and stickout persist in local automation",
-        then_project_cutter_edited_verified,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "project_cutter_edited" => |c| c.tool_edited_duplicated_and_preset_added.to_string(), verify_mcp_project_cutter_edited),
     );
 
     reg.given(
         "a custom machine profile exists in the automation config directory",
-        given_custom_machine_profile_exists,
+        mcp_edge_when!(seed: SeedCustomMachineProfile),
     );
     reg.given(
         "an exported custom machine profile file exists on disk",
-        given_exported_machine_profile_exists,
+        mcp_edge_when!(seed: SeedExportedMachineProfile),
     );
     reg.when(
         "I clone a custom machine profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::CloneCustomMachineProfile),
+        mcp_edge_when!(profile: CloneCustomMachineProfile),
     );
     reg.when(
         "I edit the custom machine profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::EditCustomMachineProfile),
+        mcp_edge_when!(profile: EditCustomMachineProfile),
     );
     reg.when(
         "I export the custom machine profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::ExportCustomMachineProfile),
+        mcp_edge_when!(profile: ExportCustomMachineProfile),
     );
     reg.when(
         "I delete the custom machine profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::DeleteCustomMachineProfile),
+        mcp_edge_when!(profile: DeleteCustomMachineProfile),
     );
     reg.when(
         "I import the custom machine profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::ImportCustomMachineProfile),
+        mcp_edge_when!(profile: ImportCustomMachineProfile),
     );
     reg.then(
         "the custom machine profile is listed in the automation machine catalog",
-        then_custom_machine_listed,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "machine_listed" => |c| c.machine_listed.to_string(), verify_mcp_custom_machine_listed),
     );
     reg.then(
         "the custom machine profile reports its updated machine ID",
-        then_custom_machine_updated,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "machine_updated" => |c| c.machine_updated.to_string(), verify_mcp_custom_machine_updated),
     );
     reg.then(
         "the exported custom machine profile file exists on disk",
-        then_custom_machine_exported,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "machine_exported" => |c| c.machine_exported_exists.to_string(), verify_mcp_custom_machine_exported),
     );
     reg.then(
         "the custom machine profile is absent from the automation machine catalog",
-        then_custom_machine_absent,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "machine_absent" => |c| c.machine_absent.to_string(), verify_mcp_custom_machine_absent),
     );
     reg.then(
         "the re-imported custom machine profile is listed in the automation machine catalog",
-        then_custom_machine_listed,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "machine_listed" => |c| c.machine_listed.to_string(), verify_mcp_custom_machine_listed),
     );
 
     reg.given(
         "a custom post profile exists in the automation config directory",
-        given_custom_post_profile_exists,
+        mcp_edge_when!(seed: SeedCustomPostProfile),
     );
     reg.given(
         "an exported custom post profile file exists on disk",
-        given_exported_post_profile_exists,
+        mcp_edge_when!(seed: SeedExportedPostProfile),
     );
     reg.when(
         "I clone a custom post profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::CloneCustomPostProfile),
+        mcp_edge_when!(profile: CloneCustomPostProfile),
     );
     reg.when(
         "I edit the custom post profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::EditCustomPostProfile),
+        mcp_edge_when!(profile: EditCustomPostProfile),
     );
     reg.when(
         "I export the custom post profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::ExportCustomPostProfile),
+        mcp_edge_when!(profile: ExportCustomPostProfile),
     );
     reg.when(
         "I delete the custom post profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::DeleteCustomPostProfile),
+        mcp_edge_when!(profile: DeleteCustomPostProfile),
     );
     reg.when(
         "I import the custom post profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::ImportCustomPostProfile),
+        mcp_edge_when!(profile: ImportCustomPostProfile),
     );
     reg.then(
         "the custom post profile is listed in the automation post catalog",
-        then_custom_post_listed,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "post_listed" => |c| c.post_listed.to_string(), verify_mcp_custom_post_listed),
     );
     reg.then(
         "the custom post profile reports its updated post ID",
-        then_custom_post_updated,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "post_updated" => |c| c.post_updated.to_string(), verify_mcp_custom_post_updated),
     );
     reg.then(
         "the exported custom post profile file exists on disk",
-        then_custom_post_exported,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "post_exported" => |c| c.post_exported_exists.to_string(), verify_mcp_custom_post_exported),
     );
     reg.then(
         "the custom post profile is absent from the automation post catalog",
-        then_custom_post_absent,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "post_absent" => |c| c.post_absent.to_string(), verify_mcp_custom_post_absent),
     );
     reg.then(
         "the re-imported custom post profile is listed in the automation post catalog",
-        then_custom_post_listed,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "post_listed" => |c| c.post_listed.to_string(), verify_mcp_custom_post_listed),
     );
 
     reg.when(
         "I attempt to edit a built-in machine profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::RejectBuiltinMachineEdit),
+        mcp_edge_when!(profile: RejectBuiltinMachineEdit),
     );
     reg.then(
         "local automation refuses the built-in machine profile edit",
-        then_builtin_machine_edit_refused,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "builtin_machine_refused" => |c| c.builtin_machine_edit_rejected.to_string(), verify_mcp_builtin_machine_edit_refused),
     );
-
     reg.when(
         "I attempt to edit a built-in post profile through local automation",
-        |w| dispatch_profile(w, McpEdgeWorkflowRequest::RejectBuiltinPostEdit),
+        mcp_edge_when!(profile: RejectBuiltinPostEdit),
     );
     reg.then(
         "local automation refuses the built-in post profile edit",
-        then_builtin_post_edit_refused,
+        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "builtin_post_refused" => |c| c.builtin_post_edit_rejected.to_string(), verify_mcp_builtin_post_edit_refused),
     );
 
     // ── External G-Code Backplot ─────────────────────────────────────────────────────────────────
     reg.when_param(
         "I verify an external G-code program with {stock:McpBackplotStockKind} stock through local automation",
-        when_verify_backplot_stock_kind,
+        |world: &mut BddWorld, stock: McpBackplotStockKind| {
+            match run_edge_workflow(world, |project, model_bytes| {
+                McpEdgeWorkflowRequest::VerifyBackplotStockKind {
+                    project,
+                    model_bytes,
+                    stock_kind: stock,
+                }
+            })? {
+                McpEdgeWorkflowOutcome::BackplotVerified(cap) => {
+                    world.mcp_edge_coverage.backplot_runs.push(cap);
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!("unexpected outcome: {other:?}"))),
+            }
+        },
     );
     reg.then_param(
         "local automation passes backplot verification for {stock:McpBackplotStockKind} stock and exports a non-empty stock STL",
@@ -318,7 +417,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "I submit an invalid stock mode to G-code backplot verification through local automation",
-        when_reject_invalid_backplot,
+        mcp_edge_when!(reject: RejectInvalidBackplotInput),
     );
     reg.then(
         "local automation returns a structured error for the invalid backplot stock mode",
@@ -328,33 +427,53 @@ pub fn register(reg: &mut StepRegistry) {
     // ── Extended Stock Simulation Probes, Holding Tabs, and STL Export ───────────────────────────
     reg.when(
         "I run stock simulation with ray probes and smooth preview through local automation",
-        when_sim_ray_probes_smooth,
+        mcp_edge_when!(SimRayProbesAndSmoothPreview => ExtendedSimProbes, sim_probes),
     );
     reg.then(
         "local automation reports non-empty ray-probe spans and smooth preview metrics",
-        then_sim_ray_probes_smooth_verified,
+        then_slot!(
+            mcp_edge_coverage.sim_probes,
+            obs: "sim_ray_probes" => |c| format!(
+                "td={} hf={} smooth={}",
+                c.tridexel_ray_probe_non_empty,
+                c.heightmap_ray_probe_non_empty,
+                c.smooth_preview_reported
+            ),
+            verify_mcp_sim_ray_probes_smooth
+        ),
     );
 
     reg.when(
         "I run holding-tab bridge verification through local automation",
-        when_sim_holding_tabs,
+        mcp_edge_when!(SimHoldingTabVerification => ExtendedSimProbes, sim_probes),
     );
     reg.then(
         "local automation reports at least 1 verified holding tab with passing bridge checks",
-        then_sim_holding_tabs_verified,
+        then_slot!(
+            mcp_edge_coverage.sim_probes,
+            obs: "sim_holding_tabs" => |c| format!("tabs={} passed={}", c.verified_tab_count, c.tabs_passed),
+            verify_mcp_sim_holding_tabs
+        ),
     );
 
     reg.when(
         "I export the simulated stock mesh and report through local automation",
-        when_sim_export_stock_stl,
+        mcp_edge_when!(SimExportMachinedStockStl => ExtendedSimProbes, sim_probes),
     );
     reg.then(
         "local automation writes the stock STL file with positive triangle count and a report file",
-        then_sim_export_stock_stl_verified,
+        then_slot!(
+            mcp_edge_coverage.sim_probes,
+            obs: "sim_stock_stl" => |c| format!(
+                "tris={} stl={} report={}",
+                c.exported_stl_triangles, c.exported_stl_exists, c.report_file_exists
+            ),
+            verify_mcp_sim_export_stock_stl
+        ),
     );
 }
 
-// ── Helper Dispatch ──────────────────────────────────────────────────────────────────────────────
+// ── Helper Dispatch & Fixture Setup ──────────────────────────────────────────────────────────────
 
 fn run_edge_workflow<F>(
     world: &mut BddWorld,
@@ -374,167 +493,21 @@ where
     let mb = owned_model
         .as_ref()
         .map(|(n, b)| (n.as_str(), b.as_slice()));
-    let req = build_req(&project_clone, mb);
-    let outcome = world.driver.mcp_execute_edge_workflow(req)?;
+    let outcome = world
+        .driver
+        .mcp_execute_edge_workflow(build_req(&project_clone, mb))?;
     world.mark_driver_exercised();
     Ok(outcome)
 }
 
-// ── When Steps ───────────────────────────────────────────────────────────────────────────────────
-
-fn when_configure_rotary_and_cylinder(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::ConfigureRotaryAndCylinderStock {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::RotaryStockWcsPoses(cap) => {
-            world.mcp_edge_coverage.rotary_pose = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_configure_wcs_datums(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::ConfigureWcsDatums {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::RotaryStockWcsPoses(cap) => {
-            world.mcp_edge_coverage.rotary_pose = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_configure_rigid_poses(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::ConfigureRigidPoses {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::RotaryStockWcsPoses(cap) => {
-            world.mcp_edge_coverage.rotary_pose = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_reject_invalid_rotary_axis(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::RejectInvalidRotaryAxis {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::RotaryStockWcsPoses(cap) => {
-            world.mcp_edge_coverage.rotary_pose = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_place_fixture_catalog(
+fn dispatch_profile(
     world: &mut BddWorld,
-    kind: WorkholdingFixturePreset,
+    req: McpEdgeWorkflowRequest<'static>,
 ) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::PlaceFixtureCatalog {
-            project,
-            model_bytes,
-            fixture_kind: kind,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::FixturePlaced(entry) => {
-            world.mcp_edge_coverage.placed_fixtures.push(entry);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_reject_invalid_fixture(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::RejectInvalidFixture {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::RejectionObserved { rejected, detail } => {
-            world.mcp_edge_coverage.last_rejection = Some((rejected, detail));
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_run_workholding_wizard(
-    world: &mut BddWorld,
-    wizard: WorkholdingWizardKind,
-) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::RunWorkholdingWizard {
-            project,
-            model_bytes,
-            wizard_kind: wizard,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::WizardRan(entry) => {
-            world.mcp_edge_coverage.wizard_runs.push(entry);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_reject_unknown_wizard(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::RejectUnknownWizard {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::RejectionObserved { rejected, detail } => {
-            world.mcp_edge_coverage.last_rejection = Some((rejected, detail));
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_author_sketch_primitives(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::AuthorSketchPrimitives {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
-            world.mcp_edge_coverage.sketch_authoring = Some(cap);
+    match world.driver.mcp_execute_edge_workflow(req)? {
+        McpEdgeWorkflowOutcome::ToolsMachinesPosts(cap) => {
+            world.mark_driver_exercised();
+            world.mcp_edge_coverage.profiles_lifecycle = Some(cap);
             Ok(())
         }
         other => Err(StepError::Execution(format!(
@@ -583,297 +556,100 @@ fn given_two_entity_parametric_sketch(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-fn given_custom_machine_profile_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let _ = world
-        .driver
-        .mcp_execute_edge_workflow(McpEdgeWorkflowRequest::SeedCustomMachineProfile)?;
-    world.mark_driver_exercised();
-    Ok(())
-}
-
-fn given_exported_machine_profile_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let _ = world
-        .driver
-        .mcp_execute_edge_workflow(McpEdgeWorkflowRequest::SeedExportedMachineProfile)?;
-    world.mark_driver_exercised();
-    Ok(())
-}
-
-fn given_custom_post_profile_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let _ = world
-        .driver
-        .mcp_execute_edge_workflow(McpEdgeWorkflowRequest::SeedCustomPostProfile)?;
-    world.mark_driver_exercised();
-    Ok(())
-}
-
-fn given_exported_post_profile_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let _ = world
-        .driver
-        .mcp_execute_edge_workflow(McpEdgeWorkflowRequest::SeedExportedPostProfile)?;
-    world.mark_driver_exercised();
-    Ok(())
-}
-
-fn dispatch_profile(
-    world: &mut BddWorld,
-    req: McpEdgeWorkflowRequest<'static>,
-) -> Result<(), StepError> {
-    match world.driver.mcp_execute_edge_workflow(req)? {
-        McpEdgeWorkflowOutcome::ToolsMachinesPosts(cap) => {
-            world.mark_driver_exercised();
-            world.mcp_edge_coverage.profiles_lifecycle = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_move_sketch_circle(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::MoveSketchCircle {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
-            world.mcp_edge_coverage.sketch_authoring = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_toggle_sketch_circle_construction(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::ToggleSketchCircleConstruction {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
-            world.mcp_edge_coverage.sketch_authoring = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_extract_sketch_features(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::ExtractSketchFeatures {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
-            world.mcp_edge_coverage.sketch_authoring = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_remove_sketch_circle(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::RemoveSketchCircle {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
-            world.mcp_edge_coverage.sketch_authoring = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_remove_parametric_sketch(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::RemoveParametricSketch {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
-            world.mcp_edge_coverage.sketch_authoring = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_add_specialty_cutters(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::AddSpecialtyCutters {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ToolsMachinesPosts(cap) => {
-            world.mcp_edge_coverage.profiles_lifecycle = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_edit_project_cutter_and_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::EditProjectCutterAndPreset {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ToolsMachinesPosts(cap) => {
-            world.mcp_edge_coverage.profiles_lifecycle = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_verify_backplot_stock_kind(
-    world: &mut BddWorld,
-    stock: McpBackplotStockKind,
-) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::VerifyBackplotStockKind {
-            project,
-            model_bytes,
-            stock_kind: stock,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::BackplotVerified(cap) => {
-            world.mcp_edge_coverage.backplot_runs.push(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_reject_invalid_backplot(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::RejectInvalidBackplotInput {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::RejectionObserved { rejected, detail } => {
-            world.mcp_edge_coverage.last_rejection = Some((rejected, detail));
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_sim_ray_probes_smooth(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::SimRayProbesAndSmoothPreview {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ExtendedSimProbes(cap) => {
-            world.mcp_edge_coverage.sim_probes = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_sim_holding_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::SimHoldingTabVerification {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ExtendedSimProbes(cap) => {
-            world.mcp_edge_coverage.sim_probes = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_sim_export_stock_stl(world: &mut BddWorld) -> Result<(), StepError> {
-    match run_edge_workflow(world, |project, model_bytes| {
-        McpEdgeWorkflowRequest::SimExportMachinedStockStl {
-            project,
-            model_bytes,
-        }
-    })? {
-        McpEdgeWorkflowOutcome::ExtendedSimProbes(cap) => {
-            world.mcp_edge_coverage.sim_probes = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected outcome: {other:?}"
-        ))),
-    }
-}
-
 // ── Public Focused Pure Verifiers ────────────────────────────────────────────────────────────────
 
-pub fn verify_mcp_rotary_and_cylinder(cap: &McpRotarySetupPoseCapture) -> Result<(), StepError> {
-    ensure_step!(
+define_capture_verifiers! {
+    pub fn verify_mcp_rotary_and_cylinder(cap: &McpRotarySetupPoseCapture) =>
         cap.rotary_enabled && cap.rotary_axis_updated && cap.cylinder_stock_reported,
-        "rotary/cylinder check failed: {cap:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_wcs_datums(cap: &McpRotarySetupPoseCapture) -> Result<(), StepError> {
-    ensure_step!(
+        "rotary/cylinder check failed: {cap:?}";
+    pub fn verify_mcp_wcs_datums(cap: &McpRotarySetupPoseCapture) =>
         cap.wcs_modes_applied >= 2,
-        "expected >= 2 WCS modes applied, got {}",
-        cap.wcs_modes_applied
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_rigid_poses(cap: &McpRotarySetupPoseCapture) -> Result<(), StepError> {
-    ensure_step!(
+        "expected >= 2 WCS modes applied, got {}", cap.wcs_modes_applied;
+    pub fn verify_mcp_rigid_poses(cap: &McpRotarySetupPoseCapture) =>
         cap.model_pose_applied && cap.part_pose_applied,
-        "model/part pose check failed: {cap:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_invalid_rotary_axis_rejected(
-    cap: &McpRotarySetupPoseCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
+        "model/part pose check failed: {cap:?}";
+    pub fn verify_mcp_invalid_rotary_axis_rejected(cap: &McpRotarySetupPoseCapture) =>
         cap.invalid_rotary_axis_rejected,
-        "invalid rotary axis was not rejected by setup_set_rotary"
-    );
-    Ok(())
+        "invalid rotary axis was not rejected by setup_set_rotary";
+
+    pub fn verify_mcp_sketch_entities_authored(cap: &McpSketchAuthoringCapture) =>
+        cap.authored_entity_kinds.len() >= 8 && cap.inspected_entity_count >= 8,
+        "expected >= 8 authored sketch entities: {cap:?}";
+    pub fn verify_mcp_sketch_regions_closed(cap: &McpSketchAuthoringCapture) =>
+        cap.region_count_after_rebuild != 0,
+        "expected >= 1 closed sketch region: {cap:?}";
+    pub fn verify_mcp_sketch_circle_moved(cap: &McpSketchAuthoringCapture) =>
+        cap.moved_entity_count != 0,
+        "expected translated sketch entity count >= 1: {cap:?}";
+    pub fn verify_mcp_sketch_circle_construction(cap: &McpSketchAuthoringCapture) =>
+        cap.construction_toggled,
+        "expected sketch entity construction mode enabled: {cap:?}";
+    pub fn verify_mcp_sketch_features_extracted(cap: &McpSketchAuthoringCapture) =>
+        cap.extracted_feature_count != 0,
+        "expected >= 1 extracted sketch feature: {cap:?}";
+    pub fn verify_mcp_sketch_circle_removed(cap: &McpSketchAuthoringCapture) =>
+        cap.entity_removed,
+        "expected removed sketch circle entity absent from inspection: {cap:?}";
+    pub fn verify_mcp_parametric_sketch_removed(cap: &McpSketchAuthoringCapture) =>
+        cap.sketch_removed,
+        "expected removed parametric sketch absent from sketch listing: {cap:?}";
+
+    pub fn verify_mcp_specialty_cutters_added(cap: &McpProfilesLifecycleCapture) =>
+        cap.added_cutter_kinds.len() >= 5 && cap.global_tool_added_and_inspected,
+        "specialty cutter registration failed: {cap:?}";
+    pub fn verify_mcp_project_cutter_edited(cap: &McpProfilesLifecycleCapture) =>
+        cap.tool_edited_duplicated_and_preset_added,
+        "project cutter edit/preset verification failed: {cap:?}";
+    pub fn verify_mcp_custom_machine_listed(cap: &McpProfilesLifecycleCapture) =>
+        cap.machine_listed,
+        "expected custom machine profile to be listed in machine catalog";
+    pub fn verify_mcp_custom_machine_updated(cap: &McpProfilesLifecycleCapture) =>
+        cap.machine_updated,
+        "expected custom machine profile edit to report updated machine ID";
+    pub fn verify_mcp_custom_machine_exported(cap: &McpProfilesLifecycleCapture) =>
+        cap.machine_exported_exists,
+        "expected exported custom machine profile file on disk";
+    pub fn verify_mcp_custom_machine_absent(cap: &McpProfilesLifecycleCapture) =>
+        cap.machine_absent,
+        "expected deleted custom machine profile to be absent from machine catalog";
+    pub fn verify_mcp_custom_post_listed(cap: &McpProfilesLifecycleCapture) =>
+        cap.post_listed,
+        "expected custom post profile to be listed in post catalog";
+    pub fn verify_mcp_custom_post_updated(cap: &McpProfilesLifecycleCapture) =>
+        cap.post_updated,
+        "expected custom post profile edit to report updated post ID";
+    pub fn verify_mcp_custom_post_exported(cap: &McpProfilesLifecycleCapture) =>
+        cap.post_exported_exists,
+        "expected exported custom post profile file on disk";
+    pub fn verify_mcp_custom_post_absent(cap: &McpProfilesLifecycleCapture) =>
+        cap.post_absent,
+        "expected deleted custom post profile to be absent from post catalog";
+    pub fn verify_mcp_builtin_machine_edit_refused(cap: &McpProfilesLifecycleCapture) =>
+        cap.builtin_machine_edit_rejected,
+        "expected built-in machine profile edit to be refused";
+    pub fn verify_mcp_builtin_post_edit_refused(cap: &McpProfilesLifecycleCapture) =>
+        cap.builtin_post_edit_rejected,
+        "expected built-in post profile edit to be refused";
+    #[cfg(test)]
+    pub fn verify_mcp_custom_machine_profile(cap: &McpProfilesLifecycleCapture) =>
+        cap.machine_clone_edit_export_import_ok,
+        "custom machine profile clone/edit/export/import failed";
+    #[cfg(test)]
+    pub fn verify_mcp_custom_post_profile(cap: &McpProfilesLifecycleCapture) =>
+        cap.post_clone_edit_export_import_ok,
+        "custom post profile clone/edit/export/import failed";
+
+    pub fn verify_mcp_sim_ray_probes_smooth(cap: &McpExtendedSimProbesCapture) =>
+        cap.tridexel_ray_probe_non_empty
+            && cap.heightmap_ray_probe_non_empty
+            && cap.smooth_preview_reported,
+        "expected non-empty ray probes on both engines and smooth preview metrics: {cap:?}";
+    pub fn verify_mcp_sim_holding_tabs(cap: &McpExtendedSimProbesCapture) =>
+        cap.verified_tab_count != 0 && cap.tabs_passed,
+        "holding-tab bridge verification failed: {cap:?}";
+    pub fn verify_mcp_sim_export_stock_stl(cap: &McpExtendedSimProbesCapture) =>
+        cap.exported_stl_triangles != 0 && cap.exported_stl_exists && cap.report_file_exists,
+        "machined stock STL or report export failed: {cap:?}";
 }
 
 pub fn verify_mcp_single_fixture(
@@ -905,231 +681,6 @@ pub fn verify_mcp_single_wizard(
     Ok(())
 }
 
-pub fn verify_mcp_sketch_entities_authored(
-    cap: &McpSketchAuthoringCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.authored_entity_kinds.len() >= 8 && cap.inspected_entity_count >= 8,
-        "expected >= 8 authored sketch entities: {cap:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_sketch_regions_closed(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.region_count_after_rebuild != 0,
-        "expected >= 1 closed sketch region: {cap:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_mcp_sketch_primitives(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
-    verify_mcp_sketch_entities_authored(cap)?;
-    verify_mcp_sketch_regions_closed(cap)
-}
-
-pub fn verify_mcp_sketch_circle_moved(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.moved_entity_count != 0,
-        "expected translated sketch entity count >= 1: {cap:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_sketch_circle_construction(
-    cap: &McpSketchAuthoringCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.construction_toggled,
-        "expected sketch entity construction mode enabled: {cap:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_sketch_features_extracted(
-    cap: &McpSketchAuthoringCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.extracted_feature_count != 0,
-        "expected >= 1 extracted sketch feature: {cap:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_sketch_circle_removed(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.entity_removed,
-        "expected removed sketch circle entity absent from inspection: {cap:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_parametric_sketch_removed(
-    cap: &McpSketchAuthoringCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.sketch_removed,
-        "expected removed parametric sketch absent from sketch listing: {cap:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_mcp_sketch_edits(cap: &McpSketchAuthoringCapture) -> Result<(), StepError> {
-    verify_mcp_sketch_circle_moved(cap)?;
-    verify_mcp_sketch_circle_construction(cap)?;
-    verify_mcp_sketch_features_extracted(cap)?;
-    verify_mcp_sketch_circle_removed(cap)?;
-    verify_mcp_parametric_sketch_removed(cap)
-}
-
-pub fn verify_mcp_specialty_cutters_added(
-    cap: &McpProfilesLifecycleCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.added_cutter_kinds.len() >= 5 && cap.global_tool_added_and_inspected,
-        "specialty cutter registration failed: {cap:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_project_cutter_edited(
-    cap: &McpProfilesLifecycleCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.tool_edited_duplicated_and_preset_added,
-        "project cutter edit/preset verification failed: {cap:?}"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_mcp_specialty_cutters(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    verify_mcp_specialty_cutters_added(cap)?;
-    verify_mcp_project_cutter_edited(cap)
-}
-
-pub fn verify_mcp_custom_machine_listed(
-    cap: &McpProfilesLifecycleCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.machine_listed,
-        "expected custom machine profile to be listed in machine catalog"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_custom_machine_updated(
-    cap: &McpProfilesLifecycleCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.machine_updated,
-        "expected custom machine profile edit to report updated machine ID"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_custom_machine_exported(
-    cap: &McpProfilesLifecycleCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.machine_exported_exists,
-        "expected exported custom machine profile file on disk"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_custom_machine_absent(
-    cap: &McpProfilesLifecycleCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.machine_absent,
-        "expected deleted custom machine profile to be absent from machine catalog"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_custom_post_listed(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.post_listed,
-        "expected custom post profile to be listed in post catalog"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_custom_post_updated(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.post_updated,
-        "expected custom post profile edit to report updated post ID"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_custom_post_exported(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.post_exported_exists,
-        "expected exported custom post profile file on disk"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_custom_post_absent(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.post_absent,
-        "expected deleted custom post profile to be absent from post catalog"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_builtin_machine_edit_refused(
-    cap: &McpProfilesLifecycleCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.builtin_machine_edit_rejected,
-        "expected built-in machine profile edit to be refused"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_builtin_post_edit_refused(
-    cap: &McpProfilesLifecycleCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.builtin_post_edit_rejected,
-        "expected built-in post profile edit to be refused"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_mcp_custom_machine_profile(
-    cap: &McpProfilesLifecycleCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.machine_clone_edit_export_import_ok,
-        "custom machine profile clone/edit/export/import failed"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_mcp_custom_post_profile(cap: &McpProfilesLifecycleCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.post_clone_edit_export_import_ok,
-        "custom post profile clone/edit/export/import failed"
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_mcp_builtin_profile_edits_refused(
-    cap: &McpProfilesLifecycleCapture,
-) -> Result<(), StepError> {
-    verify_mcp_builtin_machine_edit_refused(cap)?;
-    verify_mcp_builtin_post_edit_refused(cap)
-}
-
 pub fn verify_mcp_single_backplot(
     stock: McpBackplotStockKind,
     r: &McpBackplotStockCapture,
@@ -1151,34 +702,6 @@ pub fn verify_mcp_single_backplot(
     Ok(())
 }
 
-pub fn verify_mcp_sim_ray_probes_smooth(
-    cap: &McpExtendedSimProbesCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.tridexel_ray_probe_non_empty
-            && cap.heightmap_ray_probe_non_empty
-            && cap.smooth_preview_reported,
-        "expected non-empty ray probes on both engines and smooth preview metrics: {cap:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_sim_holding_tabs(cap: &McpExtendedSimProbesCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.verified_tab_count != 0 && cap.tabs_passed,
-        "holding-tab bridge verification failed: {cap:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_sim_export_stock_stl(cap: &McpExtendedSimProbesCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.exported_stl_triangles != 0 && cap.exported_stl_exists && cap.report_file_exists,
-        "machined stock STL or report export failed: {cap:?}"
-    );
-    Ok(())
-}
-
 pub fn verify_mcp_rejection_observed(rejected: bool, detail: &str) -> Result<(), StepError> {
     ensure_step!(
         rejected && !detail.trim().is_empty(),
@@ -1187,14 +710,33 @@ pub fn verify_mcp_rejection_observed(rejected: bool, detail: &str) -> Result<(),
     Ok(())
 }
 
-// ── Backwards-Compatible Aggregate Verifiers (used by existing p45_r1_negative_tests.rs) ─────────
+// ── Backwards-Compatible Aggregate Verifiers (used by unit tests) ────────────────────────────────
 
-#[cfg(test)]
-pub fn verify_mcp_rotary_stock_wcs_poses(cap: &McpRotarySetupPoseCapture) -> Result<(), StepError> {
-    verify_mcp_rotary_and_cylinder(cap)?;
-    verify_mcp_wcs_datums(cap)?;
-    verify_mcp_rigid_poses(cap)?;
-    verify_mcp_invalid_rotary_axis_rejected(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_mcp_sketch_primitives(cap: &McpSketchAuthoringCapture) =>
+        [verify_mcp_sketch_entities_authored, verify_mcp_sketch_regions_closed];
+    #[cfg(test)]
+    pub fn verify_mcp_sketch_edits(cap: &McpSketchAuthoringCapture) => [
+        verify_mcp_sketch_circle_moved,
+        verify_mcp_sketch_circle_construction,
+        verify_mcp_sketch_features_extracted,
+        verify_mcp_sketch_circle_removed,
+        verify_mcp_parametric_sketch_removed,
+    ];
+    #[cfg(test)]
+    pub fn verify_mcp_specialty_cutters(cap: &McpProfilesLifecycleCapture) =>
+        [verify_mcp_specialty_cutters_added, verify_mcp_project_cutter_edited];
+    #[cfg(test)]
+    pub fn verify_mcp_builtin_profile_edits_refused(cap: &McpProfilesLifecycleCapture) =>
+        [verify_mcp_builtin_machine_edit_refused, verify_mcp_builtin_post_edit_refused];
+    #[cfg(test)]
+    pub fn verify_mcp_rotary_stock_wcs_poses(cap: &McpRotarySetupPoseCapture) => [
+        verify_mcp_rotary_and_cylinder,
+        verify_mcp_wcs_datums,
+        verify_mcp_rigid_poses,
+        verify_mcp_invalid_rotary_axis_rejected,
+    ];
 }
 
 #[cfg(test)]
@@ -1282,46 +824,7 @@ pub fn verify_mcp_extended_sim_probes(cap: &McpExtendedSimProbesCapture) -> Resu
     verify_mcp_sim_export_stock_stl(cap)
 }
 
-// ── Then Steps (strictly read-only) ──────────────────────────────────────────────────────────────
-
-fn then_rotary_and_cylinder_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_edge_coverage.rotary_pose.clone());
-    world.record_observation(
-        "rotary_cylinder",
-        format!(
-            "rotary={} axis_ok={} cyl={}",
-            cap.rotary_enabled, cap.rotary_axis_updated, cap.cylinder_stock_reported
-        ),
-    );
-    verify_mcp_rotary_and_cylinder(&cap)
-}
-
-fn then_wcs_datums_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_edge_coverage.rotary_pose.clone());
-    world.record_observation("wcs_modes_applied", cap.wcs_modes_applied.to_string());
-    verify_mcp_wcs_datums(&cap)
-}
-
-fn then_rigid_poses_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_edge_coverage.rotary_pose.clone());
-    world.record_observation(
-        "rigid_poses",
-        format!(
-            "model={} part={}",
-            cap.model_pose_applied, cap.part_pose_applied
-        ),
-    );
-    verify_mcp_rigid_poses(&cap)
-}
-
-fn then_invalid_rotary_axis_rejected(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_edge_coverage.rotary_pose.clone());
-    world.record_observation(
-        "invalid_rotary_axis_rejected",
-        cap.invalid_rotary_axis_rejected.to_string(),
-    );
-    verify_mcp_invalid_rotary_axis_rejected(&cap)
-}
+// ── Non-Trivial Then Steps ───────────────────────────────────────────────────────────────────────
 
 fn then_single_fixture_verified(
     world: &mut BddWorld,
@@ -1366,148 +869,6 @@ fn then_single_wizard_verified(
     verify_mcp_single_wizard(wizard, &entry)
 }
 
-fn sketch_cap(world: &BddWorld) -> Result<McpSketchAuthoringCapture, StepError> {
-    world
-        .mcp_edge_coverage
-        .sketch_authoring
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.sketch_authoring".to_string()))
-}
-
-fn profile_cap(world: &BddWorld) -> Result<McpProfilesLifecycleCapture, StepError> {
-    world
-        .mcp_edge_coverage
-        .profiles_lifecycle
-        .clone()
-        .ok_or_else(|| StepError::MissingState("mcp_remediation_r1.profiles_lifecycle".to_string()))
-}
-
-fn then_sketch_primitives_entities_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = sketch_cap(world)?;
-    world.record_observation("sketch_entities", cap.inspected_entity_count.to_string());
-    verify_mcp_sketch_entities_authored(&cap)
-}
-
-fn then_sketch_primitives_regions_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = sketch_cap(world)?;
-    world.record_observation("sketch_regions", cap.region_count_after_rebuild.to_string());
-    verify_mcp_sketch_regions_closed(&cap)
-}
-
-fn then_sketch_circle_moved(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = sketch_cap(world)?;
-    world.record_observation("sketch_moved", cap.moved_entity_count.to_string());
-    verify_mcp_sketch_circle_moved(&cap)
-}
-
-fn then_sketch_circle_construction(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = sketch_cap(world)?;
-    world.record_observation("sketch_construction", cap.construction_toggled.to_string());
-    verify_mcp_sketch_circle_construction(&cap)
-}
-
-fn then_sketch_features_extracted(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = sketch_cap(world)?;
-    world.record_observation("sketch_features", cap.extracted_feature_count.to_string());
-    verify_mcp_sketch_features_extracted(&cap)
-}
-
-fn then_sketch_circle_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = sketch_cap(world)?;
-    world.record_observation("sketch_entity_removed", cap.entity_removed.to_string());
-    verify_mcp_sketch_circle_removed(&cap)
-}
-
-fn then_parametric_sketch_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = sketch_cap(world)?;
-    world.record_observation("sketch_removed", cap.sketch_removed.to_string());
-    verify_mcp_parametric_sketch_removed(&cap)
-}
-
-fn then_specialty_cutters_added_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation(
-        "specialty_cutters",
-        cap.added_cutter_kinds.len().to_string(),
-    );
-    verify_mcp_specialty_cutters_added(&cap)
-}
-
-fn then_project_cutter_edited_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation(
-        "project_cutter_edited",
-        cap.tool_edited_duplicated_and_preset_added.to_string(),
-    );
-    verify_mcp_project_cutter_edited(&cap)
-}
-
-fn then_custom_machine_listed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation("machine_listed", cap.machine_listed.to_string());
-    verify_mcp_custom_machine_listed(&cap)
-}
-
-fn then_custom_machine_updated(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation("machine_updated", cap.machine_updated.to_string());
-    verify_mcp_custom_machine_updated(&cap)
-}
-
-fn then_custom_machine_exported(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation("machine_exported", cap.machine_exported_exists.to_string());
-    verify_mcp_custom_machine_exported(&cap)
-}
-
-fn then_custom_machine_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation("machine_absent", cap.machine_absent.to_string());
-    verify_mcp_custom_machine_absent(&cap)
-}
-
-fn then_custom_post_listed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation("post_listed", cap.post_listed.to_string());
-    verify_mcp_custom_post_listed(&cap)
-}
-
-fn then_custom_post_updated(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation("post_updated", cap.post_updated.to_string());
-    verify_mcp_custom_post_updated(&cap)
-}
-
-fn then_custom_post_exported(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation("post_exported", cap.post_exported_exists.to_string());
-    verify_mcp_custom_post_exported(&cap)
-}
-
-fn then_custom_post_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation("post_absent", cap.post_absent.to_string());
-    verify_mcp_custom_post_absent(&cap)
-}
-
-fn then_builtin_machine_edit_refused(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation(
-        "builtin_machine_refused",
-        cap.builtin_machine_edit_rejected.to_string(),
-    );
-    verify_mcp_builtin_machine_edit_refused(&cap)
-}
-
-fn then_builtin_post_edit_refused(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = profile_cap(world)?;
-    world.record_observation(
-        "builtin_post_refused",
-        cap.builtin_post_edit_rejected.to_string(),
-    );
-    verify_mcp_builtin_post_edit_refused(&cap)
-}
-
 fn then_single_backplot_verified(
     world: &mut BddWorld,
     stock: McpBackplotStockKind,
@@ -1529,41 +890,6 @@ fn then_single_backplot_verified(
         ),
     );
     verify_mcp_single_backplot(stock, &entry)
-}
-
-fn then_sim_ray_probes_smooth_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_edge_coverage.sim_probes.clone());
-    world.record_observation(
-        "sim_ray_probes",
-        format!(
-            "td={} hf={} smooth={}",
-            cap.tridexel_ray_probe_non_empty,
-            cap.heightmap_ray_probe_non_empty,
-            cap.smooth_preview_reported
-        ),
-    );
-    verify_mcp_sim_ray_probes_smooth(&cap)
-}
-
-fn then_sim_holding_tabs_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_edge_coverage.sim_probes.clone());
-    world.record_observation(
-        "sim_holding_tabs",
-        format!("tabs={} passed={}", cap.verified_tab_count, cap.tabs_passed),
-    );
-    verify_mcp_sim_holding_tabs(&cap)
-}
-
-fn then_sim_export_stock_stl_verified(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_edge_coverage.sim_probes.clone());
-    world.record_observation(
-        "sim_stock_stl",
-        format!(
-            "tris={} stl={} report={}",
-            cap.exported_stl_triangles, cap.exported_stl_exists, cap.report_file_exists
-        ),
-    );
-    verify_mcp_sim_export_stock_stl(&cap)
 }
 
 fn then_last_rejection_observed(world: &mut BddWorld) -> Result<(), StepError> {

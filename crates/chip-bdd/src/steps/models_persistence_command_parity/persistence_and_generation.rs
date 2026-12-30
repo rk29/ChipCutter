@@ -72,71 +72,94 @@ pub fn register(reg: &mut StepRegistry) {
     // ── Then ─────────────────────────────────────────────────────────────────────────────────────
     reg.then(
         "the active project uses the rotary-capable machine profile",
-        then_uses_rotary_machine,
+        then_project!(verify_uses_rotary_machine),
     );
     reg.then(
         "the initial setup uses a 4th-axis rotary post-processor profile",
-        then_uses_4axis_post_profile,
+        then_project!(verify_uses_4axis_post_profile),
     );
     reg.then(
         "the initial setup rotary chuck dimensions match the machine profile",
-        then_rotary_chuck_dims_match_machine,
+        then_project!(verify_rotary_chuck_dims_match_machine),
     );
     reg.then(
         "the initial setup stock Z alignment uses the default origin policy",
-        then_cylinder_stock_uses_default_origin_policy,
+        then_project!(verify_cylinder_stock_default_origin),
     );
     reg.then(
         "the active project uses the 3-axis machine profile",
-        then_uses_3axis_machine,
+        then_project!(verify_uses_3axis_machine),
     );
     reg.then_template(
         "the initial setup stock dimensions equal {box_x:VarNum} by {box_y:VarNum} by {box_z:VarNum} mm",
-        then_fixed_box_stock_dims_equal,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_fixed_box_stock_dims(
+                w.require_project()?,
+                a.var_num("box_x")?,
+                a.var_num("box_y")?,
+                a.var_num("box_z")?,
+            )
+        },
     );
     reg.then(
         "the initial setup stock Z alignment uses the default top-aligned policy",
-        then_fixed_box_top_aligned_z,
+        then_project!(verify_fixed_box_top_aligned_z),
     );
     reg.then(
         "the saved project model path resolves relative to the new output directory",
-        then_saved_model_path_resolves,
+        then_slot!(models_persistence_commands.save_as_obs => verify_saved_model_path_resolves),
     );
     reg.then(
         "the saved sketch asset path resolves relative to the new output directory",
-        then_saved_sketch_asset_path_resolves,
+        then_slot!(models_persistence_commands.save_as_obs => verify_saved_sketch_asset_resolves),
     );
     reg.then(
         "the saved custom TrueType font path resolves relative to the new output directory",
-        then_saved_custom_font_path_resolves,
+        then_slot!(models_persistence_commands.save_as_obs => verify_saved_custom_font_resolves),
     );
     reg.then(
         "the saved project cutting tools are ordered deterministically by identifier",
-        then_saved_tools_sorted_deterministically,
+        then_slot!(models_persistence_commands.save_as_obs => |o| verify_tools_ordered_deterministically(&o.reloaded_project)),
     );
     reg.then(
         "the targeted downstream rest machining operation has a generated toolpath",
-        then_downstream_rest_has_toolpath,
+        then_slot!(models_persistence_commands.filtered_gen_obs => |o| verify_op_generated(o, &o.target_op_id)),
     );
     reg.then(
         "its required upstream roughing pocket operation has a generated toolpath",
-        then_upstream_roughing_has_toolpath,
+        then_slot!(models_persistence_commands.filtered_gen_obs => |o| verify_op_generated(o, &o.upstream_op_id)),
     );
     reg.then(
         "the unrelated facing operation remains unsuppressed",
-        then_unrelated_facing_unsuppressed,
+        then_project!(|p, w| {
+            let obs = require_state!(w.models_persistence_commands.filtered_gen_obs.as_ref());
+            verify_unrelated_op_unsuppressed(p, &obs.unrelated_op_id)
+        }),
     );
     reg.then(
         "the unrelated facing operation remains out of date without a generated toolpath",
-        then_unrelated_facing_dirty_without_toolpath,
+        then_project!(|p, w| {
+            let obs = require_state!(w.models_persistence_commands.filtered_gen_obs.as_ref());
+            verify_unrelated_op_dirty_without_toolpath(p, obs, &obs.unrelated_op_id)
+        }),
     );
     reg.then_template(
         "the project creation or filtered generation request is rejected with a {fault:PersistenceGenFault} error",
-        then_persistence_gen_fault_rejected,
+        |w: &mut BddWorld, a: &StepArgs| {
+            let obs = require_state!(
+                w.models_persistence_commands
+                    .last_persistence_gen_fault
+                    .as_ref()
+            );
+            verify_persistence_gen_fault_rejected(obs, a.param::<PersistenceGenFault>("fault")?)
+        },
     );
     reg.then(
         "the setup name reverts to its original title",
-        then_setup_name_reverts_to_original,
+        then_project!(|p, w| verify_setup_name_equals(
+            p,
+            require_state!(w.models_persistence_commands.original_setup_name.as_deref())
+        )),
     );
 }
 
@@ -687,111 +710,4 @@ pub fn verify_setup_name_equals(
         "expected setup name '{expected_name}', got '{actual}'"
     );
     Ok(())
-}
-
-// ── Then Step Bindings ───────────────────────────────────────────────────────────────────────────
-
-fn then_uses_rotary_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_uses_rotary_machine(project)
-}
-
-fn then_uses_4axis_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_uses_4axis_post_profile(project)
-}
-
-fn then_rotary_chuck_dims_match_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_rotary_chuck_dims_match_machine(project)
-}
-
-fn then_cylinder_stock_uses_default_origin_policy(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_cylinder_stock_default_origin(project)
-}
-
-fn then_uses_3axis_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_uses_3axis_machine(project)
-}
-
-fn then_fixed_box_stock_dims_equal(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bx = args.var_num("box_x")?;
-    let by = args.var_num("box_y")?;
-    let bz = args.var_num("box_z")?;
-    let project = world.require_project()?;
-    verify_fixed_box_stock_dims(project, bx, by, bz)
-}
-
-fn then_fixed_box_top_aligned_z(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_fixed_box_top_aligned_z(project)
-}
-
-fn then_saved_model_path_resolves(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.models_persistence_commands.save_as_obs.as_ref());
-    verify_saved_model_path_resolves(obs)
-}
-
-fn then_saved_sketch_asset_path_resolves(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.models_persistence_commands.save_as_obs.as_ref());
-    verify_saved_sketch_asset_resolves(obs)
-}
-
-fn then_saved_custom_font_path_resolves(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.models_persistence_commands.save_as_obs.as_ref());
-    verify_saved_custom_font_resolves(obs)
-}
-
-fn then_saved_tools_sorted_deterministically(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.models_persistence_commands.save_as_obs.as_ref());
-    verify_tools_ordered_deterministically(&obs.reloaded_project)
-}
-
-fn then_downstream_rest_has_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.models_persistence_commands.filtered_gen_obs.as_ref());
-    verify_op_generated(obs, &obs.target_op_id)
-}
-
-fn then_upstream_roughing_has_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.models_persistence_commands.filtered_gen_obs.as_ref());
-    verify_op_generated(obs, &obs.upstream_op_id)
-}
-
-fn then_unrelated_facing_unsuppressed(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let obs = require_state!(world.models_persistence_commands.filtered_gen_obs.as_ref());
-    verify_unrelated_op_unsuppressed(project, &obs.unrelated_op_id)
-}
-
-fn then_unrelated_facing_dirty_without_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let obs = require_state!(world.models_persistence_commands.filtered_gen_obs.as_ref());
-    verify_unrelated_op_dirty_without_toolpath(project, obs, &obs.unrelated_op_id)
-}
-
-fn then_persistence_gen_fault_rejected(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let fault = args.param::<PersistenceGenFault>("fault")?;
-    let obs = require_state!(
-        world
-            .models_persistence_commands
-            .last_persistence_gen_fault
-            .as_ref()
-    );
-    verify_persistence_gen_fault_rejected(obs, fault)
-}
-
-fn then_setup_name_reverts_to_original(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let orig = require_state!(
-        world
-            .models_persistence_commands
-            .original_setup_name
-            .as_deref()
-    );
-    verify_setup_name_equals(project, orig)
 }

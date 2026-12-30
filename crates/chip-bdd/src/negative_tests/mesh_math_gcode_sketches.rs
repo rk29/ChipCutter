@@ -1,8 +1,5 @@
 //! Negative assertion unit tests for Milestone `p45-m2` (`chip-mesh-io`, `chip-math`,
 //! `chip-gcode`, and `chip-sketch` honest BDD verifiers).
-//!
-//! Every test proves that a new or modified `Then` helper deterministically rejects defective,
-//! missing, or inverted domain state with [`StepError::Assertion`].
 
 use std::collections::BTreeMap;
 
@@ -17,9 +14,9 @@ use chip_math::{
 use chip_project::BackplotStockSource;
 use chip_sketch::{SketchPickHit, SketchSnapResult, SnapKind};
 
+use super::{assert_assertion_err, blank_backplot_obs};
 use crate::{
     driver::{BackplotParseDiagObs, BackplotRunObservation},
-    registry::StepError,
     steps::{
         cad::mesh_edge_cases::{
             verify_mesh_error_fixture_rejected, verify_mirrored_3mf_outward_orientation,
@@ -47,13 +44,6 @@ use crate::{
         },
     },
 };
-
-fn assert_assertion_err(res: Result<(), StepError>, label: &str) {
-    assert!(
-        matches!(res, Err(StepError::Assertion(_))),
-        "expected StepError::Assertion for `{label}`, got {res:?}"
-    );
-}
 
 fn synthetic_mesh_doc(
     format: MeshFormat,
@@ -92,13 +82,14 @@ fn synthetic_mesh_doc(
             if invert_normals {
                 idx.swap(1, 2);
             }
-            let v0 = verts[idx[0] as usize];
-            let v1 = verts[idx[1] as usize];
-            let v2 = verts[idx[2] as usize];
-            let normal = (v1 - v0).cross(v2 - v0).normalize_or_zero();
+            let (v0, v1, v2) = (
+                verts[idx[0] as usize],
+                verts[idx[1] as usize],
+                verts[idx[2] as usize],
+            );
             MeshTriangle {
                 indices: idx,
-                normal,
+                normal: (v1 - v0).cross(v2 - v0).normalize_or_zero(),
                 aabb: Aabb3::new(v0.min(v1).min(v2), v0.max(v1).max(v2)),
             }
         })
@@ -108,7 +99,7 @@ fn synthetic_mesh_doc(
     doc.aabb_mm = aabb;
     doc.meshes.push(TriangleMeshBody {
         id: BodyId(0),
-        name: "synthetic".to_string(),
+        name: "synthetic".into(),
         format,
         detected_unit: Some(unit),
         applied_unit: unit,
@@ -135,37 +126,21 @@ fn synthetic_mesh_doc(
 
 fn base_backplot_obs() -> BackplotRunObservation {
     BackplotRunObservation {
-        label: "neg".to_string(),
-        passed: true,
-        initial_units: UnitsFallback::Millimeters,
-        detected_rotary_axis: None,
+        label: "neg".into(),
         total_segments: 12,
         section_count: 1,
         tool_numbers_used: vec![1],
         stock_source: BackplotStockSource::HeaderComment,
-        stock_kind: "box".to_string(),
         stock_size_mm: [100.0, 60.0, 20.0],
-        stock_rotary_axis: None,
         header_tool_numbers: vec![1],
         header_tool_diameters_mm: BTreeMap::from([(1, 6.0)]),
-        header_wcs_origin_hint: None,
-        header_safe_clearance_z_mm: None,
-        header_safe_retract_z_mm: None,
-        resolved_tools: BTreeMap::new(),
-        resolved_tool_details: BTreeMap::new(),
         total_time_sec: 10.0,
         cutting_distance_mm: 100.0,
         rapid_distance_mm: 50.0,
         removed_volume_mm3: 500.0,
-        critical_error_count: 0,
-        warning_count: 0,
-        machine_warnings: Vec::new(),
-        parse_diagnostics: Vec::new(),
-        sim_diagnostics: Vec::new(),
+        ..blank_backplot_obs()
     }
 }
-
-// ── 1. Mesh IO Negative Tests (`chip-mesh-io`) ───────────────────────────────────────────────────
 
 #[test]
 fn neg_stl_disambiguation_rejects_swapped_format_or_wrong_bounds() {
@@ -191,7 +166,6 @@ fn neg_stl_disambiguation_rejects_swapped_format_or_wrong_bounds() {
         )
         .is_ok()
     );
-
     assert_assertion_err(
         verify_stl_disambiguation_bounds(
             &binary,
@@ -200,7 +174,7 @@ fn neg_stl_disambiguation_rejects_swapped_format_or_wrong_bounds() {
             [30.0, 20.0, 12.0],
             0.02,
         ),
-        "binary misclassified as ASCII STL",
+        "binary as ASCII",
     );
     assert_assertion_err(
         verify_stl_disambiguation_bounds(
@@ -210,7 +184,7 @@ fn neg_stl_disambiguation_rejects_swapped_format_or_wrong_bounds() {
             [20.0, 15.0, 10.0],
             0.02,
         ),
-        "ASCII misclassified as binary STL",
+        "ASCII as binary",
     );
     assert_assertion_err(
         verify_stl_disambiguation_bounds(
@@ -220,7 +194,7 @@ fn neg_stl_disambiguation_rejects_swapped_format_or_wrong_bounds() {
             [30.0, 20.0, 12.0],
             0.02,
         ),
-        "mismatched ASCII STL bounds",
+        "mismatched bounds",
     );
 }
 
@@ -245,7 +219,7 @@ fn neg_obj_unit_comment_and_mirrored_3mf_reject_wrong_scale_and_inverted_normals
     );
     assert_assertion_err(
         verify_mirrored_3mf_outward_orientation(&inverted_3mf, -1.0, DVec3::new(10.0, 7.5, 5.0)),
-        "inverted mirrored 3MF triangle normals",
+        "inverted 3MF normals",
     );
 }
 
@@ -259,7 +233,7 @@ fn neg_mesh_error_fixtures_reject_silent_success_or_wrong_variant() {
     ] {
         assert_assertion_err(
             verify_mesh_error_fixture_rejected(fixture, None),
-            "silently accepted invalid mesh",
+            "accepted invalid mesh",
         );
     }
     assert_assertion_err(
@@ -267,7 +241,7 @@ fn neg_mesh_error_fixtures_reject_silent_success_or_wrong_variant() {
             MeshErrorFixture::UnsafePath3mf,
             Some(&CadError::EmptyInput),
         ),
-        "wrong CadError variant for unsafe 3MF",
+        "wrong variant 3MF",
     );
     assert_assertion_err(
         verify_mesh_error_fixture_rejected(
@@ -277,11 +251,9 @@ fn neg_mesh_error_fixtures_reject_silent_success_or_wrong_variant() {
                 detail: "bad".into(),
             }),
         ),
-        "wrong CadError variant for empty mesh",
+        "wrong variant empty",
     );
 }
-
-// ── 2. Math Formulas & Imperial Display Negative Tests (`chip-math`) ─────────────────────────────
 
 #[test]
 fn neg_formula_eval_and_diagnostics_reject_mismatch_and_corrupted_state() {
@@ -293,86 +265,66 @@ fn neg_formula_eval_and_diagnostics_reject_mismatch_and_corrupted_state() {
     }];
     assert_assertion_err(
         verify_formula_eval_records(&bad_eval, 1, 1e-4),
-        "mismatched formula result",
+        "mismatched formula",
     );
 
-    let wrong_err_kind = vec![FormulaDiagnosticRecord {
-        label: "div0".into(),
-        formula: "10 / 0".into(),
-        expected_kind: FormulaErrorKind::DivisionByZero,
-        actual_error: Some(ExprError::UnknownFunction { name: "x".into() }),
-        preserved_value_mm: 10.0,
-        expected_preserved_mm: 10.0,
-    }];
+    let diag = |err, preserved| {
+        vec![FormulaDiagnosticRecord {
+            label: "div0".into(),
+            formula: "10 / 0".into(),
+            expected_kind: FormulaErrorKind::DivisionByZero,
+            actual_error: Some(err),
+            preserved_value_mm: preserved,
+            expected_preserved_mm: 10.0,
+        }]
+    };
     assert_assertion_err(
-        verify_invalid_math_diagnostics(&wrong_err_kind, 1),
-        "wrong ExprError variant",
+        verify_invalid_math_diagnostics(
+            &diag(ExprError::UnknownFunction { name: "x".into() }, 10.0),
+            1,
+        ),
+        "wrong ExprError",
     );
-
-    let corrupted_val = vec![FormulaDiagnosticRecord {
-        label: "div0".into(),
-        formula: "10 / 0".into(),
-        expected_kind: FormulaErrorKind::DivisionByZero,
-        actual_error: Some(ExprError::DivisionByZero),
-        preserved_value_mm: 0.0,
-        expected_preserved_mm: 10.0,
-    }];
     assert_assertion_err(
-        verify_invalid_math_diagnostics(&corrupted_val, 1),
-        "corrupted stored widget value",
+        verify_invalid_math_diagnostics(&diag(ExprError::DivisionByZero, 0.0), 1),
+        "corrupted value",
     );
 }
 
 #[test]
 fn neg_imperial_display_readouts_reject_metric_label_leakage() {
-    let valid = ImperialReadoutObservation {
-        raw_feed_mm_min: 1270.0,
-        raw_surface_speed_m_min: 152.4,
-        raw_chipload_mm_tooth: 0.0508,
-        raw_area_mm2: 645.16,
-        raw_length_mm: 25.4,
-        raw_cycle_sec: 125.0,
-        feed_ipm: 1270.0 / MM_PER_INCH,
-        feed_roundtrip_mm_min: 1270.0,
-        feed_label: "50.00 ipm".into(),
-        surface_speed_sfm: 152.4 / METERS_PER_FOOT,
-        surface_speed_roundtrip_m_min: 152.4,
-        surface_speed_label: "500.0 SFM".into(),
-        chipload_in_tooth: 0.0508 / MM_PER_INCH,
-        chipload_roundtrip_mm: 0.0508,
-        chipload_label: "0.0020 in/tooth".into(),
-        area_in2: 1.0,
-        area_roundtrip_mm2: 645.16,
-        area_label: "1.000 in²".into(),
-        length_label: "1.0000 in".into(),
-        bare_number_label: "1".into(),
-        cycle_hms_label: "00:02:05".into(),
-    };
-    assert!(verify_imperial_display_readouts(&valid).is_ok());
-
-    let mut metric_feed = valid.clone();
-    metric_feed.feed_label = "1270.00 mm/min".into();
-    assert_assertion_err(
-        verify_imperial_display_readouts(&metric_feed),
-        "metric mm/min label in imperial feed readout",
-    );
-
-    let mut metric_sfm = valid.clone();
-    metric_sfm.surface_speed_label = "152.4 m/min".into();
-    assert_assertion_err(
-        verify_imperial_display_readouts(&metric_sfm),
-        "metric m/min label in imperial surface speed readout",
-    );
-
-    let mut metric_area = valid;
-    metric_area.area_label = "645.16 mm²".into();
-    assert_assertion_err(
-        verify_imperial_display_readouts(&metric_area),
-        "metric mm² label in imperial area readout",
+    assert_rejects_mutations!(
+        assertion_fields: ImperialReadoutObservation {
+            raw_feed_mm_min: 1270.0,
+            raw_surface_speed_m_min: 152.4,
+            raw_chipload_mm_tooth: 0.0508,
+            raw_area_mm2: 645.16,
+            raw_length_mm: 25.4,
+            raw_cycle_sec: 125.0,
+            feed_ipm: 1270.0 / MM_PER_INCH,
+            feed_roundtrip_mm_min: 1270.0,
+            feed_label: "50.00 ipm".into(),
+            surface_speed_sfm: 152.4 / METERS_PER_FOOT,
+            surface_speed_roundtrip_m_min: 152.4,
+            surface_speed_label: "500.0 SFM".into(),
+            chipload_in_tooth: 0.0508 / MM_PER_INCH,
+            chipload_roundtrip_mm: 0.0508,
+            chipload_label: "0.0020 in/tooth".into(),
+            area_in2: 1.0,
+            area_roundtrip_mm2: 645.16,
+            area_label: "1.000 in²".into(),
+            length_label: "1.0000 in".into(),
+            bare_number_label: "1".into(),
+            cycle_hms_label: "00:02:05".into(),
+        },
+        verify_imperial_display_readouts,
+        [
+            feed_label = "1270.00 mm/min".into(),
+            surface_speed_label = "152.4 m/min".into(),
+            area_label = "645.16 mm²".into(),
+        ]
     );
 }
-
-// ── 3. G-Code Backplot Negative Tests (`chip-gcode`) ─────────────────────────────────────────────
 
 #[test]
 fn neg_backplot_r_arcs_g91_headers_cycles_and_hazardous_codes_reject_defects() {
@@ -380,7 +332,7 @@ fn neg_backplot_r_arcs_g91_headers_cycles_and_hazardous_codes_reject_defects() {
     bad_sweep.cutting_distance_mm = 30.0;
     assert_assertion_err(
         verify_r_mode_minor_major_arc_sweep(&bad_sweep, 130.0, 1.5),
-        "wrong R-mode arc sweep length",
+        "wrong R-mode sweep",
     );
 
     let mut missing_full_arc = base_backplot_obs();
@@ -397,36 +349,30 @@ fn neg_backplot_r_arcs_g91_headers_cycles_and_hazardous_codes_reject_defects() {
         });
     assert_assertion_err(
         verify_invalid_r_arc_diagnostics(&missing_full_arc, 6, 7, &[6, 7]),
-        "suppressed full-circle R-mode arc diagnostic",
+        "suppressed full-circle R-mode",
     );
 
-    let mut bad_rotary = base_backplot_obs();
-    bad_rotary.detected_rotary_axis = None;
     assert_assertion_err(
-        verify_incremental_and_g93_rotary(&bad_rotary, 20.0, 4.0),
-        "missing rotary axis on G91/G93 program",
+        verify_incremental_and_g93_rotary(&base_backplot_obs(), 20.0, 4.0),
+        "missing rotary axis",
     );
 
     let mut bad_fusion = base_backplot_obs();
     bad_fusion.initial_units = UnitsFallback::Millimeters;
-    let cyl = base_backplot_obs();
     assert_assertion_err(
         verify_fusion_inch_and_cylindrical_headers(
             &bad_fusion,
             [101.6, 50.8, 12.7],
             &[(1, 6.35)],
-            &cyl,
+            &base_backplot_obs(),
             40.0,
             80.0,
         ),
-        "non-inch Fusion header or non-cylinder rotary stock",
+        "non-inch Fusion header",
     );
-
-    let g98 = base_backplot_obs();
-    let g99_same = base_backplot_obs();
     assert_assertion_err(
-        verify_g98_vs_g99_retract_planes(&g98, &g99_same),
-        "equal G98 and G99 rapid travel (swapped/ignored retract plane)",
+        verify_g98_vs_g99_retract_planes(&base_backplot_obs(), &base_backplot_obs()),
+        "equal G98/G99",
     );
 
     let mut missing_hazard = base_backplot_obs();
@@ -441,50 +387,48 @@ fn neg_backplot_r_arcs_g91_headers_cycles_and_hazardous_codes_reject_defects() {
     });
     assert_assertion_err(
         verify_hazardous_controller_codes(&missing_hazard, &[(2, "G68"), (13, "M99")]),
-        "suppressed hazardous M99 warning",
+        "suppressed M99",
     );
 }
 
-// ── 4. Sketch Hershey, Snap, Pick, & Vector Rejection Negative Tests (`chip-sketch`) ─────────────
-
 #[test]
 fn neg_hershey_snap_pick_and_vector_errors_reject_defects() {
-    let empty_hershey = BTreeMap::new();
     assert_assertion_err(
-        verify_all_hershey_fonts_open_strokes(&empty_hershey),
-        "missing Hershey font observations",
+        verify_all_hershey_fonts_open_strokes(&BTreeMap::new()),
+        "missing Hershey",
     );
 
     let open_line = ArcPolyline2D {
         segments: vec![ArcSegment2D::Line {
-            start: DVec2::new(0.0, 0.0),
+            start: DVec2::ZERO,
             end: DVec2::new(10.0, 10.0),
         }],
         closed: false,
     };
-    let mut non_empty_regions = BTreeMap::new();
-    for f in [
+    let non_empty_regions: BTreeMap<_, _> = [
         HersheyFontChoice::SimplexSans,
         HersheyFontChoice::DuplexRoman,
         HersheyFontChoice::Monospace,
         HersheyFontChoice::Script,
-    ] {
-        non_empty_regions.insert(
-            f,
+    ]
+    .into_iter()
+    .map(|font| {
+        (
+            font,
             HersheyFontObservation {
-                font: f,
+                font,
                 cap_height_mm: 10.0,
                 strokes: vec![open_line.clone(); 90],
                 region_count: 1,
             },
-        );
-    }
+        )
+    })
+    .collect();
     assert_assertion_err(
         verify_all_hershey_fonts_open_strokes(&non_empty_regions),
-        "Hershey font unexpectedly produced filled outline regions",
+        "Hershey produced regions",
     );
 
-    // Unmirrored single-line strokes must fail mirrored multi-line check.
     let bad_mirror = MirroredMultilineObservation {
         cap_height_mm: 10.0,
         line_spacing_factor: 1.35,
@@ -493,7 +437,7 @@ fn neg_hershey_snap_pick_and_vector_errors_reject_defects() {
     };
     assert_assertion_err(
         verify_mirrored_multiline_hershey(&bad_mirror),
-        "unmirrored single-line strokes",
+        "unmirrored strokes",
     );
 
     let wrong_snap = vec![SketchSnapObservation {
@@ -523,15 +467,15 @@ fn neg_hershey_snap_pick_and_vector_errors_reject_defects() {
     }];
     assert_assertion_err(
         verify_sketch_pick_observations(&wrong_pick, 1),
-        "wrong picked sketch entity_id",
+        "wrong picked entity_id",
     );
 
     assert_assertion_err(
         verify_vector_error_fixture_rejected(VectorErrorFixture::EmptyDxfFile, None),
-        "silently accepted empty DXF",
+        "accepted empty DXF",
     );
     assert_assertion_err(
         verify_vector_error_fixture_rejected(VectorErrorFixture::MalformedSvgXml, Some("   ")),
-        "blank malformed SVG error message",
+        "blank SVG error",
     );
 }

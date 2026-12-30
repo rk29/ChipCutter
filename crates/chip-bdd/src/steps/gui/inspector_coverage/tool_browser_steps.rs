@@ -1,13 +1,13 @@
 //! Step bindings and pure read-only verifiers for
 //! `behavior/gui/tool_library_and_browser_context_menus.feature`.
 
-use super::invoke_r3;
+use super::dispatch_r3;
 use crate::{
     builders::gui_harness::verify_modal_stability_report,
     driver::{
         BrowserNonSetupMenusCapture, BrowserSetupOpsFixtureMenusCapture,
-        GuiInspectorCoverageOutcome, GuiInspectorCoverageRequest,
-        ToolLibraryFiltersAndGuardCapture, ToolLibraryProfilesCapture,
+        GuiInspectorCoverageRequest as Req, ToolLibraryFiltersAndGuardCapture,
+        ToolLibraryProfilesCapture,
     },
     registry::{StepError, StepRegistry},
     steps::params::{
@@ -21,11 +21,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     // ── Tool Library Cutter Profiles & Undercut Templates ────────────────────────────────────────
     reg.when(
         "I create a custom cutter and cycle all 10 cutter profiles in the Tool Library dialog",
-        when_tool_library_custom_and_profiles,
+        |w| dispatch_r3(w, Req::ToolLibraryCustomAndAllProfiles),
     );
     reg.when(
         "I create all 3 undercut starter templates and expand detail sections in the Tool Library dialog",
-        when_tool_library_undercut_templates,
+        |w| dispatch_r3(w, Req::ToolLibraryUndercutTemplates),
     );
     reg.then(
         "the Tool Library dialog stays within 1 px drift across 10 frames",
@@ -33,219 +33,263 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the custom cutter switches to inch units, CCW spindle direction, and all 10 profiles",
-        then_verify_tool_library_custom_and_profiles,
+        then_slot!(gui_state.inspector_coverage.tool_library_profiles => verify_tool_library_custom_and_profiles),
     );
     reg.then(
         "all 3 undercut starter templates are created in the Tool Library",
-        then_verify_tool_library_undercut_templates,
+        then_slot!(gui_state.inspector_coverage.tool_library_profiles => verify_tool_library_undercut_templates),
     );
 
     // ── Tool Library Scopes, Search, Cloning, Presets & In-Use Delete Guard ──────────────────────
     reg.given(
         "the workspace contains an operation referencing a custom cutter in the tool library",
-        given_in_use_custom_cutter_workspace,
+        |w| {
+            let suffix = w.rng.u32_range("p45_r3_tl_guard_suffix", 100, 999);
+            dispatch_r3(w, Req::PrepareInUseCustomCutterWorkspace { suffix })?;
+            let ic = &mut w.gui_state.inspector_coverage;
+            ic.tool_library_scopes_switched.clear();
+            ic.tool_library_profiles = None;
+            ic.tool_library_filters_guard = None;
+            Ok(())
+        },
     );
     reg.given(
         "an unmatched search query is active in the Tool Library dialog",
-        given_tool_library_unmatched_search_active,
+        |w| dispatch_r3(w, Req::ToolLibrarySearchUnmatched),
     );
     reg.given(
         "a built-in cutter has been cloned to My Tools in the Tool Library dialog",
-        given_tool_library_builtin_cloned,
+        |w| dispatch_r3(w, Req::ToolLibraryCloneBuiltin),
     );
     reg.given(
         "a custom cutter with generated material presets is selected in the Tool Library dialog",
-        given_tool_library_custom_with_presets,
+        |w| {
+            dispatch_r3(w, Req::ToolLibraryCloneBuiltin)?;
+            dispatch_r3(w, Req::ToolLibraryAddGenerateEditPresets)
+        },
     );
     reg.given(
         "a cloned custom cutter is synced and referenced by the active operation",
-        given_tool_library_synced_in_use_cutter,
+        |w| dispatch_r3(w, Req::ToolLibraryPrepareSyncedInUseCutter),
     );
     reg.when_param(
         "I switch the Tool Library scope filter to {scope:ToolLibraryScopeChoice}",
-        when_tool_library_switch_scope,
+        |w: &mut BddWorld, scope: ToolLibraryScopeChoice| {
+            dispatch_r3(w, Req::ToolLibrarySwitchScope { scope })
+        },
     );
     reg.when(
         "I enter an unmatched search query in the Tool Library dialog",
-        when_tool_library_search_unmatched,
+        |w| dispatch_r3(w, Req::ToolLibrarySearchUnmatched),
     );
-    reg.when(
-        "I click Clear filter in the Tool Library dialog",
-        when_tool_library_clear_search_filter,
-    );
+    reg.when("I click Clear filter in the Tool Library dialog", |w| {
+        dispatch_r3(w, Req::ToolLibraryClearSearchFilter)
+    });
     reg.when(
         "I switch the active machine in the Tool Library dialog",
-        when_tool_library_switch_machine_scope,
+        |w| dispatch_r3(w, Req::ToolLibrarySwitchMachineScope),
     );
     reg.when(
         "I clone a built-in cutter to My Tools in the Tool Library dialog",
-        when_tool_library_clone_builtin,
+        |w| dispatch_r3(w, Req::ToolLibraryCloneBuiltin),
     );
     reg.when(
         "I duplicate the selected custom cutter in the Tool Library dialog",
-        when_tool_library_duplicate_selected,
+        |w| dispatch_r3(w, Req::ToolLibraryDuplicateSelected),
     );
     reg.when(
         "I add, generate, and edit material presets in the Tool Library dialog",
-        when_tool_library_add_generate_edit_presets,
+        |w| dispatch_r3(w, Req::ToolLibraryAddGenerateEditPresets),
     );
     reg.when(
         "I delete the active material preset in the Tool Library dialog",
-        when_tool_library_delete_preset,
+        |w| dispatch_r3(w, Req::ToolLibraryDeletePreset),
     );
     reg.when(
         "I request Delete Tool and choose Cancel in the Tool Library dialog",
-        when_tool_library_cancel_in_use_delete,
+        |w| dispatch_r3(w, Req::ToolLibraryCancelInUseDelete),
     );
     reg.when(
         "I request Delete Tool and choose Confirm Delete Tool in the Tool Library dialog",
-        when_tool_library_confirm_in_use_delete,
+        |w| dispatch_r3(w, Req::ToolLibraryConfirmInUseDelete),
     );
     reg.then_template(
         "the Tool Library activates the {scope:ToolLibraryScopeChoice} scope filter pill",
-        then_verify_tool_library_scope_activated,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let scope: ToolLibraryScopeChoice = args.param("scope")?;
+            ensure_step!(
+                w.gui_state
+                    .inspector_coverage
+                    .tool_library_scopes_switched
+                    .contains(&scope),
+                "Tool Library scope filter {scope:?} was not activated"
+            );
+            Ok(())
+        },
     );
     reg.then(
         "the Tool Library displays the No matching tools state",
-        then_verify_tool_library_no_matching_tools,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_no_matching_tools),
     );
     reg.then(
         "the Tool Library search query is empty",
-        then_verify_tool_library_search_query_empty,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_search_query_empty),
     );
     reg.then(
         "the active machine changes to the selected profile",
-        then_verify_tool_library_machine_scope_switched,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_machine_scope_switched),
     );
     reg.then(
         "the global tool count increases by 1 in the Tool Library",
-        then_verify_tool_library_global_count_increased,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_global_count_increased),
     );
     reg.then(
         "the selected cutter gains at least 2 material presets",
-        then_verify_tool_library_presets_gained,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_presets_gained),
     );
     reg.then(
         "the active material preset has Mist coolant and Optimal Load enabled",
-        then_verify_tool_library_preset_mist_and_optimal_load,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_preset_mist_and_optimal_load),
     );
     reg.then(
         "the selected cutter preset count decreases by 1",
-        then_verify_tool_library_preset_count_decreased,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_preset_count_decreased),
     );
     reg.then(
         "the Tool Library displays the in-use cutter confirmation prompt",
-        then_verify_tool_library_in_use_confirm_prompt,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_in_use_confirm_prompt),
     );
     reg.then(
         "the in-use custom cutter remains in the global tool library",
-        then_verify_tool_library_in_use_remains_global,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_in_use_remains_global),
     );
     reg.then(
         "the in-use custom cutter is absent from the global tool library",
-        then_verify_tool_library_in_use_absent_global,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_in_use_absent_global),
     );
     reg.then(
         "the embedded project copy of the custom cutter is retained",
-        then_verify_tool_library_embedded_copy_retained,
+        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_embedded_copy_retained),
     );
 
     // ── Project Browser Context Menus & Standalone Undo ──────────────────────────────────────────
     reg.given(
         "the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools",
-        given_full_browser_hierarchy_workspace,
+        |w| {
+            let suffix = w.rng.u32_range("p45_r3_browser_suffix", 100, 999);
+            dispatch_r3(w, Req::PrepareFullBrowserHierarchyWorkspace { suffix })?;
+            w.gui_state.inspector_coverage.browser_non_setup_menus = None;
+            w.gui_state
+                .inspector_coverage
+                .browser_setup_ops_fixture_menus = None;
+            Ok(())
+        },
     );
     reg.given(
         "LayoutSketchA is hidden via the Project Browser context menu",
-        given_browser_sketch_hidden,
+        |w| dispatch_r3(w, Req::BrowserHideSketch),
     );
     reg.given(
         "LayoutSketchA has been duplicated via the Project Browser context menu",
-        given_browser_sketch_duplicated,
+        |w| dispatch_r3(w, Req::BrowserDuplicateSketch),
     );
     reg.given(
         "ClampKeepOutA is suppressed via the Project Browser context menu",
-        given_browser_keepout_suppressed,
+        |w| dispatch_r3(w, Req::BrowserSuppressKeepout),
     );
     reg.given(
         "ClampKeepOutA has been duplicated via the Project Browser context menu",
-        given_browser_keepout_duplicated,
+        |w| dispatch_r3(w, Req::BrowserDuplicateKeepout),
     );
     reg.given(
         "SetupAlpha has been duplicated via the Project Browser context menu",
-        given_browser_setup_duplicated,
+        |w| dispatch_r3(w, Req::BrowserDuplicateSetup),
     );
     reg.given(
         "FaceOpAlpha is hidden and suppressed via the Project Browser context menu",
-        given_browser_op_hidden_suppressed,
+        |w| dispatch_r3(w, Req::BrowserHideAndSuppressOperation),
     );
     reg.given(
         "FaceOpAlpha has been duplicated via the Project Browser context menu",
-        given_browser_op_duplicated,
+        |w| dispatch_r3(w, Req::BrowserDuplicateOperation),
     );
     reg.given(
         "ToeClampAlpha is suppressed via the Project Browser context menu",
-        given_browser_fixture_suppressed,
+        |w| dispatch_r3(w, Req::BrowserSuppressFixture),
     );
     reg.given(
         "ToeClampAlpha has been duplicated via the Project Browser context menu",
-        given_browser_fixture_duplicated,
+        |w| dispatch_r3(w, Req::BrowserDuplicateFixture),
     );
     reg.given(
         "a duplicated fixture has been deleted via the Project Browser context menu",
-        given_duplicated_fixture_deleted_for_undo,
+        |w| {
+            dispatch_r3(w, Req::BrowserDeleteDuplicatedFixtureForUndo)?;
+            w.gui_state.inspectors_modals.undo_hook = Some(undo_browser_fixture_delete);
+            Ok(())
+        },
     );
     reg.when_template(
         "I invoke Project Browser context menu actions on the {category:BrowserNodeMenuCategoryParam} node",
-        when_browser_non_setup_category,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let category: BrowserNodeMenuCategoryParam = args.param("category")?;
+            dispatch_r3(w, Req::BrowserNonSetupMenuCategory { category })
+        },
     );
     reg.when(
         "I delete HoleCircB via the Project Browser context menu",
-        when_browser_delete_sketch_entity,
+        |w| dispatch_r3(w, Req::BrowserDeleteSketchEntity),
     );
     reg.when(
         "I show LayoutSketchA via the Project Browser context menu",
-        when_browser_show_sketch,
+        |w| dispatch_r3(w, Req::BrowserShowSketch),
     );
     reg.when(
         "I delete the duplicated sketch via the Project Browser context menu",
-        when_browser_delete_duplicated_sketch,
+        |w| dispatch_r3(w, Req::BrowserDeleteDuplicatedSketch),
     );
     reg.when(
         "I unsuppress ClampKeepOutA via the Project Browser context menu",
-        when_browser_unsuppress_keepout,
+        |w| dispatch_r3(w, Req::BrowserUnsuppressKeepout),
     );
     reg.when(
         "I delete the duplicated keep-out via the Project Browser context menu",
-        when_browser_delete_duplicated_keepout,
+        |w| dispatch_r3(w, Req::BrowserDeleteDuplicatedKeepout),
     );
     reg.when_template(
         "I invoke Project Browser context menu actions on the {category:BrowserSetupMenuCategoryParam} hierarchy",
-        when_browser_setup_category,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let category: BrowserSetupMenuCategoryParam = args.param("category")?;
+            dispatch_r3(w, Req::BrowserSetupMenuCategory { category })
+        },
     );
     reg.when(
         "I delete the duplicated setup via the Project Browser context menu",
-        when_browser_delete_duplicated_setup,
+        |w| dispatch_r3(w, Req::BrowserDeleteDuplicatedSetup),
     );
     reg.when(
         "I show path and unsuppress FaceOpAlpha via the Project Browser context menu",
-        when_browser_show_and_unsuppress_op,
+        |w| dispatch_r3(w, Req::BrowserShowAndUnsuppressOperation),
     );
     reg.when(
         "I delete the duplicated operation via the Project Browser context menu",
-        when_browser_delete_duplicated_op,
+        |w| dispatch_r3(w, Req::BrowserDeleteDuplicatedOperation),
     );
     reg.when(
         "I unsuppress ToeClampAlpha via the Project Browser context menu",
-        when_browser_unsuppress_fixture,
+        |w| dispatch_r3(w, Req::BrowserUnsuppressFixture),
     );
     reg.when(
         "I delete the duplicated fixture via the Project Browser context menu",
-        when_browser_delete_duplicated_fixture,
+        |w| dispatch_r3(w, Req::BrowserDeleteDuplicatedFixture),
     );
     reg.then_template(
         "the {category:BrowserNodeMenuCategoryParam} Project Browser context menu updates project state with 0 exotic glyphs",
-        then_verify_browser_non_setup_category,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let category: BrowserNodeMenuCategoryParam = args.param("category")?;
+            let cap = require_state!(w.gui_state.inspector_coverage.browser_non_setup_menus.as_ref());
+            verify_browser_non_setup_category(cap, category)
+        },
     );
     reg.then(
         "the active sketch entity count decreases by 1",
@@ -253,7 +297,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "LayoutSketchA is currently visible",
-        then_verify_browser_sketch_visible,
+        then_slot!(gui_state.inspector_coverage.browser_non_setup_menus => |c| {
+            ensure_step!(c.sketch_currently_visible && c.frames_audited >= 2, "expected LayoutSketchA visible: {c:?}");
+            Ok(())
+        }),
     );
     reg.then(
         "the project sketch count decreases by 1",
@@ -261,7 +308,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "ClampKeepOutA is currently unsuppressed",
-        then_verify_browser_keepout_unsuppressed,
+        then_slot!(gui_state.inspector_coverage.browser_non_setup_menus => |c| {
+            ensure_step!(!c.keepout_currently_suppressed && c.frames_audited >= 2, "expected ClampKeepOutA unsuppressed: {c:?}");
+            Ok(())
+        }),
     );
     reg.then(
         "the project keep-out count decreases by 1",
@@ -269,7 +319,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "the {category:BrowserSetupMenuCategoryParam} Project Browser context menu applies every action with 0 exotic glyphs",
-        then_verify_browser_setup_category,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let category: BrowserSetupMenuCategoryParam = args.param("category")?;
+            let cap = require_state!(
+                w.gui_state
+                    .inspector_coverage
+                    .browser_setup_ops_fixture_menus
+                    .as_ref()
+            );
+            verify_browser_setup_category(cap, category)
+        },
     );
     reg.then(
         "the project setup count decreases by 1",
@@ -277,7 +336,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "FaceOpAlpha is currently unsuppressed",
-        then_verify_browser_op_unsuppressed,
+        then_slot!(gui_state.inspector_coverage.browser_setup_ops_fixture_menus => |c| {
+            ensure_step!(!c.operation_currently_suppressed && c.frames_audited >= 2, "expected FaceOpAlpha unsuppressed: {c:?}");
+            Ok(())
+        }),
     );
     reg.then(
         "the active setup operation count decreases by 1",
@@ -285,7 +347,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "ToeClampAlpha is currently enabled",
-        then_verify_browser_fixture_enabled,
+        then_slot!(gui_state.inspector_coverage.browser_setup_ops_fixture_menus => |c| {
+            ensure_step!(c.fixture_currently_enabled && c.frames_audited >= 2, "expected ToeClampAlpha enabled: {c:?}");
+            Ok(())
+        }),
     );
     reg.then(
         "the active setup fixture count decreases by 1",
@@ -293,277 +358,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the deleted fixture is restored in the active setup",
-        then_verify_browser_fixture_delete_undo,
+        then_slot!(gui_state.inspector_coverage.browser_setup_ops_fixture_menus => verify_browser_fixture_delete_undo),
     );
-}
-
-// ── Given / When Implementations ─────────────────────────────────────────────────────────────────
-
-fn when_tool_library_custom_and_profiles(world: &mut BddWorld) -> Result<(), StepError> {
-    match invoke_r3(
-        world,
-        GuiInspectorCoverageRequest::ToolLibraryCustomAndAllProfiles,
-    )? {
-        GuiInspectorCoverageOutcome::ToolLibraryProfiles(cap) => {
-            world.gui_state.inspector_coverage.tool_library_profiles = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for tool library profiles: {other:?}"
-        ))),
-    }
-}
-
-fn when_tool_library_undercut_templates(world: &mut BddWorld) -> Result<(), StepError> {
-    match invoke_r3(
-        world,
-        GuiInspectorCoverageRequest::ToolLibraryUndercutTemplates,
-    )? {
-        GuiInspectorCoverageOutcome::ToolLibraryProfiles(cap) => {
-            world.gui_state.inspector_coverage.tool_library_profiles = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for tool library undercut templates: {other:?}"
-        ))),
-    }
-}
-
-fn given_in_use_custom_cutter_workspace(world: &mut BddWorld) -> Result<(), StepError> {
-    let suffix = world.rng.u32_range("p45_r3_tl_guard_suffix", 100, 999);
-    let _ = invoke_r3(
-        world,
-        GuiInspectorCoverageRequest::PrepareInUseCustomCutterWorkspace { suffix },
-    )?;
-    world
-        .gui_state
-        .inspector_coverage
-        .tool_library_scopes_switched
-        .clear();
-    world.gui_state.inspector_coverage.tool_library_profiles = None;
-    world
-        .gui_state
-        .inspector_coverage
-        .tool_library_filters_guard = None;
-    Ok(())
-}
-
-fn when_tool_library_switch_scope(
-    world: &mut BddWorld,
-    scope: ToolLibraryScopeChoice,
-) -> Result<(), StepError> {
-    match invoke_r3(
-        world,
-        GuiInspectorCoverageRequest::ToolLibrarySwitchScope { scope },
-    )? {
-        GuiInspectorCoverageOutcome::ToolLibraryScopeSwitched(actual) => {
-            world
-                .gui_state
-                .inspector_coverage
-                .tool_library_scopes_switched
-                .push(actual);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for tool library scope switch: {other:?}"
-        ))),
-    }
-}
-
-fn dispatch_tl_guard(
-    world: &mut BddWorld,
-    req: GuiInspectorCoverageRequest,
-) -> Result<(), StepError> {
-    match invoke_r3(world, req)? {
-        GuiInspectorCoverageOutcome::ToolLibraryFiltersAndGuard(mut cap) => {
-            cap.scopes_exercised = world
-                .gui_state
-                .inspector_coverage
-                .tool_library_scopes_switched
-                .clone();
-            world
-                .gui_state
-                .inspector_coverage
-                .tool_library_filters_guard = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for tool library filters/guard: {other:?}"
-        ))),
-    }
-}
-
-fn given_tool_library_unmatched_search_active(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(
-        world,
-        GuiInspectorCoverageRequest::ToolLibrarySearchUnmatched,
-    )
-}
-
-fn given_tool_library_builtin_cloned(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(world, GuiInspectorCoverageRequest::ToolLibraryCloneBuiltin)
-}
-
-fn given_tool_library_custom_with_presets(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(world, GuiInspectorCoverageRequest::ToolLibraryCloneBuiltin)?;
-    dispatch_tl_guard(
-        world,
-        GuiInspectorCoverageRequest::ToolLibraryAddGenerateEditPresets,
-    )
-}
-
-fn given_tool_library_synced_in_use_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let _ = invoke_r3(
-        world,
-        GuiInspectorCoverageRequest::ToolLibraryPrepareSyncedInUseCutter,
-    )?;
-    Ok(())
-}
-
-fn when_tool_library_search_unmatched(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(
-        world,
-        GuiInspectorCoverageRequest::ToolLibrarySearchUnmatched,
-    )
-}
-
-fn when_tool_library_clear_search_filter(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(
-        world,
-        GuiInspectorCoverageRequest::ToolLibraryClearSearchFilter,
-    )
-}
-
-fn when_tool_library_switch_machine_scope(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(
-        world,
-        GuiInspectorCoverageRequest::ToolLibrarySwitchMachineScope,
-    )
-}
-
-fn when_tool_library_clone_builtin(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(world, GuiInspectorCoverageRequest::ToolLibraryCloneBuiltin)
-}
-
-fn when_tool_library_duplicate_selected(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(
-        world,
-        GuiInspectorCoverageRequest::ToolLibraryDuplicateSelected,
-    )
-}
-
-fn when_tool_library_add_generate_edit_presets(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(
-        world,
-        GuiInspectorCoverageRequest::ToolLibraryAddGenerateEditPresets,
-    )
-}
-
-fn when_tool_library_delete_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(world, GuiInspectorCoverageRequest::ToolLibraryDeletePreset)
-}
-
-fn when_tool_library_cancel_in_use_delete(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(
-        world,
-        GuiInspectorCoverageRequest::ToolLibraryCancelInUseDelete,
-    )
-}
-
-fn when_tool_library_confirm_in_use_delete(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_tl_guard(
-        world,
-        GuiInspectorCoverageRequest::ToolLibraryConfirmInUseDelete,
-    )
-}
-
-fn given_full_browser_hierarchy_workspace(world: &mut BddWorld) -> Result<(), StepError> {
-    let suffix = world.rng.u32_range("p45_r3_browser_suffix", 100, 999);
-    let _ = invoke_r3(
-        world,
-        GuiInspectorCoverageRequest::PrepareFullBrowserHierarchyWorkspace { suffix },
-    )?;
-    world.gui_state.inspector_coverage.browser_non_setup_menus = None;
-    world
-        .gui_state
-        .inspector_coverage
-        .browser_setup_ops_fixture_menus = None;
-    Ok(())
-}
-
-fn dispatch_browser_non_setup(
-    world: &mut BddWorld,
-    req: GuiInspectorCoverageRequest,
-) -> Result<(), StepError> {
-    match invoke_r3(world, req)? {
-        GuiInspectorCoverageOutcome::BrowserNonSetupMenus(cap) => {
-            world.gui_state.inspector_coverage.browser_non_setup_menus = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for browser non-setup menu: {other:?}"
-        ))),
-    }
-}
-
-fn dispatch_browser_setup(
-    world: &mut BddWorld,
-    req: GuiInspectorCoverageRequest,
-) -> Result<(), StepError> {
-    match invoke_r3(world, req)? {
-        GuiInspectorCoverageOutcome::BrowserSetupOpsFixtureMenus(cap) => {
-            world
-                .gui_state
-                .inspector_coverage
-                .browser_setup_ops_fixture_menus = Some(cap);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected r3 outcome for browser setup menu: {other:?}"
-        ))),
-    }
-}
-
-fn given_browser_sketch_hidden(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_non_setup(world, GuiInspectorCoverageRequest::BrowserHideSketch)
-}
-
-fn given_browser_sketch_duplicated(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_non_setup(world, GuiInspectorCoverageRequest::BrowserDuplicateSketch)
-}
-
-fn given_browser_keepout_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_non_setup(world, GuiInspectorCoverageRequest::BrowserSuppressKeepout)
-}
-
-fn given_browser_keepout_duplicated(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_non_setup(world, GuiInspectorCoverageRequest::BrowserDuplicateKeepout)
-}
-
-fn given_browser_setup_duplicated(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(world, GuiInspectorCoverageRequest::BrowserDuplicateSetup)
-}
-
-fn given_browser_op_hidden_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserHideAndSuppressOperation,
-    )
-}
-
-fn given_browser_op_duplicated(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserDuplicateOperation,
-    )
-}
-
-fn given_browser_fixture_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(world, GuiInspectorCoverageRequest::BrowserSuppressFixture)
-}
-
-fn given_browser_fixture_duplicated(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(world, GuiInspectorCoverageRequest::BrowserDuplicateFixture)
 }
 
 fn undo_browser_fixture_delete(world: &mut BddWorld) -> Result<(), StepError> {
@@ -580,146 +376,6 @@ fn undo_browser_fixture_delete(world: &mut BddWorld) -> Result<(), StepError> {
         cap.undo_restored_browser_mutation = undone && after_undo == before_undo + 1;
     }
     Ok(())
-}
-
-fn given_duplicated_fixture_deleted_for_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserDeleteDuplicatedFixtureForUndo,
-    )?;
-    world.gui_state.inspectors_modals.undo_hook = Some(undo_browser_fixture_delete);
-    Ok(())
-}
-
-fn when_browser_non_setup_category(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let category: BrowserNodeMenuCategoryParam = args.param("category")?;
-    dispatch_browser_non_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserNonSetupMenuCategory { category },
-    )
-}
-
-fn when_browser_delete_sketch_entity(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_non_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserDeleteSketchEntity,
-    )
-}
-
-fn when_browser_show_sketch(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_non_setup(world, GuiInspectorCoverageRequest::BrowserShowSketch)
-}
-
-fn when_browser_delete_duplicated_sketch(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_non_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserDeleteDuplicatedSketch,
-    )
-}
-
-fn when_browser_unsuppress_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_non_setup(world, GuiInspectorCoverageRequest::BrowserUnsuppressKeepout)
-}
-
-fn when_browser_delete_duplicated_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_non_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserDeleteDuplicatedKeepout,
-    )
-}
-
-fn when_browser_setup_category(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let category: BrowserSetupMenuCategoryParam = args.param("category")?;
-    dispatch_browser_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserSetupMenuCategory { category },
-    )
-}
-
-fn when_browser_delete_duplicated_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserDeleteDuplicatedSetup,
-    )
-}
-
-fn when_browser_show_and_unsuppress_op(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserShowAndUnsuppressOperation,
-    )
-}
-
-fn when_browser_delete_duplicated_op(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserDeleteDuplicatedOperation,
-    )
-}
-
-fn when_browser_unsuppress_fixture(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(world, GuiInspectorCoverageRequest::BrowserUnsuppressFixture)
-}
-
-fn when_browser_delete_duplicated_fixture(world: &mut BddWorld) -> Result<(), StepError> {
-    dispatch_browser_setup(
-        world,
-        GuiInspectorCoverageRequest::BrowserDeleteDuplicatedFixture,
-    )
-}
-
-// ── Pure Read-Only Verifiers ─────────────────────────────────────────────────────────────────────
-
-fn tl_profiles_cap(world: &BddWorld) -> Result<&ToolLibraryProfilesCapture, StepError> {
-    world
-        .gui_state
-        .inspector_coverage
-        .tool_library_profiles
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tool_library_profiles".to_string()))
-}
-
-fn tl_guard_cap(world: &BddWorld) -> Result<&ToolLibraryFiltersAndGuardCapture, StepError> {
-    world
-        .gui_state
-        .inspector_coverage
-        .tool_library_filters_guard
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("tool_library_filters_guard".to_string()))
-}
-
-/// Pure read-only verifier for Tool Library custom cutter & 10 profile switches.
-pub fn verify_tool_library_custom_and_profiles(
-    cap: &ToolLibraryProfilesCapture,
-) -> Result<(), StepError> {
-    verify_modal_stability_report("tool_library_profiles", &cap.modal_stability)?;
-    ensure_step!(
-        cap.custom_cutter_created
-            && cap.profiles_switched_count >= 10
-            && cap.unit_and_spindle_dir_toggled
-            && cap.thread_mill_sync_clicked,
-        "Tool Library custom/profiles verification failed: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for Tool Library undercut starter templates.
-pub fn verify_tool_library_undercut_templates(
-    cap: &ToolLibraryProfilesCapture,
-) -> Result<(), StepError> {
-    verify_modal_stability_report("tool_library_undercuts", &cap.modal_stability)?;
-    ensure_step!(
-        cap.undercut_templates_created >= 3,
-        "Tool Library undercut starter templates verification failed: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_tool_library_profiles(cap: &ToolLibraryProfilesCapture) -> Result<(), StepError> {
-    verify_tool_library_custom_and_profiles(cap)?;
-    verify_tool_library_undercut_templates(cap)
 }
 
 fn then_verify_tool_library_modal_stability(world: &mut BddWorld) -> Result<(), StepError> {
@@ -751,158 +407,114 @@ fn then_verify_tool_library_modal_stability(world: &mut BddWorld) -> Result<(), 
     verify_modal_stability_report("tool-library", &cap.stability)
 }
 
-fn then_verify_tool_library_custom_and_profiles(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_custom_and_profiles(tl_profiles_cap(world)?)
-}
-
-fn then_verify_tool_library_undercut_templates(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_undercut_templates(tl_profiles_cap(world)?)
-}
-
-fn then_verify_tool_library_scope_activated(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let scope: ToolLibraryScopeChoice = args.param("scope")?;
-    ensure_step!(
+fn then_verify_browser_non_setup_count_decreased(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_state!(
         world
             .gui_state
             .inspector_coverage
-            .tool_library_scopes_switched
-            .contains(&scope),
-        "Tool Library scope filter {scope:?} was not activated"
+            .browser_non_setup_menus
+            .as_ref()
+    );
+    ensure_step!(
+        cap.count_after + 1 == cap.count_before && cap.frames_audited >= 2,
+        "expected Project Browser item count -1 ({} -> {}): {cap:?}",
+        cap.count_before,
+        cap.count_after
     );
     Ok(())
 }
 
-/// Pure read-only verifier for Tool Library unmatched search empty state.
-pub fn verify_tool_library_no_matching_tools(
-    cap: &ToolLibraryFiltersAndGuardCapture,
-) -> Result<(), StepError> {
+fn then_verify_browser_setup_count_decreased(world: &mut BddWorld) -> Result<(), StepError> {
+    let cap = require_state!(
+        world
+            .gui_state
+            .inspector_coverage
+            .browser_setup_ops_fixture_menus
+            .as_ref()
+    );
     ensure_step!(
-        cap.no_matching_tools_displayed,
-        "expected No matching tools display: {cap:?}"
+        cap.count_after + 1 == cap.count_before && cap.frames_audited >= 2,
+        "expected Project Browser setup-hierarchy count -1 ({} -> {}): {cap:?}",
+        cap.count_before,
+        cap.count_after
     );
     Ok(())
 }
 
-/// Pure read-only verifier for Tool Library cleared search query.
-pub fn verify_tool_library_search_query_empty(
-    cap: &ToolLibraryFiltersAndGuardCapture,
+// ── Pure Read-Only Verifiers ─────────────────────────────────────────────────────────────────────
+
+pub fn verify_tool_library_custom_and_profiles(
+    cap: &ToolLibraryProfilesCapture,
 ) -> Result<(), StepError> {
+    verify_modal_stability_report("tool_library_profiles", &cap.modal_stability)?;
     ensure_step!(
-        cap.search_query_currently_empty,
-        "expected empty Tool Library search query: {cap:?}"
+        cap.custom_cutter_created
+            && cap.profiles_switched_count >= 10
+            && cap.unit_and_spindle_dir_toggled
+            && cap.thread_mill_sync_clicked,
+        "Tool Library custom/profiles verification failed: {cap:?}"
     );
     Ok(())
 }
 
-/// Pure read-only verifier for Tool Library active machine switch.
-pub fn verify_tool_library_machine_scope_switched(
-    cap: &ToolLibraryFiltersAndGuardCapture,
+pub fn verify_tool_library_undercut_templates(
+    cap: &ToolLibraryProfilesCapture,
 ) -> Result<(), StepError> {
+    verify_modal_stability_report("tool_library_undercuts", &cap.modal_stability)?;
     ensure_step!(
-        cap.machine_scope_switched,
-        "expected Tool Library active machine switch: {cap:?}"
+        cap.undercut_templates_created >= 3,
+        "Tool Library undercut starter templates verification failed: {cap:?}"
     );
     Ok(())
 }
 
-/// Pure read-only verifier for Tool Library global tool count increasing by 1.
-pub fn verify_tool_library_global_count_increased(
-    cap: &ToolLibraryFiltersAndGuardCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
+define_capture_verifiers! {
+    pub fn verify_tool_library_no_matching_tools(cap: &ToolLibraryFiltersAndGuardCapture) =>
+        cap.no_matching_tools_displayed, "expected No matching tools display: {cap:?}";
+    pub fn verify_tool_library_search_query_empty(cap: &ToolLibraryFiltersAndGuardCapture) =>
+        cap.search_query_currently_empty, "expected empty Tool Library search query: {cap:?}";
+    pub fn verify_tool_library_machine_scope_switched(cap: &ToolLibraryFiltersAndGuardCapture) =>
+        cap.machine_scope_switched, "expected Tool Library active machine switch: {cap:?}";
+    pub fn verify_tool_library_global_count_increased(cap: &ToolLibraryFiltersAndGuardCapture) =>
         cap.global_tool_count_after == cap.global_tool_count_before + 1,
         "expected global tool count +1 ({} -> {}): {cap:?}",
-        cap.global_tool_count_before,
-        cap.global_tool_count_after
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for selected cutter gaining at least 2 presets.
-pub fn verify_tool_library_presets_gained(
-    cap: &ToolLibraryFiltersAndGuardCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
+        cap.global_tool_count_before, cap.global_tool_count_after;
+    pub fn verify_tool_library_presets_gained(cap: &ToolLibraryFiltersAndGuardCapture) =>
         cap.preset_count_after >= cap.preset_count_before + 2,
         "expected >= 2 material presets added ({} -> {}): {cap:?}",
-        cap.preset_count_before,
-        cap.preset_count_after
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for Mist coolant and Optimal Load enabled on active preset.
-pub fn verify_tool_library_preset_mist_and_optimal_load(
-    cap: &ToolLibraryFiltersAndGuardCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
+        cap.preset_count_before, cap.preset_count_after;
+    pub fn verify_tool_library_preset_mist_and_optimal_load(cap: &ToolLibraryFiltersAndGuardCapture) =>
         cap.preset_mist_and_optimal_load_enabled,
-        "expected Mist coolant & Optimal Load enabled: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for selected cutter preset count decreasing by 1.
-pub fn verify_tool_library_preset_count_decreased(
-    cap: &ToolLibraryFiltersAndGuardCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
+        "expected Mist coolant & Optimal Load enabled: {cap:?}";
+    pub fn verify_tool_library_preset_count_decreased(cap: &ToolLibraryFiltersAndGuardCapture) =>
         cap.preset_count_after + 1 == cap.preset_count_before,
         "expected preset count -1 ({} -> {}): {cap:?}",
-        cap.preset_count_before,
-        cap.preset_count_after
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for in-use cutter confirmation prompt displayed.
-pub fn verify_tool_library_in_use_confirm_prompt(
-    cap: &ToolLibraryFiltersAndGuardCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
+        cap.preset_count_before, cap.preset_count_after;
+    pub fn verify_tool_library_in_use_confirm_prompt(cap: &ToolLibraryFiltersAndGuardCapture) =>
         cap.in_use_confirm_prompt_displayed,
-        "expected in-use cutter confirmation prompt: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for in-use custom cutter remaining in global library.
-pub fn verify_tool_library_in_use_remains_global(
-    cap: &ToolLibraryFiltersAndGuardCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
+        "expected in-use cutter confirmation prompt: {cap:?}";
+    pub fn verify_tool_library_in_use_remains_global(cap: &ToolLibraryFiltersAndGuardCapture) =>
         cap.target_tool_in_global_library,
-        "expected in-use custom cutter to remain in global library: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for in-use custom cutter absent from global library.
-pub fn verify_tool_library_in_use_absent_global(
-    cap: &ToolLibraryFiltersAndGuardCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
+        "expected in-use custom cutter to remain in global library: {cap:?}";
+    pub fn verify_tool_library_in_use_absent_global(cap: &ToolLibraryFiltersAndGuardCapture) =>
         !cap.target_tool_in_global_library,
-        "expected in-use custom cutter to be absent from global library: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for embedded project copy retained after global deletion.
-pub fn verify_tool_library_embedded_copy_retained(
-    cap: &ToolLibraryFiltersAndGuardCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
+        "expected in-use custom cutter to be absent from global library: {cap:?}";
+    pub fn verify_tool_library_embedded_copy_retained(cap: &ToolLibraryFiltersAndGuardCapture) =>
         cap.target_tool_in_project_library,
-        "expected embedded project copy of custom cutter to be retained: {cap:?}"
-    );
-    Ok(())
+        "expected embedded project copy of custom cutter to be retained: {cap:?}";
+    pub fn verify_browser_fixture_delete_undo(cap: &BrowserSetupOpsFixtureMenusCapture) =>
+        cap.fixture_suppress_dup_reorder_delete_worked && cap.undo_restored_browser_mutation,
+        "Project Browser fixture deletion Undo verification failed: {cap:?}";
 }
 
-/// Pure read-only composite verifier retained for unit tests.
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_tool_library_profiles(cap: &ToolLibraryProfilesCapture) => [
+        verify_tool_library_custom_and_profiles,
+        verify_tool_library_undercut_templates,
+    ];
+}
+
 #[cfg(test)]
 pub fn verify_tool_library_filters_and_guard(
     cap: &ToolLibraryFiltersAndGuardCapture,
@@ -921,71 +533,6 @@ pub fn verify_tool_library_filters_and_guard(
     Ok(())
 }
 
-fn then_verify_tool_library_no_matching_tools(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_no_matching_tools(tl_guard_cap(world)?)
-}
-
-fn then_verify_tool_library_search_query_empty(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_search_query_empty(tl_guard_cap(world)?)
-}
-
-fn then_verify_tool_library_machine_scope_switched(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_machine_scope_switched(tl_guard_cap(world)?)
-}
-
-fn then_verify_tool_library_global_count_increased(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_global_count_increased(tl_guard_cap(world)?)
-}
-
-fn then_verify_tool_library_presets_gained(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_presets_gained(tl_guard_cap(world)?)
-}
-
-fn then_verify_tool_library_preset_mist_and_optimal_load(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    verify_tool_library_preset_mist_and_optimal_load(tl_guard_cap(world)?)
-}
-
-fn then_verify_tool_library_preset_count_decreased(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_preset_count_decreased(tl_guard_cap(world)?)
-}
-
-fn then_verify_tool_library_in_use_confirm_prompt(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_in_use_confirm_prompt(tl_guard_cap(world)?)
-}
-
-fn then_verify_tool_library_in_use_remains_global(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_in_use_remains_global(tl_guard_cap(world)?)
-}
-
-fn then_verify_tool_library_in_use_absent_global(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_in_use_absent_global(tl_guard_cap(world)?)
-}
-
-fn then_verify_tool_library_embedded_copy_retained(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_tool_library_embedded_copy_retained(tl_guard_cap(world)?)
-}
-
-fn browser_non_setup_cap(world: &BddWorld) -> Result<&BrowserNonSetupMenusCapture, StepError> {
-    world
-        .gui_state
-        .inspector_coverage
-        .browser_non_setup_menus
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("browser_non_setup_menus".to_string()))
-}
-
-fn browser_setup_cap(world: &BddWorld) -> Result<&BrowserSetupOpsFixtureMenusCapture, StepError> {
-    world
-        .gui_state
-        .inspector_coverage
-        .browser_setup_ops_fixture_menus
-        .as_ref()
-        .ok_or_else(|| StepError::MissingState("browser_setup_ops_fixture_menus".to_string()))
-}
-
-/// Pure read-only verifier for a single non-setup Project Browser context menu node category.
 pub fn verify_browser_non_setup_category(
     cap: &BrowserNonSetupMenusCapture,
     category: BrowserNodeMenuCategoryParam,
@@ -1011,7 +558,6 @@ pub fn verify_browser_non_setup_category(
     Ok(())
 }
 
-/// Pure read-only composite verifier retained for unit tests.
 #[cfg(test)]
 pub fn verify_browser_non_setup_menus(cap: &BrowserNonSetupMenusCapture) -> Result<(), StepError> {
     for cat in [
@@ -1032,44 +578,6 @@ pub fn verify_browser_non_setup_menus(cap: &BrowserNonSetupMenusCapture) -> Resu
     Ok(())
 }
 
-fn then_verify_browser_non_setup_category(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let category: BrowserNodeMenuCategoryParam = args.param("category")?;
-    verify_browser_non_setup_category(browser_non_setup_cap(world)?, category)
-}
-
-fn then_verify_browser_non_setup_count_decreased(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = browser_non_setup_cap(world)?;
-    ensure_step!(
-        cap.count_after + 1 == cap.count_before && cap.frames_audited >= 2,
-        "expected Project Browser item count -1 ({} -> {}): {cap:?}",
-        cap.count_before,
-        cap.count_after
-    );
-    Ok(())
-}
-
-fn then_verify_browser_sketch_visible(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = browser_non_setup_cap(world)?;
-    ensure_step!(
-        cap.sketch_currently_visible && cap.frames_audited >= 2,
-        "expected LayoutSketchA currently visible: {cap:?}"
-    );
-    Ok(())
-}
-
-fn then_verify_browser_keepout_unsuppressed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = browser_non_setup_cap(world)?;
-    ensure_step!(
-        !cap.keepout_currently_suppressed && cap.frames_audited >= 2,
-        "expected ClampKeepOutA currently unsuppressed: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for a single setup-hierarchy Project Browser context menu category.
 pub fn verify_browser_setup_category(
     cap: &BrowserSetupOpsFixtureMenusCapture,
     category: BrowserSetupMenuCategoryParam,
@@ -1093,18 +601,6 @@ pub fn verify_browser_setup_category(
     Ok(())
 }
 
-/// Pure read-only verifier for standalone Undo of a Project Browser fixture deletion.
-pub fn verify_browser_fixture_delete_undo(
-    cap: &BrowserSetupOpsFixtureMenusCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.fixture_suppress_dup_reorder_delete_worked && cap.undo_restored_browser_mutation,
-        "Project Browser fixture deletion Undo verification failed: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only composite verifier retained for unit tests.
 #[cfg(test)]
 pub fn verify_browser_setup_ops_fixture_menus(
     cap: &BrowserSetupOpsFixtureMenusCapture,
@@ -1123,45 +619,4 @@ pub fn verify_browser_setup_ops_fixture_menus(
         cap.frames_audited
     );
     Ok(())
-}
-
-fn then_verify_browser_setup_category(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let category: BrowserSetupMenuCategoryParam = args.param("category")?;
-    verify_browser_setup_category(browser_setup_cap(world)?, category)
-}
-
-fn then_verify_browser_setup_count_decreased(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = browser_setup_cap(world)?;
-    ensure_step!(
-        cap.count_after + 1 == cap.count_before && cap.frames_audited >= 2,
-        "expected Project Browser setup-hierarchy count -1 ({} -> {}): {cap:?}",
-        cap.count_before,
-        cap.count_after
-    );
-    Ok(())
-}
-
-fn then_verify_browser_op_unsuppressed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = browser_setup_cap(world)?;
-    ensure_step!(
-        !cap.operation_currently_suppressed && cap.frames_audited >= 2,
-        "expected FaceOpAlpha currently unsuppressed: {cap:?}"
-    );
-    Ok(())
-}
-
-fn then_verify_browser_fixture_enabled(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = browser_setup_cap(world)?;
-    ensure_step!(
-        cap.fixture_currently_enabled && cap.frames_audited >= 2,
-        "expected ToeClampAlpha currently enabled: {cap:?}"
-    );
-    Ok(())
-}
-
-fn then_verify_browser_fixture_delete_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_browser_fixture_delete_undo(browser_setup_cap(world)?)
 }

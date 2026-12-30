@@ -76,75 +76,130 @@ pub fn register(reg: &mut StepRegistry) {
     // ── Then ─────────────────────────────────────────────────────────────────────────────────────
     reg.then(
         "the project contains two part models with distinct identifiers",
-        then_two_part_models_distinct_ids,
+        then_project!(verify_two_part_models_distinct_ids),
     );
     reg.then(
         "the first setup facing operation is flagged out of date",
-        then_first_setup_facing_dirty,
+        then_project!(verify_first_setup_facing_dirty),
     );
     reg.then(
         "the auxiliary model is absent from the project models list",
-        then_aux_model_absent,
+        then_project!(|p, w| verify_model_absent(
+            p,
+            require_state!(w.models_persistence_commands.auxiliary_model_id.as_deref())
+        )),
     );
     reg.then(
         "no setup retains part placements referencing the removed model",
-        then_no_part_placements_for_removed_model,
+        then_project!(|p, w| verify_no_part_placements_referencing(
+            p,
+            require_state!(w.models_persistence_commands.auxiliary_model_id.as_deref())
+        )),
     );
     reg.then(
         "no setup retains imported-model fixtures referencing the removed model",
-        then_no_imported_fixtures_for_removed_model,
+        then_project!(|p, w| verify_no_imported_fixtures_referencing(
+            p,
+            require_state!(w.models_persistence_commands.auxiliary_model_id.as_deref())
+        )),
     );
     reg.then(
         "no setup retains part patterns referencing the removed model",
-        then_no_part_patterns_for_removed_model,
+        then_project!(|p, w| verify_no_part_patterns_referencing(
+            p,
+            require_state!(w.models_persistence_commands.auxiliary_model_id.as_deref())
+        )),
     );
     reg.then_template(
         "the primary part model translation equals {shift_x:VarNum} mm in X and {shift_y:VarNum} mm in Y",
-        then_primary_model_translation_equals,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_primary_model_translation_xy(
+                w.require_project()?,
+                a.var_num("shift_x")?,
+                a.var_num("shift_y")?,
+            )
+        },
     );
     reg.then_template(
         "the primary model role equals {role:ModelRoleParam}",
-        then_primary_model_role_equals,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_primary_model_role(w.require_project()?, a.param::<ModelRoleParam>("role")?)
+        },
     );
     reg.then(
         "the primary model import unit override equals inch",
-        then_primary_model_unit_override_inch,
+        then_project!(|p, _w| verify_primary_model_unit_override(p, Some(MeshUnitKind::Inch))),
     );
     reg.then(
         "the primary part model checksum matches the revised CAD file",
-        then_primary_checksum_matches_revised,
+        then_project!(|p, w| verify_primary_model_checksum(
+            p,
+            require_state!(
+                w.models_persistence_commands
+                    .expected_reload_sha256
+                    .as_deref()
+            )
+        )),
     );
     reg.then(
         "the pocket operation retains valid face bindings",
-        then_pocket_op_retains_valid_face_bindings,
+        then_project!(|p, w| verify_pocket_op_valid_face_bindings(
+            p,
+            w.models_persistence_commands
+                .last_reload_needs_repick
+                .unwrap_or(0)
+        )),
     );
     reg.then_template(
         "the model management or reload request is rejected with a {fault:ModelReloadFault} error",
-        then_model_reload_fault_rejected,
+        |w: &mut BddWorld, a: &StepArgs| {
+            let obs = require_state!(
+                w.models_persistence_commands
+                    .last_model_reload_fault
+                    .as_ref()
+            );
+            verify_model_reload_fault_rejected(obs, a.param::<ModelReloadFault>("fault")?)
+        },
     );
     reg.then(
         "the primary part model checksum remains unchanged",
-        then_primary_checksum_unchanged,
+        then_project!(|p, w| verify_primary_model_checksum(
+            p,
+            require_state!(
+                w.models_persistence_commands
+                    .original_primary_sha256
+                    .as_deref()
+            )
+        )),
     );
     reg.then(
         "the pocket operation remains up to date",
-        then_pocket_op_remains_clean,
+        then_project!(verify_pocket_op_clean),
     );
     reg.then(
         "the project models list and model transforms remain unchanged",
-        then_models_and_transforms_unchanged,
+        then_slot!(models_persistence_commands.last_model_reload_fault => verify_models_snapshot_unchanged),
     );
     reg.then(
         "the auxiliary model is present in the project models list",
-        then_aux_model_present,
+        then_project!(|p, w| verify_model_present(
+            p,
+            require_state!(w.models_persistence_commands.auxiliary_model_id.as_deref())
+        )),
     );
     reg.then(
         "the setup contains the restored imported-model fixture referencing the auxiliary model",
-        then_setup_contains_restored_imported_fixture,
+        then_project!(|p, w| verify_restored_imported_fixture(
+            p,
+            require_state!(w.models_persistence_commands.auxiliary_model_id.as_deref())
+        )),
     );
     reg.then(
         "the setup contains the restored part placement and part pattern referencing the auxiliary model",
-        then_setup_contains_restored_placement_and_pattern,
+        then_project!(|p, w| verify_restored_placement_and_pattern(
+            p,
+            require_state!(w.models_persistence_commands.auxiliary_model_id.as_deref())
+        )),
     );
 }
 
@@ -798,176 +853,4 @@ pub fn verify_restored_placement_and_pattern(
         "expected restored placement ({has_placement}) and pattern ({has_pattern}) for '{model_id}'"
     );
     Ok(())
-}
-
-// ── Then Step Bindings ───────────────────────────────────────────────────────────────────────────
-
-fn then_two_part_models_distinct_ids(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_two_part_models_distinct_ids(project)
-}
-
-fn then_first_setup_facing_dirty(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_first_setup_facing_dirty(project)
-}
-
-fn then_aux_model_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let aux_id = require_state!(
-        world
-            .models_persistence_commands
-            .auxiliary_model_id
-            .as_deref()
-    );
-    verify_model_absent(project, aux_id)
-}
-
-fn then_no_part_placements_for_removed_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let aux_id = require_state!(
-        world
-            .models_persistence_commands
-            .auxiliary_model_id
-            .as_deref()
-    );
-    verify_no_part_placements_referencing(project, aux_id)
-}
-
-fn then_no_imported_fixtures_for_removed_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let aux_id = require_state!(
-        world
-            .models_persistence_commands
-            .auxiliary_model_id
-            .as_deref()
-    );
-    verify_no_imported_fixtures_referencing(project, aux_id)
-}
-
-fn then_no_part_patterns_for_removed_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let aux_id = require_state!(
-        world
-            .models_persistence_commands
-            .auxiliary_model_id
-            .as_deref()
-    );
-    verify_no_part_patterns_referencing(project, aux_id)
-}
-
-fn then_primary_model_translation_equals(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let sx = args.var_num("shift_x")?;
-    let sy = args.var_num("shift_y")?;
-    let project = world.require_project()?;
-    verify_primary_model_translation_xy(project, sx, sy)
-}
-
-fn then_primary_model_role_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let role = args.param::<ModelRoleParam>("role")?;
-    let project = world.require_project()?;
-    verify_primary_model_role(project, role)
-}
-
-fn then_primary_model_unit_override_inch(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_primary_model_unit_override(project, Some(MeshUnitKind::Inch))
-}
-
-fn then_primary_checksum_matches_revised(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let expected = require_state!(
-        world
-            .models_persistence_commands
-            .expected_reload_sha256
-            .as_deref()
-    );
-    verify_primary_model_checksum(project, expected)
-}
-
-fn then_pocket_op_retains_valid_face_bindings(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let needs_repick = world
-        .models_persistence_commands
-        .last_reload_needs_repick
-        .unwrap_or(0);
-    verify_pocket_op_valid_face_bindings(project, needs_repick)
-}
-
-fn then_model_reload_fault_rejected(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let fault = args.param::<ModelReloadFault>("fault")?;
-    let obs = require_state!(
-        world
-            .models_persistence_commands
-            .last_model_reload_fault
-            .as_ref()
-    );
-    verify_model_reload_fault_rejected(obs, fault)
-}
-
-fn then_primary_checksum_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let orig = require_state!(
-        world
-            .models_persistence_commands
-            .original_primary_sha256
-            .as_deref()
-    );
-    verify_primary_model_checksum(project, orig)
-}
-
-fn then_pocket_op_remains_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_pocket_op_clean(project)
-}
-
-fn then_models_and_transforms_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .models_persistence_commands
-            .last_model_reload_fault
-            .as_ref()
-    );
-    verify_models_snapshot_unchanged(obs)
-}
-
-fn then_aux_model_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let aux_id = require_state!(
-        world
-            .models_persistence_commands
-            .auxiliary_model_id
-            .as_deref()
-    );
-    verify_model_present(project, aux_id)
-}
-
-fn then_setup_contains_restored_imported_fixture(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let aux_id = require_state!(
-        world
-            .models_persistence_commands
-            .auxiliary_model_id
-            .as_deref()
-    );
-    verify_restored_imported_fixture(project, aux_id)
-}
-
-fn then_setup_contains_restored_placement_and_pattern(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let aux_id = require_state!(
-        world
-            .models_persistence_commands
-            .auxiliary_model_id
-            .as_deref()
-    );
-    verify_restored_placement_and_pattern(project, aux_id)
 }

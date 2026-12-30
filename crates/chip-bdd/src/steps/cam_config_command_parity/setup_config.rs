@@ -64,51 +64,93 @@ pub fn register(reg: &mut StepRegistry) {
     // Then
     reg.then_template(
         "the setup stock uses relative cylindrical mode with {radial:VarNum} mm radial allowance",
-        then_stock_uses_rel_cyl_radial,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_rel_cyl_radial(
+                w.require_project()?,
+                w.active_setup_idx,
+                a.var_num("radial")?,
+            )
+        },
     );
     reg.then_template(
         "the setup stock uses {axial:VarNum} mm axial allowance",
-        then_stock_uses_rel_cyl_axial,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_rel_cyl_axial(
+                w.require_project()?,
+                w.active_setup_idx,
+                a.var_num("axial")?,
+            )
+        },
     );
     reg.then_template(
         "the setup stock top allowance equals {top:VarNum} mm",
-        then_stock_top_allowance_equals,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_rel_box_top_allowance(
+                w.require_project()?,
+                w.active_setup_idx,
+                a.var_num("top")?,
+            )
+        },
     );
     reg.then_template(
         "the setup stock side allowances equal {margin:VarNum} mm",
-        then_stock_side_allowances_equal,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_rel_box_side_allowances(
+                w.require_project()?,
+                w.active_setup_idx,
+                a.var_num("margin")?,
+            )
+        },
     );
     reg.then(
         "the setup rotary drive mode is 4-axis simultaneous",
-        then_rotary_drive_mode_simultaneous,
+        then_project!(|p, w| verify_rotary_simultaneous(p, w.active_setup_idx)),
     );
     reg.then_template(
         "the setup rotary chuck diameter equals {chuck_dia:VarNum} mm",
-        then_rotary_chuck_diameter_equals,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_rotary_chuck_diameter(
+                w.require_project()?,
+                w.active_setup_idx,
+                a.var_num("chuck_dia")?,
+            )
+        },
     );
     reg.then_template(
         "the setup rotary radial clearance equals {clearance:VarNum} mm",
-        then_rotary_radial_clearance_equals,
+        |w: &mut BddWorld, a: &StepArgs| {
+            verify_rotary_clearance_offset(
+                w.require_project()?,
+                w.active_setup_idx,
+                a.var_num("clearance")?,
+            )
+        },
     );
     reg.then(
         "every operation in the upstream setup is flagged out of date",
-        then_upstream_setup_ops_out_of_date,
+        then_project!(|p, _w| verify_setup_ops_dirty(p, 0, "upstream")),
     );
     reg.then(
         "every operation in the downstream carryover setup is flagged out of date",
-        then_downstream_carryover_ops_out_of_date,
+        then_project!(|p, _w| verify_setup_ops_dirty(p, 1, "downstream carryover")),
     );
     reg.then(
         "the active setup displays the alternate post-processor profile",
-        then_active_setup_displays_alternate_post,
+        then_project!(|p, w| {
+            let expected = require_state!(w.cam_config_commands.expected_post_profile.as_deref());
+            verify_setup_post_profile(p, w.active_setup_idx, expected)
+        }),
     );
     reg.then_param(
         "the setup configuration request is rejected with a {fault:SetupConfigFault} error",
-        then_setup_config_rejected_with_fault,
+        |w: &mut BddWorld, fault: SetupConfigFault| {
+            let obs = require_state!(w.cam_config_commands.setup_fault.as_ref());
+            verify_setup_fault_rejected(obs, fault)
+        },
     );
     reg.then(
         "the active setup configuration remains unchanged",
-        then_active_setup_config_unchanged,
+        then_slot!(cam_config_commands.setup_fault => verify_setup_config_unchanged),
     );
 }
 
@@ -559,85 +601,4 @@ pub fn verify_setup_config_unchanged(obs: &P55SetupFaultObs) -> Result<(), StepE
         obs.fault
     );
     Ok(())
-}
-
-// ── Then ─────────────────────────────────────────────────────────────────────────────────────────
-
-fn then_stock_uses_rel_cyl_radial(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let radial = args.var_num("radial")?;
-    let proj = world.require_project()?;
-    verify_rel_cyl_radial(proj, world.active_setup_idx, radial)
-}
-
-fn then_stock_uses_rel_cyl_axial(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let axial = args.var_num("axial")?;
-    let proj = world.require_project()?;
-    verify_rel_cyl_axial(proj, world.active_setup_idx, axial)
-}
-
-fn then_stock_top_allowance_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let top = args.var_num("top")?;
-    let proj = world.require_project()?;
-    verify_rel_box_top_allowance(proj, world.active_setup_idx, top)
-}
-
-fn then_stock_side_allowances_equal(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let margin = args.var_num("margin")?;
-    let proj = world.require_project()?;
-    verify_rel_box_side_allowances(proj, world.active_setup_idx, margin)
-}
-
-fn then_rotary_drive_mode_simultaneous(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_rotary_simultaneous(proj, world.active_setup_idx)
-}
-
-fn then_rotary_chuck_diameter_equals(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let chuck_dia = args.var_num("chuck_dia")?;
-    let proj = world.require_project()?;
-    verify_rotary_chuck_diameter(proj, world.active_setup_idx, chuck_dia)
-}
-
-fn then_rotary_radial_clearance_equals(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let clearance = args.var_num("clearance")?;
-    let proj = world.require_project()?;
-    verify_rotary_clearance_offset(proj, world.active_setup_idx, clearance)
-}
-
-fn then_upstream_setup_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_setup_ops_dirty(proj, 0, "upstream")
-}
-
-fn then_downstream_carryover_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_setup_ops_dirty(proj, 1, "downstream carryover")
-}
-
-fn then_active_setup_displays_alternate_post(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let expected = require_state!(world.cam_config_commands.expected_post_profile.as_deref());
-    verify_setup_post_profile(proj, world.active_setup_idx, expected)
-}
-
-fn then_setup_config_rejected_with_fault(
-    world: &mut BddWorld,
-    fault: SetupConfigFault,
-) -> Result<(), StepError> {
-    let obs = require_state!(world.cam_config_commands.setup_fault.as_ref());
-    verify_setup_fault_rejected(obs, fault)
-}
-
-fn then_active_setup_config_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.cam_config_commands.setup_fault.as_ref());
-    verify_setup_config_unchanged(obs)
 }

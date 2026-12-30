@@ -3,14 +3,15 @@
 use chip_cad::MeshUnitKind;
 use chip_cam::{
     FixtureBody, FixtureKind, FixturePlateClamp, FixturePlatePin, FixturePlatePreset,
-    GeometrySelectionItem, GridCoord, OperationKind, StrategyParams,
+    GeometrySelectionItem, GridCoord, StrategyParams,
 };
 use chip_math::DVec2;
 use chip_project::ProjectCommand;
 
+use super::dispatch_p60;
 use crate::{
     driver::surface_command_parity_types::{
-        CliCompletenessObs, SurfaceCommandParityOutcome, SurfaceCommandParityRequest,
+        CliCompletenessObs, SurfaceCommandParityRequest as Req,
     },
     registry::{StepError, StepRegistry},
     steps::params::{
@@ -28,29 +29,44 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_template(
         "I execute command-line workholding completeness action {action:CliWorkholdingCompletenessAction}",
-        when_cli_workholding_action,
+        |w: &mut BddWorld, args: &StepArgs| {
+            dispatch_p60(w, Req::CliWorkholding { action: args.param("action")? })
+        },
     );
     reg.then_template(
         "the reloaded project persists the command-line workholding {action:CliWorkholdingCompletenessAction} outcome",
-        then_cli_workholding_persisted,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let obs = require_state!(w.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
+            verify_cli_workholding_persisted(obs, args.param("action")?)
+        },
     );
 
     reg.when_template(
         "I configure contour holding tabs of spacing {spacing:VarNum} mm via the command-line",
-        when_cli_op_set_tabs,
+        |w: &mut BddWorld, args: &StepArgs| {
+            dispatch_p60(
+                w,
+                Req::CliOpSetTabs {
+                    tab_width_mm: args.var_num("spacing")?,
+                },
+            )
+        },
     );
     reg.then_template(
         "the reloaded contour operation persists holding tabs of spacing {spacing:VarNum} mm",
-        then_cli_op_tabs_persisted,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let obs = require_state!(w.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
+            verify_cli_op_tabs_persisted(obs, args.var_num("spacing")?)
+        },
     );
 
     reg.when(
         "I materialize the derived cutting preset for the operation via the command-line",
-        when_cli_op_materialize_preset,
+        |w| dispatch_p60(w, Req::CliOpMaterializePreset),
     );
     reg.then(
         "the reloaded project tool contains the materialized cutting preset",
-        then_cli_materialized_preset_present,
+        then_slot!(surface_command_parity.cli_obs, "p60 cli_obs" => verify_cli_materialized_preset_present),
     );
 
     reg.given_template(
@@ -59,11 +75,21 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_template(
         "I execute command-line keepout completeness action {action:CliKeepoutCompletenessAction}",
-        when_cli_keepout_action,
+        |w: &mut BddWorld, args: &StepArgs| {
+            dispatch_p60(
+                w,
+                Req::CliKeepout {
+                    action: args.param("action")?,
+                },
+            )
+        },
     );
     reg.then_template(
         "the reloaded project persists the command-line keepout {action:CliKeepoutCompletenessAction} outcome",
-        then_cli_keepout_persisted,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let obs = require_state!(w.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
+            verify_cli_keepout_persisted(obs, args.param("action")?)
+        },
     );
 
     reg.given_template(
@@ -72,30 +98,60 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_template(
         "I execute command-line sketch completeness action {action:CliSketchCompletenessAction}",
-        when_cli_sketch_action,
+        |w: &mut BddWorld, args: &StepArgs| {
+            dispatch_p60(
+                w,
+                Req::CliSketch {
+                    action: args.param("action")?,
+                },
+            )
+        },
     );
     reg.then_template(
         "the reloaded project persists the command-line sketch {action:CliSketchCompletenessAction} outcome",
-        then_cli_sketch_persisted,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let obs = require_state!(w.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
+            verify_cli_sketch_persisted(obs, args.param("action")?)
+        },
     );
 
     reg.when(
         "I edit the project model entry unit override via the command-line",
-        when_cli_project_edit_model,
+        |w| dispatch_p60(w, Req::CliProjectEditModel),
     );
     reg.then(
         "the reloaded project model entry persists the updated unit override",
-        then_cli_model_unit_override_persisted,
+        then_slot!(surface_command_parity.cli_obs, "p60 cli_obs" => verify_cli_model_unit_override_persisted),
     );
 
     reg.when_template(
         "I submit invalid command-line completeness request {fault:CliCompletenessFault}",
-        when_cli_completeness_fault,
+        |w: &mut BddWorld, args: &StepArgs| {
+            dispatch_p60(
+                w,
+                Req::CliCompletenessFault {
+                    fault: args.param("fault")?,
+                },
+            )
+        },
     );
     reg.then_template(
         "the command-line completeness request exits non-zero with diagnostic text for {fault:CliCompletenessFault}",
-        then_cli_completeness_fault_rejected,
+        |w: &mut BddWorld, args: &StepArgs| {
+            let obs = require_state!(w.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
+            verify_cli_completeness_fault_rejected(obs, args.param("fault")?)
+        },
     );
+}
+
+fn add_fixture(world: &mut BddWorld, fixture: FixtureBody) -> Result<(), StepError> {
+    world.execute_project_command(ProjectCommand::AddFixture {
+        setup_idx: 0,
+        fixture: Box::new(fixture),
+        register_fixture_model: None,
+        undo_label: None,
+    })?;
+    Ok(())
 }
 
 fn add_fixture_plate_with_hardware(world: &mut BddWorld) -> Result<(), StepError> {
@@ -121,78 +177,36 @@ fn add_fixture_plate_with_hardware(world: &mut BddWorld) -> Result<(), StepError
             6.0,
         ));
     }
-    world.execute_project_command(ProjectCommand::AddFixture {
-        setup_idx: 0,
-        fixture: Box::new(plate),
-        register_fixture_model: None,
-        undo_label: None,
-    })?;
-    Ok(())
+    add_fixture(world, plate)
 }
 
 fn given_cli_workholding_precondition(
     world: &mut BddWorld,
     args: &StepArgs,
 ) -> Result<(), StepError> {
-    let action: CliWorkholdingCompletenessAction = args.param("action")?;
-    match action {
+    match args.param::<CliWorkholdingCompletenessAction>("action")? {
         CliWorkholdingCompletenessAction::EditFixture
         | CliWorkholdingCompletenessAction::DuplicateFixture
-        | CliWorkholdingCompletenessAction::SetAutoAvoid => {
-            let clamp = FixtureBody::default_toe_clamp(
-                "clamp_1",
-                "Front Clamp",
-                DVec2::new(-10.0, 15.0),
-                0.0,
-            );
-            world.execute_project_command(ProjectCommand::AddFixture {
-                setup_idx: 0,
-                fixture: Box::new(clamp),
-                register_fixture_model: None,
-                undo_label: None,
-            })?;
-        }
+        | CliWorkholdingCompletenessAction::SetAutoAvoid => add_fixture(
+            world,
+            FixtureBody::default_toe_clamp("clamp_1", "Front Clamp", DVec2::new(-10.0, 15.0), 0.0),
+        ),
         CliWorkholdingCompletenessAction::ReorderFixture => {
-            let clamp_a =
-                FixtureBody::default_toe_clamp("clamp_a", "Clamp A", DVec2::new(-10.0, 15.0), 0.0);
-            let clamp_b =
-                FixtureBody::default_toe_clamp("clamp_b", "Clamp B", DVec2::new(10.0, 15.0), 180.0);
-            world.execute_project_command(ProjectCommand::AddFixture {
-                setup_idx: 0,
-                fixture: Box::new(clamp_a),
-                register_fixture_model: None,
-                undo_label: None,
-            })?;
-            world.execute_project_command(ProjectCommand::AddFixture {
-                setup_idx: 0,
-                fixture: Box::new(clamp_b),
-                register_fixture_model: None,
-                undo_label: None,
-            })?;
+            add_fixture(
+                world,
+                FixtureBody::default_toe_clamp("clamp_a", "Clamp A", DVec2::new(-10.0, 15.0), 0.0),
+            )?;
+            add_fixture(
+                world,
+                FixtureBody::default_toe_clamp("clamp_b", "Clamp B", DVec2::new(10.0, 15.0), 180.0),
+            )
         }
         CliWorkholdingCompletenessAction::RemovePlateHardware
         | CliWorkholdingCompletenessAction::EditPlatePin
         | CliWorkholdingCompletenessAction::EditPlateClamp => {
-            add_fixture_plate_with_hardware(world)?;
+            add_fixture_plate_with_hardware(world)
         }
     }
-    Ok(())
-}
-
-fn when_cli_workholding_action(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let action: CliWorkholdingCompletenessAction = args.param("action")?;
-    let out = world
-        .dispatch_surface_command_parity(SurfaceCommandParityRequest::CliWorkholding { action })?;
-    if let SurfaceCommandParityOutcome::CliCompleteness(obs) = out {
-        world.surface_command_parity.cli_obs = Some(*obs);
-    }
-    Ok(())
-}
-
-fn then_cli_workholding_persisted(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let action: CliWorkholdingCompletenessAction = args.param("action")?;
-    let obs = require_state!(world.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
-    verify_cli_workholding_persisted(obs, action)
 }
 
 pub(crate) fn verify_cli_workholding_persisted(
@@ -275,23 +289,6 @@ pub(crate) fn verify_cli_workholding_persisted(
     Ok(())
 }
 
-fn when_cli_op_set_tabs(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let tab_spacing_mm = args.var_num("spacing")?;
-    let out = world.dispatch_surface_command_parity(SurfaceCommandParityRequest::CliOpSetTabs {
-        tab_width_mm: tab_spacing_mm,
-    })?;
-    if let SurfaceCommandParityOutcome::CliCompleteness(obs) = out {
-        world.surface_command_parity.cli_obs = Some(*obs);
-    }
-    Ok(())
-}
-
-fn then_cli_op_tabs_persisted(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let expected_spacing = args.var_num("spacing")?;
-    let obs = require_state!(world.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
-    verify_cli_op_tabs_persisted(obs, expected_spacing)
-}
-
 pub(crate) fn verify_cli_op_tabs_persisted(
     obs: &CliCompletenessObs,
     expected_spacing_mm: f64,
@@ -307,19 +304,18 @@ pub(crate) fn verify_cli_op_tabs_persisted(
         Some(StrategyParams::Contour2D(c)) => &c.tabs,
         other => {
             return Err(StepError::Assertion(format!(
-                "expected Contour2D op, got {:?}",
-                other
+                "expected Contour2D op, got {other:?}"
             )));
         }
     };
-    let spacing_ok = match &tabs.placement {
+    let spacing_ok = matches!(
+        &tabs.placement,
         chip_cam::TabPlacementMode::Automatic {
             by_spacing: true,
             target_spacing,
             ..
-        } => (target_spacing.value_mm - expected_spacing_mm).abs() <= 0.01,
-        _ => false,
-    };
+        } if (target_spacing.value_mm - expected_spacing_mm).abs() <= 0.01
+    );
     ensure_step!(
         tabs.enabled && spacing_ok,
         "expected enabled holding tabs spacing {expected_spacing_mm:.3}mm, got enabled={} placement={:?}",
@@ -327,20 +323,6 @@ pub(crate) fn verify_cli_op_tabs_persisted(
         tabs.placement
     );
     Ok(())
-}
-
-fn when_cli_op_materialize_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = world
-        .dispatch_surface_command_parity(SurfaceCommandParityRequest::CliOpMaterializePreset)?;
-    if let SurfaceCommandParityOutcome::CliCompleteness(obs) = out {
-        world.surface_command_parity.cli_obs = Some(*obs);
-    }
-    Ok(())
-}
-
-fn then_cli_materialized_preset_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
-    verify_cli_materialized_preset_present(obs)
 }
 
 pub(crate) fn verify_cli_materialized_preset_present(
@@ -379,6 +361,27 @@ fn add_rect_sketch(world: &mut BddWorld, id: &str, name: &str) -> Result<(), Ste
     Ok(())
 }
 
+fn add_shared_keepout(
+    world: &mut BddWorld,
+    id: &str,
+    name: &str,
+    sel: GeometrySelectionItem,
+    link_to_op: Option<(usize, usize)>,
+) -> Result<(), StepError> {
+    world.execute_project_command(ProjectCommand::AddSharedKeepOut {
+        id: Some(id.to_string()),
+        name: Some(name.to_string()),
+        selections: vec![sel],
+        fixture_ids: Vec::new(),
+        radial_clearance: None,
+        axial_clearance: None,
+        suppressed: false,
+        insert_at: None,
+        link_to_op,
+    })?;
+    Ok(())
+}
+
 fn given_cli_keepout_precondition(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let action: CliKeepoutCompletenessAction = args.param("action")?;
     add_rect_sketch(world, "sk_ko", "Keepout Sketch")?;
@@ -399,60 +402,14 @@ fn given_cli_keepout_precondition(world: &mut BddWorld, args: &StepArgs) -> Resu
             })?;
         }
         CliKeepoutCompletenessAction::DetachToLocal => {
-            world.execute_project_command(ProjectCommand::AddSharedKeepOut {
-                id: Some("ko_shared_1".to_string()),
-                name: Some("Shared Zone 1".to_string()),
-                selections: vec![sel],
-                fixture_ids: Vec::new(),
-                radial_clearance: None,
-                axial_clearance: None,
-                suppressed: false,
-                insert_at: None,
-                link_to_op: Some((0, 0)),
-            })?;
+            add_shared_keepout(world, "ko_shared_1", "Shared Zone 1", sel, Some((0, 0)))?;
         }
         CliKeepoutCompletenessAction::ReorderShared => {
-            world.execute_project_command(ProjectCommand::AddSharedKeepOut {
-                id: Some("ko_first".to_string()),
-                name: Some("First Shared Zone".to_string()),
-                selections: vec![sel.clone()],
-                fixture_ids: Vec::new(),
-                radial_clearance: None,
-                axial_clearance: None,
-                suppressed: false,
-                insert_at: None,
-                link_to_op: None,
-            })?;
-            world.execute_project_command(ProjectCommand::AddSharedKeepOut {
-                id: Some("ko_second".to_string()),
-                name: Some("Second Shared Zone".to_string()),
-                selections: vec![sel],
-                fixture_ids: Vec::new(),
-                radial_clearance: None,
-                axial_clearance: None,
-                suppressed: false,
-                insert_at: None,
-                link_to_op: None,
-            })?;
+            add_shared_keepout(world, "ko_first", "First Shared Zone", sel.clone(), None)?;
+            add_shared_keepout(world, "ko_second", "Second Shared Zone", sel, None)?;
         }
     }
     Ok(())
-}
-
-fn when_cli_keepout_action(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let action: CliKeepoutCompletenessAction = args.param("action")?;
-    let out = world
-        .dispatch_surface_command_parity(SurfaceCommandParityRequest::CliKeepout { action })?;
-    if let SurfaceCommandParityOutcome::CliCompleteness(obs) = out {
-        world.surface_command_parity.cli_obs = Some(*obs);
-    }
-    Ok(())
-}
-
-fn then_cli_keepout_persisted(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let action: CliKeepoutCompletenessAction = args.param("action")?;
-    let obs = require_state!(world.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
-    verify_cli_keepout_persisted(obs, action)
 }
 
 pub(crate) fn verify_cli_keepout_persisted(
@@ -461,13 +418,11 @@ pub(crate) fn verify_cli_keepout_persisted(
 ) -> Result<(), StepError> {
     let proj = &obs.reloaded_project;
     match action {
-        CliKeepoutCompletenessAction::PromoteToShared => {
-            ensure_step!(
-                proj.avoid_regions.iter().any(|r| r.id == obs.detail_id),
-                "promoted keep-out '{}' missing from reloaded avoid_regions",
-                obs.detail_id
-            );
-        }
+        CliKeepoutCompletenessAction::PromoteToShared => ensure_step!(
+            proj.avoid_regions.iter().any(|r| r.id == obs.detail_id),
+            "promoted keep-out '{}' missing from reloaded avoid_regions",
+            obs.detail_id
+        ),
         CliKeepoutCompletenessAction::DetachToLocal => {
             let op = &proj.setups[0].operations[0];
             ensure_step!(
@@ -501,42 +456,22 @@ fn given_cli_sketch_precondition(world: &mut BddWorld, args: &StepArgs) -> Resul
     Ok(())
 }
 
-fn when_cli_sketch_action(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let action: CliSketchCompletenessAction = args.param("action")?;
-    let out =
-        world.dispatch_surface_command_parity(SurfaceCommandParityRequest::CliSketch { action })?;
-    if let SurfaceCommandParityOutcome::CliCompleteness(obs) = out {
-        world.surface_command_parity.cli_obs = Some(*obs);
-    }
-    Ok(())
-}
-
-fn then_cli_sketch_persisted(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let action: CliSketchCompletenessAction = args.param("action")?;
-    let obs = require_state!(world.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
-    verify_cli_sketch_persisted(obs, action)
-}
-
 pub(crate) fn verify_cli_sketch_persisted(
     obs: &CliCompletenessObs,
     action: CliSketchCompletenessAction,
 ) -> Result<(), StepError> {
     let proj = &obs.reloaded_project;
     match action {
-        CliSketchCompletenessAction::RemoveSketch => {
-            ensure_step!(
-                proj.sketches.is_empty(),
-                "expected 0 sketches after remove, got {}",
-                proj.sketches.len()
-            );
-        }
-        CliSketchCompletenessAction::DuplicateSketch => {
-            ensure_step!(
-                proj.sketches.len() == 2 && !obs.detail_id.is_empty(),
-                "expected 2 sketches after duplicate, got {}",
-                proj.sketches.len()
-            );
-        }
+        CliSketchCompletenessAction::RemoveSketch => ensure_step!(
+            proj.sketches.is_empty(),
+            "expected 0 sketches after remove, got {}",
+            proj.sketches.len()
+        ),
+        CliSketchCompletenessAction::DuplicateSketch => ensure_step!(
+            proj.sketches.len() == 2 && !obs.detail_id.is_empty(),
+            "expected 2 sketches after duplicate, got {}",
+            proj.sketches.len()
+        ),
         CliSketchCompletenessAction::ReorderSketch => {
             let first = proj.sketches.first().map(|s| s.id.as_str()).unwrap_or("");
             ensure_step!(
@@ -566,20 +501,6 @@ pub(crate) fn verify_cli_sketch_persisted(
     Ok(())
 }
 
-fn when_cli_project_edit_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let out =
-        world.dispatch_surface_command_parity(SurfaceCommandParityRequest::CliProjectEditModel)?;
-    if let SurfaceCommandParityOutcome::CliCompleteness(obs) = out {
-        world.surface_command_parity.cli_obs = Some(*obs);
-    }
-    Ok(())
-}
-
-fn then_cli_model_unit_override_persisted(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
-    verify_cli_model_unit_override_persisted(obs)
-}
-
 pub(crate) fn verify_cli_model_unit_override_persisted(
     obs: &CliCompletenessObs,
 ) -> Result<(), StepError> {
@@ -595,42 +516,15 @@ pub(crate) fn verify_cli_model_unit_override_persisted(
     Ok(())
 }
 
-fn when_cli_completeness_fault(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let fault: CliCompletenessFault = args.param("fault")?;
-    let out = world.dispatch_surface_command_parity(
-        SurfaceCommandParityRequest::CliCompletenessFault { fault },
-    )?;
-    if let SurfaceCommandParityOutcome::CliCompleteness(obs) = out {
-        world.surface_command_parity.cli_obs = Some(*obs);
-    }
-    Ok(())
-}
-
-fn then_cli_completeness_fault_rejected(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let fault: CliCompletenessFault = args.param("fault")?;
-    let obs = require_state!(world.surface_command_parity.cli_obs.as_ref(), "p60 cli_obs");
-    verify_cli_completeness_fault_rejected(obs, fault)
-}
-
 pub(crate) fn verify_cli_completeness_fault_rejected(
     obs: &CliCompletenessObs,
     fault: CliCompletenessFault,
 ) -> Result<(), StepError> {
     ensure_step!(
-        obs.exit_code != 0,
-        "expected non-zero exit code for fault {fault:?}, got 0"
-    );
-    ensure_step!(
-        !obs.stderr.trim().is_empty(),
-        "expected non-empty diagnostic stderr for fault {fault:?}"
+        obs.exit_code != 0 && !obs.stderr.trim().is_empty(),
+        "expected non-zero exit code & diagnostic stderr for fault {fault:?}, got exit={} stderr='{}'",
+        obs.exit_code,
+        obs.stderr
     );
     Ok(())
-}
-
-#[allow(dead_code)]
-fn _keep_imports_used() -> (DVec2, OperationKind) {
-    (DVec2::ZERO, OperationKind::Facing)
 }

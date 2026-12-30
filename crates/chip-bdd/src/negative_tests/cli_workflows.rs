@@ -1,90 +1,144 @@
 //! Negative assertion unit tests for Phase 44 Milestone `p44-m5`:
-//! - Proves `CliWorkflowKind` obeys strict `kebab-case` and rejects invalid tokens.
-//! - Proves all 7 CLI full-subcommand-parity `Then` verifiers reject every defective capture
-//!   field with `StepError::Assertion`.
-//! - Proves real `chip_cli::run_from_args` error paths (invalid flags, missing IDs, in-use tool
-//!   removal without `--force`, and `verify-gcode --strict` failure) return structured non-zero
-//!   exit codes rather than panicking.
+//! all 7 CLI full-subcommand-parity `Then` verifiers and real `chip_cli::run_from_args` error paths.
 
 use chip_project::{ProjectDocument, TempExtractGuard, create_private_temp_extract_dir};
 
-use crate::{
-    registry::StepError,
-    steps::cli_full_parity::{
-        OpKeepoutCrudCapture, ProjectSetupCrudCapture, ToolsFullCrudCapture,
-        ValidateSimMeasureCapture, VerifyGcodeFlagsCapture, WorkholdingSamplesCapture,
-        verify_gcode_strict_crash_failure_capture, verify_gcode_valid_report_and_mesh_capture,
-        verify_op_keepout_crud_capture, verify_project_setup_crud_capture,
-        verify_tools_full_crud_capture, verify_validate_sim_measure_capture,
-        verify_workholding_samples_capture,
-    },
+use crate::steps::cli_full_parity::{
+    OpKeepoutCrudCapture, ProjectSetupCrudCapture, ToolsFullCrudCapture, ValidateSimMeasureCapture,
+    VerifyGcodeFlagsCapture, WorkholdingSamplesCapture, verify_gcode_strict_crash_failure_capture,
+    verify_gcode_valid_report_and_mesh_capture, verify_op_keepout_crud_capture,
+    verify_project_setup_crud_capture, verify_tools_full_crud_capture,
+    verify_validate_sim_measure_capture, verify_workholding_samples_capture,
 };
 
-fn ok_project_setup() -> ProjectSetupCrudCapture {
-    ProjectSetupCrudCapture {
-        machine_swapped_to: "carvera-air".to_string(),
-        expected_machine_id: "carvera-air".to_string(),
-        model_added_and_listed: true,
-        model_removed_cleanly: true,
-        setup_added_id: "setup_2".to_string(),
-        setup_duplicated_and_removed: true,
-        setup_reordered: true,
-        rotary_configured: true,
-        post_overridden_to: "linuxcnc".to_string(),
-        target_bodies_configured: true,
-        reloaded_machine_matches: true,
-        reloaded_setup_count: 2,
-        expected_setup_count: 2,
-    }
+#[test]
+fn p44_m5_negative_project_setup_crud_verifier() {
+    assert_rejects_mutations!(
+        assertion: ProjectSetupCrudCapture {
+            machine_swapped_to: "carvera-air".into(),
+            expected_machine_id: "carvera-air".into(),
+            model_added_and_listed: true,
+            model_removed_cleanly: true,
+            setup_added_id: "setup_2".into(),
+            setup_duplicated_and_removed: true,
+            setup_reordered: true,
+            rotary_configured: true,
+            post_overridden_to: "linuxcnc".into(),
+            target_bodies_configured: true,
+            reloaded_machine_matches: true,
+            reloaded_setup_count: 2,
+            expected_setup_count: 2,
+        },
+        verify_project_setup_crud_capture,
+        [
+            |c| c.machine_swapped_to = "generic".into(),
+            |c| c.model_added_and_listed = false,
+            |c| c.model_removed_cleanly = false,
+            |c| c.setup_added_id.clear(),
+            |c| c.setup_duplicated_and_removed = false,
+            |c| c.setup_reordered = false,
+            |c| c.rotary_configured = false,
+            |c| c.post_overridden_to = "grbl".into(),
+            |c| c.target_bodies_configured = false,
+            |c| c.reloaded_machine_matches = false,
+            |c| c.reloaded_setup_count = 1,
+        ]
+    );
 }
 
-fn ok_op_keepout() -> OpKeepoutCrudCapture {
-    OpKeepoutCrudCapture {
-        op_listed_and_inspected: true,
-        op_selection_updated: true,
-        op_suppress_unsuppress_roundtrip: true,
-        op_duplicated_reordered_removed: true,
-        keepout_added_and_listed: true,
-        keepout_edited_accurately: true,
-        keepout_linked_and_unlinked: true,
-        keepout_applied_to_setup: true,
-        temp_keepout_removed: true,
-        ..Default::default()
-    }
+#[test]
+fn p44_m5_negative_op_keepout_crud_verifier() {
+    assert_rejects_mutations!(
+        assertion_fields: OpKeepoutCrudCapture {
+            op_listed_and_inspected: true,
+            op_selection_updated: true,
+            op_suppress_unsuppress_roundtrip: true,
+            op_duplicated_reordered_removed: true,
+            keepout_added_and_listed: true,
+            keepout_edited_accurately: true,
+            keepout_linked_and_unlinked: true,
+            keepout_applied_to_setup: true,
+            temp_keepout_removed: true,
+            ..Default::default()
+        },
+        verify_op_keepout_crud_capture,
+        [
+            op_listed_and_inspected = false,
+            op_selection_updated = false,
+            op_suppress_unsuppress_roundtrip = false,
+            op_duplicated_reordered_removed = false,
+            keepout_added_and_listed = false,
+            keepout_edited_accurately = false,
+            keepout_linked_and_unlinked = false,
+            keepout_applied_to_setup = false,
+            temp_keepout_removed = false,
+        ]
+    );
 }
 
-fn ok_tools_crud() -> ToolsFullCrudCapture {
-    ToolsFullCrudCapture {
-        materials_listed_count: 13,
-        tool_inspected: true,
-        tool_edited: true,
-        tool_duplicated: true,
-        preset_added_and_deleted: true,
-        in_use_remove_refused: true,
-        synced_from_machine: true,
-        unused_pruned_count: 4,
-        forced_remove_succeeded: true,
-        forced_remove_detached_op: true,
-        ..Default::default()
-    }
+#[test]
+fn p44_m5_negative_tools_full_crud_verifier() {
+    assert_rejects_mutations!(
+        assertion_fields: ToolsFullCrudCapture {
+            materials_listed_count: 13,
+            tool_inspected: true,
+            tool_edited: true,
+            tool_duplicated: true,
+            preset_added_and_deleted: true,
+            in_use_remove_refused: true,
+            synced_from_machine: true,
+            unused_pruned_count: 4,
+            forced_remove_succeeded: true,
+            forced_remove_detached_op: true,
+            ..Default::default()
+        },
+        verify_tools_full_crud_capture,
+        [
+            materials_listed_count = 0,
+            tool_inspected = false,
+            tool_edited = false,
+            tool_duplicated = false,
+            preset_added_and_deleted = false,
+            in_use_remove_refused = false,
+            synced_from_machine = false,
+            unused_pruned_count = 0,
+            forced_remove_succeeded = false,
+            forced_remove_detached_op = false,
+        ]
+    );
 }
 
-fn ok_workholding_samples() -> WorkholdingSamplesCapture {
-    WorkholdingSamplesCapture {
-        custom_fixture_attached: true,
-        custom_fixture_listed: true,
-        custom_fixture_removed: true,
-        post_catalog_count: 4,
-        post_inspected_grbl: true,
-        sample_step_generated: true,
-        sample_step_face_count: 12,
-        sample_step_bounds_valid: true,
-        ..Default::default()
-    }
+#[test]
+fn p44_m5_negative_workholding_samples_verifier() {
+    assert_rejects_mutations!(
+        assertion_fields: WorkholdingSamplesCapture {
+            custom_fixture_attached: true,
+            custom_fixture_listed: true,
+            custom_fixture_removed: true,
+            post_catalog_count: 4,
+            post_inspected_grbl: true,
+            sample_step_generated: true,
+            sample_step_face_count: 12,
+            sample_step_bounds_valid: true,
+            ..Default::default()
+        },
+        verify_workholding_samples_capture,
+        [
+            custom_fixture_attached = false,
+            custom_fixture_listed = false,
+            custom_fixture_removed = false,
+            post_catalog_count = 0,
+            post_inspected_grbl = false,
+            sample_step_generated = false,
+            sample_step_face_count = 0,
+            sample_step_bounds_valid = false,
+        ]
+    );
 }
 
-fn ok_verify_gcode() -> VerifyGcodeFlagsCapture {
-    VerifyGcodeFlagsCapture {
+#[test]
+fn p44_m5_negative_verify_gcode_verifiers() {
+    let base = VerifyGcodeFlagsCapture {
         valid_exit_zero: true,
         valid_report_written: true,
         valid_report_passed: true,
@@ -98,218 +152,63 @@ fn ok_verify_gcode() -> VerifyGcodeFlagsCapture {
         strict_crash_exit_nonzero: true,
         strict_crash_critical_count: 1,
         ..Default::default()
-    }
-}
-
-fn ok_validate_sim_measure() -> ValidateSimMeasureCapture {
-    ValidateSimMeasureCapture {
-        validate_generate_passed: true,
-        sim_benchmark_passed: true,
-        sim_benchmark_has_timing: true,
-        sim_stock_stl_exported: true,
-        sim_stock_stl_triangle_count: 256,
-        measure_entities_hole_count: 2,
-        measured_bore1_dia_mm: 10.0,
-        expected_bore1_dia_mm: 10.0,
-        measured_bore2_dia_mm: 8.0,
-        expected_bore2_dia_mm: 8.0,
-        measured_spacing_mm: 32.0,
-        expected_spacing_mm: 32.0,
-    }
-}
-
-#[test]
-fn p44_m5_negative_project_setup_crud_verifier() {
-    let base = ok_project_setup();
-    assert!(verify_project_setup_crud_capture(&base).is_ok());
-
-    let cases: &[fn(&mut ProjectSetupCrudCapture)] = &[
-        |c| c.machine_swapped_to = "generic".to_string(),
-        |c| c.model_added_and_listed = false,
-        |c| c.model_removed_cleanly = false,
-        |c| c.setup_added_id.clear(),
-        |c| c.setup_duplicated_and_removed = false,
-        |c| c.setup_reordered = false,
-        |c| c.rotary_configured = false,
-        |c| c.post_overridden_to = "grbl".to_string(),
-        |c| c.target_bodies_configured = false,
-        |c| c.reloaded_machine_matches = false,
-        |c| c.reloaded_setup_count = 1,
-    ];
-    for mutate in cases {
-        let mut bad = base.clone();
-        mutate(&mut bad);
-        assert!(
-            matches!(
-                verify_project_setup_crud_capture(&bad),
-                Err(StepError::Assertion(_))
-            ),
-            "expected assertion failure for {bad:?}"
-        );
-    }
-}
-
-#[test]
-fn p44_m5_negative_op_keepout_crud_verifier() {
-    let base = ok_op_keepout();
-    assert!(verify_op_keepout_crud_capture(&base).is_ok());
-
-    let cases: &[fn(&mut OpKeepoutCrudCapture)] = &[
-        |c| c.op_listed_and_inspected = false,
-        |c| c.op_selection_updated = false,
-        |c| c.op_suppress_unsuppress_roundtrip = false,
-        |c| c.op_duplicated_reordered_removed = false,
-        |c| c.keepout_added_and_listed = false,
-        |c| c.keepout_edited_accurately = false,
-        |c| c.keepout_linked_and_unlinked = false,
-        |c| c.keepout_applied_to_setup = false,
-        |c| c.temp_keepout_removed = false,
-    ];
-    for mutate in cases {
-        let mut bad = base.clone();
-        mutate(&mut bad);
-        assert!(
-            matches!(
-                verify_op_keepout_crud_capture(&bad),
-                Err(StepError::Assertion(_))
-            ),
-            "expected assertion failure for {bad:?}"
-        );
-    }
-}
-
-#[test]
-fn p44_m5_negative_tools_full_crud_verifier() {
-    let base = ok_tools_crud();
-    assert!(verify_tools_full_crud_capture(&base).is_ok());
-
-    let cases: &[fn(&mut ToolsFullCrudCapture)] = &[
-        |c| c.materials_listed_count = 0,
-        |c| c.tool_inspected = false,
-        |c| c.tool_edited = false,
-        |c| c.tool_duplicated = false,
-        |c| c.preset_added_and_deleted = false,
-        |c| c.in_use_remove_refused = false,
-        |c| c.synced_from_machine = false,
-        |c| c.unused_pruned_count = 0,
-        |c| c.forced_remove_succeeded = false,
-        |c| c.forced_remove_detached_op = false,
-    ];
-    for mutate in cases {
-        let mut bad = base.clone();
-        mutate(&mut bad);
-        assert!(
-            matches!(
-                verify_tools_full_crud_capture(&bad),
-                Err(StepError::Assertion(_))
-            ),
-            "expected assertion failure for {bad:?}"
-        );
-    }
-}
-
-#[test]
-fn p44_m5_negative_workholding_samples_verifier() {
-    let base = ok_workholding_samples();
-    assert!(verify_workholding_samples_capture(&base).is_ok());
-
-    let cases: &[fn(&mut WorkholdingSamplesCapture)] = &[
-        |c| c.custom_fixture_attached = false,
-        |c| c.custom_fixture_listed = false,
-        |c| c.custom_fixture_removed = false,
-        |c| c.post_catalog_count = 0,
-        |c| c.post_inspected_grbl = false,
-        |c| c.sample_step_generated = false,
-        |c| c.sample_step_face_count = 0,
-        |c| c.sample_step_bounds_valid = false,
-    ];
-    for mutate in cases {
-        let mut bad = base.clone();
-        mutate(&mut bad);
-        assert!(
-            matches!(
-                verify_workholding_samples_capture(&bad),
-                Err(StepError::Assertion(_))
-            ),
-            "expected assertion failure for {bad:?}"
-        );
-    }
-}
-
-#[test]
-fn p44_m5_negative_verify_gcode_verifiers() {
-    let base = ok_verify_gcode();
-    assert!(verify_gcode_valid_report_and_mesh_capture(&base).is_ok());
-    assert!(verify_gcode_strict_crash_failure_capture(&base).is_ok());
-
-    let valid_cases: &[fn(&mut VerifyGcodeFlagsCapture)] = &[
-        |c| c.valid_exit_zero = false,
-        |c| c.valid_report_written = false,
-        |c| c.valid_report_passed = false,
-        |c| c.stock_stl_exported = false,
-        |c| c.stock_stl_triangle_count = 0,
-        |c| c.tool_library_resolved = false,
-        |c| c.target_comparison_ran = false,
-        |c| c.units_fallback_inches_detected = false,
-        |c| c.arc_ijk_absolute_passed = false,
-    ];
-    for mutate in valid_cases {
-        let mut bad = base.clone();
-        mutate(&mut bad);
-        assert!(
-            matches!(
-                verify_gcode_valid_report_and_mesh_capture(&bad),
-                Err(StepError::Assertion(_))
-            ),
-            "expected valid-program assertion failure for {bad:?}"
-        );
-    }
-
-    let strict_cases: &[fn(&mut VerifyGcodeFlagsCapture)] = &[
-        |c| c.strict_warning_exit_nonzero = false,
-        |c| c.strict_crash_exit_nonzero = false,
-        |c| c.strict_crash_critical_count = 0,
-    ];
-    for mutate in strict_cases {
-        let mut bad = base.clone();
-        mutate(&mut bad);
-        assert!(
-            matches!(
-                verify_gcode_strict_crash_failure_capture(&bad),
-                Err(StepError::Assertion(_))
-            ),
-            "expected strict-mode assertion failure for {bad:?}"
-        );
-    }
+    };
+    assert_rejects_mutations!(
+        assertion_fields: base,
+        verify_gcode_valid_report_and_mesh_capture,
+        [
+            valid_exit_zero = false,
+            valid_report_written = false,
+            valid_report_passed = false,
+            stock_stl_exported = false,
+            stock_stl_triangle_count = 0,
+            tool_library_resolved = false,
+            target_comparison_ran = false,
+            units_fallback_inches_detected = false,
+            arc_ijk_absolute_passed = false,
+        ]
+    );
+    assert_rejects_mutations!(
+        assertion_fields: base,
+        verify_gcode_strict_crash_failure_capture,
+        [
+            strict_warning_exit_nonzero = false,
+            strict_crash_exit_nonzero = false,
+            strict_crash_critical_count = 0,
+        ]
+    );
 }
 
 #[test]
 fn p44_m5_negative_validate_sim_measure_verifier() {
-    let base = ok_validate_sim_measure();
-    assert!(verify_validate_sim_measure_capture(&base).is_ok());
-
-    let cases: &[fn(&mut ValidateSimMeasureCapture)] = &[
-        |c| c.validate_generate_passed = false,
-        |c| c.sim_benchmark_passed = false,
-        |c| c.sim_benchmark_has_timing = false,
-        |c| c.sim_stock_stl_exported = false,
-        |c| c.sim_stock_stl_triangle_count = 0,
-        |c| c.measure_entities_hole_count = 1,
-        |c| c.measured_bore1_dia_mm = 11.5,
-        |c| c.measured_bore2_dia_mm = 6.5,
-        |c| c.measured_spacing_mm = 35.0,
-    ];
-    for mutate in cases {
-        let mut bad = base.clone();
-        mutate(&mut bad);
-        assert!(
-            matches!(
-                verify_validate_sim_measure_capture(&bad),
-                Err(StepError::Assertion(_))
-            ),
-            "expected validate/sim/measure assertion failure for {bad:?}"
-        );
-    }
+    assert_rejects_mutations!(
+        assertion_fields: ValidateSimMeasureCapture {
+            validate_generate_passed: true,
+            sim_benchmark_passed: true,
+            sim_benchmark_has_timing: true,
+            sim_stock_stl_exported: true,
+            sim_stock_stl_triangle_count: 256,
+            measure_entities_hole_count: 2,
+            measured_bore1_dia_mm: 10.0,
+            expected_bore1_dia_mm: 10.0,
+            measured_bore2_dia_mm: 8.0,
+            expected_bore2_dia_mm: 8.0,
+            measured_spacing_mm: 32.0,
+            expected_spacing_mm: 32.0,
+        },
+        verify_validate_sim_measure_capture,
+        [
+            validate_generate_passed = false,
+            sim_benchmark_passed = false,
+            sim_benchmark_has_timing = false,
+            sim_stock_stl_exported = false,
+            sim_stock_stl_triangle_count = 0,
+            measure_entities_hole_count = 1,
+            measured_bore1_dia_mm = 11.5,
+            measured_bore2_dia_mm = 6.5,
+            measured_spacing_mm = 35.0,
+        ]
+    );
 }
 
 #[test]
@@ -319,59 +218,52 @@ fn p44_m5_cli_negative_error_exit_codes() {
     };
     let _guard = TempExtractGuard::new(dir.clone());
     let proj_path = dir.join("neg.chip.toml");
-    let proj = ProjectDocument::new("Negative CLI Test");
-    if let Err(err) = proj.save_to_path(&proj_path) {
+    if let Err(err) = ProjectDocument::new("Negative CLI Test").save_to_path(&proj_path) {
         panic!("save neg project failed: {err}");
     }
     let proj_arg = proj_path.to_string_lossy().into_owned();
 
-    // Missing entity / target IDs return structured non-zero exit codes without panicking.
-    let bad_setup = chip_cli::run_from_args([
-        "chipcutter",
-        "setup",
-        "remove",
-        &proj_arg,
-        "--setup",
-        "nonexistent_setup_id",
-    ]);
-    assert!(!bad_setup.success());
-
-    let bad_op = chip_cli::run_from_args([
-        "chipcutter",
-        "op",
-        "inspect",
-        &proj_arg,
-        "--op",
-        "nonexistent_op_id",
-    ]);
-    assert!(!bad_op.success());
-
-    let bad_keepout = chip_cli::run_from_args([
-        "chipcutter",
-        "keepout",
-        "remove",
-        &proj_arg,
-        "--id",
-        "nonexistent_keepout_id",
-    ]);
-    assert!(!bad_keepout.success());
-
-    let bad_fixture = chip_cli::run_from_args([
-        "chipcutter",
-        "workholding",
-        "remove",
-        &proj_arg,
-        "--id",
-        "nonexistent_fixture_id",
-    ]);
-    assert!(!bad_fixture.success());
-
-    let bad_flag = chip_cli::run_from_args([
-        "chipcutter",
-        "verify-gcode",
-        &proj_arg,
-        "--units-fallback",
-        "furlongs",
-    ]);
-    assert!(!bad_flag.success());
+    for args in [
+        &[
+            "chipcutter",
+            "setup",
+            "remove",
+            proj_arg.as_str(),
+            "--setup",
+            "nonexistent_setup_id",
+        ][..],
+        &[
+            "chipcutter",
+            "op",
+            "inspect",
+            proj_arg.as_str(),
+            "--op",
+            "nonexistent_op_id",
+        ][..],
+        &[
+            "chipcutter",
+            "keepout",
+            "remove",
+            proj_arg.as_str(),
+            "--id",
+            "nonexistent_keepout_id",
+        ][..],
+        &[
+            "chipcutter",
+            "workholding",
+            "remove",
+            proj_arg.as_str(),
+            "--id",
+            "nonexistent_fixture_id",
+        ][..],
+        &[
+            "chipcutter",
+            "verify-gcode",
+            proj_arg.as_str(),
+            "--units-fallback",
+            "furlongs",
+        ][..],
+    ] {
+        assert!(!chip_cli::run_from_args(args.iter().copied()).success());
+    }
 }
