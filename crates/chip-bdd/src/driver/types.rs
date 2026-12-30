@@ -1008,3 +1008,10 @@ pub enum DriverProjectOpenOutcome {
     UnsupportedVersion { found: Option<u32>, message: String },
     OtherError(String),
 }
+
+/// Outcome of loading a project file on disk referencing a `builtin://sample/...` model URI.
+#[derive(Debug, Clone)]
+pub struct DriverBuiltinUriLoadOutcome {
+    pub rejected_error: Option<String>,
+    pub loaded_model_count: usize,
+}

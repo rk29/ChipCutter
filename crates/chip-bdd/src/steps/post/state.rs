@@ -8,7 +8,7 @@ use chip_post::{PostError, PostOutputFile, PostProfile, SwapAxisTarget};
 use chip_project::{ProjectValidationReport, TempExtractGuard};
 use chip_tools::Tool;
 
-use super::extended_controls::ExtendedPostState;
+use super::{dialects_and_datum::PostDialectsDatumState, extended_controls::ExtendedPostState};
 
 /// G-code post-processing and machine definition BDD state carried on [`crate::world::BddWorld`].
 #[derive(Default)]
@@ -74,6 +74,9 @@ pub struct PostState {
 
     // Extended Carvera, formatting controls, profile portability, & machine limit checks (p44-m3)
     pub extended: ExtendedPostState,
+
+    // Fixture datum/probe headers, arc center/linearization modes, & ReplaceX rotary wrap
+    pub dialects_datum: PostDialectsDatumState,
 }
 
 impl PostState {
@@ -132,6 +135,7 @@ impl PostState {
             thread_posted_split: self.thread_posted_split.clone(),
             thread_posted_native: self.thread_posted_native.clone(),
             extended: self.extended.clone_pure_snapshot()?,
+            dialects_datum: self.dialects_datum.clone(),
         })
     }
 }

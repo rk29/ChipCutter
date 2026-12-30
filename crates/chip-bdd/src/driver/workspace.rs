@@ -61,6 +61,52 @@ pub(crate) fn project_uses_multimodel_composition(project: &ProjectDocument) -> 
         || project.setups.iter().any(|s| !s.part_placements.is_empty())
 }
 
+/// Loads `model_id -> CadDocument` for multi-part validation when `project_dir` is either on disk
+/// or in-memory (combining `cad_doc`/`model_bytes` with `builtin://` URI models).
+pub(crate) fn resolve_part_cads_for_validation(
+    project: &ProjectDocument,
+    project_dir: Option<&Path>,
+    cad_doc: Option<&CadDocument>,
+    model_bytes: Option<(&str, &[u8])>,
+) -> Option<BTreeMap<String, CadDocument>> {
+    if !project_uses_multimodel_composition(project) {
+        return None;
+    }
+    if let Some(dir) = project_dir
+        && let Ok(cads) = chip_project::load_project_part_cads(project, Some(dir))
+    {
+        return Some(cads);
+    }
+    let primary_id = project.primary_part_model().map(|m| m.id.as_str());
+    let mut out = BTreeMap::new();
+    for entry in &project.models {
+        if !entry.role.is_part() {
+            continue;
+        }
+        if chip_project::is_builtin_asset_uri(&entry.path) {
+            let doc = chip_project::load_model_entry_cad_doc_from_project(None, entry).ok()?;
+            out.insert(entry.id.clone(), doc);
+        } else if primary_id == Some(entry.id.as_str())
+            && let Some(doc) = cad_doc
+        {
+            out.insert(entry.id.clone(), doc.clone());
+        } else if let Some((name, bytes)) = model_bytes
+            && (name == entry.path
+                || Path::new(&entry.path).file_name().and_then(|s| s.to_str()) == Some(name))
+        {
+            let mut doc =
+                chip_cad::load_model_bytes_cad_doc(&entry.path, bytes, entry.unit_override).ok()?;
+            if !entry.transform.is_identity() {
+                doc = doc.transformed(&entry.transform);
+            }
+            out.insert(entry.id.clone(), doc);
+        } else {
+            return None;
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 /// Parses every `ModelRole::Part` model in `project` whose `path` is present in `files` into a
 /// `model_id -> CadDocument` map (applying each `ModelEntry`'s `unit_override` and `transform`).
 pub(crate) fn load_part_cads_from_files(
@@ -70,6 +116,17 @@ pub(crate) fn load_part_cads_from_files(
     let mut out = BTreeMap::new();
     for entry in &project.models {
         if !entry.role.is_part() {
+            continue;
+        }
+        if chip_project::is_builtin_asset_uri(&entry.path) {
+            let doc =
+                chip_project::load_model_entry_cad_doc_from_project(None, entry).map_err(|e| {
+                    StepError::Execution(format!(
+                        "load built-in part '{}' ('{}'): {e}",
+                        entry.id, entry.path
+                    ))
+                })?;
+            out.insert(entry.id.clone(), doc);
             continue;
         }
         let bytes = files

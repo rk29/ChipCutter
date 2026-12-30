@@ -95,8 +95,12 @@ ALL_LIBRARY_CRATES_SET: frozenset[str] = frozenset(ALL_LIBRARY_CRATES)
 
 EXCLUDED_BINARY_WRAPPERS: tuple[str, ...] = (
     "crates/chip-cli/src/main.rs",
+    "crates/chip-cli/src/docgen/mod.rs",
+    "crates/chip-cli/src/docgen/render_html.rs",
+    "crates/chip-cli/src/docgen/render_md.rs",
     "crates/chip-gui/src/main.rs",
     "crates/chip-gui/src/linux_gsettings.rs",
+    "crates/chip-gui/src/app/self_test.rs",
 )
 EXCLUDED_BINARY_WRAPPERS_SET: frozenset[str] = frozenset(EXCLUDED_BINARY_WRAPPERS)
 EXCLUDED_PATH_DIRS: frozenset[str] = frozenset({"tests", "examples", "benches"})
@@ -237,8 +241,10 @@ def classify_source_path(
     Includes strictly `crates/<crate>/src/**/*.rs` for the 20 non-BDD workspace
     library crates (`core_18` + `samples_fixtures_2`), explicitly excluding
     `crates/chip-bdd/`, `tests/`, `examples/`, `benches/`, `build.rs`, binary-only
-    wrappers (`crates/chip-cli/src/main.rs`, `crates/chip-gui/src/main.rs`,
-    `crates/chip-gui/src/linux_gsettings.rs`), Cargo registry paths, and stdlib.
+    wrappers and non-runtime harnesses (`crates/chip-cli/src/main.rs`,
+    `crates/chip-cli/src/docgen/{mod,render_html,render_md}.rs`,
+    `crates/chip-gui/src/main.rs`, `crates/chip-gui/src/linux_gsettings.rs`,
+    `crates/chip-gui/src/app/self_test.rs`), Cargo registry paths, and stdlib.
     """
     rel = _normalize_repo_relative_path(filename, repo_root)
     if rel is None:

@@ -15,9 +15,9 @@ use chip_sketch::{
 
 use crate::{
     driver::{
-        BddDriver, DriverBundleErrorKind, DriverExtendedMeasurements, DriverLoadedSample,
-        DriverSimSetupRequest, DriverTimelineScrubReport, DriverUnsafeBundleError,
-        TempWorkspacePool,
+        BddDriver, DriverBuiltinUriLoadOutcome, DriverBundleErrorKind, DriverExtendedMeasurements,
+        DriverLoadedSample, DriverSimSetupRequest, DriverTimelineScrubReport,
+        DriverUnsafeBundleError, TempWorkspacePool,
         cli::{
             CliDriver, cli_error_text, reload_project, require_model_bytes, run_cli, run_cli_json,
             run_cli_ok,
@@ -531,6 +531,118 @@ impl CliDriver {
         }
         *project = reloaded;
         Ok(Ok(strokes))
+    }
+
+    pub(super) fn load_builtin_sample_by_slug_impl(
+        &mut self,
+        slug: &str,
+        empty_project: bool,
+    ) -> Result<Result<DriverLoadedSample, String>, StepError> {
+        let dir = self.alloc_workspace("bdd_cli_sample_slug")?;
+        let resolved_spec = chip_demos::SampleCatalog::find_by_slug(slug).map(SampleId::spec);
+        let default_fname = resolved_spec.map_or("sample.step", |s| s.default_filename);
+        let asset_path = dir.join(default_fname);
+        let proj_path = dir.join("sample.chip.toml");
+        let asset_arg = asset_path.to_string_lossy().into_owned();
+        let proj_arg = proj_path.to_string_lossy().into_owned();
+
+        let mut args = vec![
+            "generate-sample-step",
+            &asset_arg,
+            "--tutorial",
+            slug,
+            "--project-out",
+            &proj_arg,
+        ];
+        if empty_project {
+            args.push("--empty-project");
+        }
+        let out = run_cli(&args);
+        if !out.success() {
+            return Ok(Err(cli_error_text(&out)));
+        }
+
+        let spec = resolved_spec.ok_or_else(|| {
+            StepError::Execution(format!("CLI accepted unrecognized sample slug '{slug}'"))
+        })?;
+        let project = reload_project(&proj_path, "CLI generated sample by slug")?;
+        let mut extra_model_files = BTreeMap::new();
+        let mut model_bytes = None;
+        let mut cad_doc = CadDocument::empty();
+
+        for m in &project.models {
+            if chip_project::is_builtin_asset_uri(&m.path) {
+                continue;
+            }
+            let resolved = dir.join(&m.path);
+            if resolved.is_file() {
+                let bytes = std::fs::read(&resolved).map_err(|e| {
+                    StepError::Execution(format!(
+                        "read generated sample model '{}': {e}",
+                        resolved.display()
+                    ))
+                })?;
+                extra_model_files.insert(m.path.clone(), bytes.clone());
+                if m.role.is_part()
+                    && model_bytes.is_none()
+                    && (spec.asset_kind == SampleAssetKind::Step || spec.asset_kind.is_3d_mesh())
+                {
+                    let mut doc = load_model_bytes_cad_doc(&m.path, &bytes, m.unit_override)
+                        .map_err(|e| {
+                            StepError::Execution(format!(
+                                "load sample '{}' CAD '{}': {e}",
+                                spec.canonical_slug, m.path
+                            ))
+                        })?;
+                    if !m.transform.is_identity() {
+                        doc = doc.transformed(&m.transform);
+                    }
+                    cad_doc = doc;
+                    model_bytes = Some((m.path.clone(), bytes));
+                }
+            }
+        }
+
+        Ok(Ok(DriverLoadedSample {
+            project,
+            cad_doc,
+            project_dir: Some(dir),
+            model_bytes,
+            extra_model_files,
+        }))
+    }
+
+    pub(super) fn probe_builtin_uri_project_load_impl(
+        &mut self,
+        path: &Path,
+    ) -> Result<DriverBuiltinUriLoadOutcome, StepError> {
+        let path_arg = path.to_string_lossy();
+        let val_out = run_cli(&["validate", &path_arg, "--json"]);
+        let mut rejected_error = serde_json::from_str::<serde_json::Value>(&val_out.stdout)
+            .ok()
+            .and_then(|v| {
+                v.get("diagnostics")?
+                    .as_array()?
+                    .iter()
+                    .find(|d| {
+                        d.get("severity")
+                            .and_then(|s| s.as_str())
+                            .is_some_and(|s| s.eq_ignore_ascii_case("error"))
+                    })
+                    .and_then(|d| d.get("message").and_then(|m| m.as_str()))
+                    .map(str::to_string)
+            });
+
+        let cad_out = run_cli(&["cad", "inspect", &path_arg, "--json"]);
+        let loaded_model_count = usize::from(cad_out.success());
+        if rejected_error.is_none() && !cad_out.success() {
+            rejected_error = Some(cli_error_text(&cad_out));
+        }
+
+        Ok(DriverBuiltinUriLoadOutcome {
+            rejected_error,
+            loaded_model_count,
+        })
     }
 
     pub(super) fn load_builtin_sample_impl(

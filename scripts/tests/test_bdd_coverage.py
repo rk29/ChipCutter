@@ -122,7 +122,7 @@ def _build_synthetic_four_profile_exports(
          total=6, ip=2, cli=3, gui=3, combined=5
          only_ip=1, only_cli=1, only_gui=1, shared_2=1 (0+0+1), shared_all_3=1, uncovered=1
 
-    2. `crates/chip-gui/src/app/self_test.rs` (group: core — verifies `self_test.rs` is NOT excluded!)
+    2. `crates/chip-gui/src/app/status_bar.rs` (group: core — genuine runtime GUI module)
        3 executable lines (lines 10..12):
          - line 10: GUI only -> only_gui
          - line 11: GUI only -> only_gui
@@ -147,8 +147,12 @@ def _build_synthetic_four_profile_exports(
        - `<repo>/crates/chip-cam/benches/perf.rs`
        - `<repo>/crates/chip-cam/build.rs`
        - `<repo>/crates/chip-cli/src/main.rs`
+       - `<repo>/crates/chip-cli/src/docgen/mod.rs`
+       - `<repo>/crates/chip-cli/src/docgen/render_html.rs`
+       - `<repo>/crates/chip-cli/src/docgen/render_md.rs`
        - `<repo>/crates/chip-gui/src/main.rs`
        - `<repo>/crates/chip-gui/src/linux_gsettings.rs`
+       - `<repo>/crates/chip-gui/src/app/self_test.rs`
        - `/opt/cargo/registry/src/index.crates.io/glam-0.29/src/vec3.rs`
        - `/rustc/abc123/library/core/src/option.rs`
     """
@@ -235,8 +239,12 @@ def _build_synthetic_four_profile_exports(
         f"{root}/crates/chip-cam/benches/perf.rs",
         f"{root}/crates/chip-cam/build.rs",
         f"{root}/crates/chip-cli/src/main.rs",
+        f"{root}/crates/chip-cli/src/docgen/mod.rs",
+        f"{root}/crates/chip-cli/src/docgen/render_html.rs",
+        f"{root}/crates/chip-cli/src/docgen/render_md.rs",
         f"{root}/crates/chip-gui/src/main.rs",
         f"{root}/crates/chip-gui/src/linux_gsettings.rs",
+        f"{root}/crates/chip-gui/src/app/self_test.rs",
         "/opt/cargo/registry/src/index.crates.io/glam-0.29/src/vec3.rs",
         "/rustc/abc123/library/core/src/option.rs",
     ]
@@ -251,7 +259,7 @@ def _build_synthetic_four_profile_exports(
                 extra_skipped_branches=skipped_branch,
             ),
             _make_file_entry(
-                f"{root}/crates/chip-gui/src/app/self_test.rs",
+                f"{root}/crates/chip-gui/src/app/status_bar.rs",
                 gui_lines[prof],
                 gui_branches[prof],
             ),
@@ -310,7 +318,7 @@ def _build_synthetic_five_profile_exports(
        - line 3: uncovered
        - b0 (line 1, kind=4): T={MCP}, F=none -> unique_by_backend["mcp"] += 1
 
-    3. `crates/chip-gui/src/app/self_test.rs` (group: core) — 3 lines, 2 branch arms:
+    3. `crates/chip-gui/src/app/status_bar.rs` (group: core) — 3 lines, 2 branch arms:
        - lines 10, 11: GUI only -> unique_by_backend["gui"] += 2
        - line 12: uncovered
        - b0 (line 10, kind=4): T={GUI}, F=none -> unique_by_backend["gui"] += 1
@@ -426,8 +434,12 @@ def _build_synthetic_five_profile_exports(
         f"{root}/crates/chip-bdd/src/runner.rs",
         f"{root}/crates/chip-cam/tests/integration.rs",
         f"{root}/crates/chip-cli/src/main.rs",
+        f"{root}/crates/chip-cli/src/docgen/mod.rs",
+        f"{root}/crates/chip-cli/src/docgen/render_html.rs",
+        f"{root}/crates/chip-cli/src/docgen/render_md.rs",
         f"{root}/crates/chip-gui/src/main.rs",
         f"{root}/crates/chip-gui/src/linux_gsettings.rs",
+        f"{root}/crates/chip-gui/src/app/self_test.rs",
     ]
 
     exports: dict[str, dict[str, Any]] = {}
@@ -445,7 +457,7 @@ def _build_synthetic_five_profile_exports(
                 mcp_branches[prof],
             ),
             _make_file_entry(
-                f"{root}/crates/chip-gui/src/app/self_test.rs",
+                f"{root}/crates/chip-gui/src/app/status_bar.rs",
                 gui_lines[prof],
                 gui_branches[prof],
             ),
@@ -572,8 +584,12 @@ class TestPathFilteringAndCrateClassification(unittest.TestCase):
             ("chip-cam", "crates/chip-cam/src/ops.rs"),
         )
         self.assertEqual(
-            bc.classify_source_path("crates/chip-gui/src/app/self_test.rs", repo),
-            ("chip-gui", "crates/chip-gui/src/app/self_test.rs"),
+            bc.classify_source_path("crates/chip-gui/src/app/status_bar.rs", repo),
+            ("chip-gui", "crates/chip-gui/src/app/status_bar.rs"),
+        )
+        self.assertEqual(
+            bc.classify_source_path("crates/chip-cli/src/commands/validate.rs", repo),
+            ("chip-cli", "crates/chip-cli/src/commands/validate.rs"),
         )
         self.assertEqual(
             bc.classify_source_path("crates/chip-demos/src/lib.rs", repo),
@@ -594,8 +610,12 @@ class TestPathFilteringAndCrateClassification(unittest.TestCase):
             "/workspace/ChipCutter/crates/chip-cam/benches/bench.rs",
             "/workspace/ChipCutter/crates/chip-cam/build.rs",
             "/workspace/ChipCutter/crates/chip-cli/src/main.rs",
+            "/workspace/ChipCutter/crates/chip-cli/src/docgen/mod.rs",
+            "/workspace/ChipCutter/crates/chip-cli/src/docgen/render_html.rs",
+            "/workspace/ChipCutter/crates/chip-cli/src/docgen/render_md.rs",
             "/workspace/ChipCutter/crates/chip-gui/src/main.rs",
             "/workspace/ChipCutter/crates/chip-gui/src/linux_gsettings.rs",
+            "/workspace/ChipCutter/crates/chip-gui/src/app/self_test.rs",
             "/opt/cargo/registry/src/index/glam/src/lib.rs",
             "/rustc/abcdef/library/std/src/vec.rs",
             "/other/repo/crates/chip-cam/src/lib.rs",
@@ -1347,6 +1367,10 @@ class TestBddReportParsingMarkdownAndCli(unittest.TestCase):
             self.assertIn("`chip-mcp`", md_text)
             self.assertIn("`chip-demos`", md_text)
             self.assertIn("`crates/chip-cli/src/main.rs`", md_text)
+            self.assertIn("`crates/chip-cli/src/docgen/mod.rs`", md_text)
+            self.assertIn("`crates/chip-cli/src/docgen/render_html.rs`", md_text)
+            self.assertIn("`crates/chip-cli/src/docgen/render_md.rs`", md_text)
+            self.assertIn("`crates/chip-gui/src/app/self_test.rs`", md_text)
 
             for check_argv in (
                 ["--check-ledger", str(ledger_path)],

@@ -69,6 +69,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<CurvedStepKind>();
     reg.register_param::<ReloadWarningChange>();
     reg.register_param::<FeaturedStepTransformKind>();
+    reg.register_param::<ExtendedGallerySample>();
+    reg.register_param::<BuiltinUriFault>();
+    reg.register_param::<PostArcEmissionMode>();
 }
 
 define_step_param! {
@@ -612,5 +615,32 @@ define_step_param! {
         FitAxisScale => "fit-axis-scale",
         NonUniformScale => "non-uniform-scale",
         YzMirror => "yz-mirror",
+    }
+
+    /// Extended Welcome Gallery built-in sample project exercised for validation and toolpath generation.
+    pub enum ExtendedGallerySample {
+        SheetNestingSharedTabs => "sheet-nesting-shared-tabs",
+        MirroredPairBrackets => "mirrored-pair-brackets",
+        BatchRectangularArray => "batch-rectangular-array",
+        PolarRadialArray => "polar-radial-array",
+        VerticalWallBarRounding => "vertical-wall-bar-rounding",
+        StlPrismatic25d => "stl-prismatic-25d",
+        MultiFeatureBracketTilted => "multi-feature-bracket-tilted",
+    }
+
+    /// Malformed, traversal, multi-segment, or unregistered `builtin://sample/...` URI security fault.
+    pub enum BuiltinUriFault {
+        Malformed => "malformed-builtin-uri",
+        PathTraversal => "path-traversal-builtin-uri",
+        MultiSlash => "multi-slash-builtin-uri",
+        UnregisteredSample => "unregistered-builtin-sample-uri",
+    }
+
+    /// Post-processor circular and helical arc emission mode.
+    pub enum PostArcEmissionMode {
+        AbsoluteIjkG901 => "absolute-ijk-g90-1",
+        RadiusRFormat => "radius-r-format",
+        LinearizedChordsNoArcs => "linearized-chords-no-arcs",
+        PlanarArcsNoHelix => "planar-arcs-no-helix",
     }
 }

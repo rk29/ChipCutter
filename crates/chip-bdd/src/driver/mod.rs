@@ -84,7 +84,7 @@ pub use types::*;
 
 pub(crate) use workspace::{
     TempWorkspacePool, load_fixture_cads_from_files, load_part_cads_from_files,
-    project_uses_multimodel_composition,
+    project_uses_multimodel_composition, resolve_part_cads_for_validation,
 };
 
 /// Domain-action driver interface separating Gherkin step logic from the UI surface under test.
@@ -721,6 +721,21 @@ pub trait BddDriver {
     /// Materializes and opens a built-in catalog sample or tutorial through this driver surface.
     fn load_builtin_sample(&mut self, sample_id: SampleId)
     -> Result<DriverLoadedSample, StepError>;
+
+    /// Opens a built-in catalog sample by canonical or alias slug (optionally in empty starter
+    /// mode), returning `Ok(Err(msg))` when the slug is unrecognized.
+    fn load_builtin_sample_by_slug(
+        &mut self,
+        slug: &str,
+        empty_project: bool,
+    ) -> Result<Result<DriverLoadedSample, String>, StepError>;
+
+    /// Attempts to open and load geometry for a project file on disk referencing a `builtin://`
+    /// model URI, capturing any rejection error and resulting loaded model count.
+    fn probe_builtin_uri_project_load(
+        &mut self,
+        path: &Path,
+    ) -> Result<DriverBuiltinUriLoadOutcome, StepError>;
 
     /// Measures a B-Rep edge length, cylindrical bore-to-planar-face clearance, and a snapped
     /// mesh-hit point pair on `cad_doc`.

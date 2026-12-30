@@ -38,6 +38,7 @@ pub mod project;
 pub mod project_bundles_and_imports;
 pub mod project_coverage;
 pub mod project_dispatch_cache;
+pub mod project_sample_extensions;
 pub mod project_showcase_samples;
 pub mod project_tools_sketch_command_parity;
 pub mod setup_op_lifecycle_parity;
@@ -82,6 +83,7 @@ pub fn build_default_registry() -> StepRegistry {
     project_coverage::register(&mut reg);
     project_dispatch_cache::register(&mut reg);
     project_bundles_and_imports::register(&mut reg);
+    project_sample_extensions::register(&mut reg);
     project_showcase_samples::register(&mut reg);
     gui::register(&mut reg);
     global_tools_derived_presets::register(&mut reg);

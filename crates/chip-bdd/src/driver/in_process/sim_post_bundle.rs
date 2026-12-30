@@ -12,10 +12,10 @@ use chip_post::PostOutputFile;
 use chip_project::{
     AllSetupsSimRequest, BundleError, ProjectDocument, ProjectIoError, ProjectSession,
     ProjectValidationReport, SetupPostRequest, SetupSimRequest, export_chipz_bundle,
-    load_project_part_cads, post_process_project_setup, resolve_setup_kinematics,
-    simulate_all_setups, simulate_project_setup, simulate_project_setup_with_parts,
-    unpack_chipz_bundle, validate_project, validate_project_with_machine,
-    validate_project_with_machine_and_parts, validate_project_with_parts,
+    post_process_project_setup, resolve_setup_kinematics, simulate_all_setups,
+    simulate_project_setup, simulate_project_setup_with_parts, unpack_chipz_bundle,
+    validate_project, validate_project_with_machine, validate_project_with_machine_and_parts,
+    validate_project_with_parts,
 };
 use chip_sim::{
     SetupSimulationResult, SimComputeBackendChoice, SimEngineKind, SimMeshOptions, SimResolution,
@@ -37,21 +37,23 @@ impl InProcessDriver {
         project: &ProjectDocument,
         project_dir: Option<&Path>,
         cad_doc: Option<&CadDocument>,
-        _model_bytes: Option<(&str, &[u8])>,
+        model_bytes: Option<(&str, &[u8])>,
         machine_override: Option<&MachineDefinition>,
     ) -> Result<ProjectValidationReport, StepError> {
-        if crate::driver::project_uses_multimodel_composition(project)
-            && let Some(dir) = project_dir
-            && let Ok(part_cads) = load_project_part_cads(project, Some(dir))
-        {
+        if let Some(part_cads) = crate::driver::resolve_part_cads_for_validation(
+            project,
+            project_dir,
+            cad_doc,
+            model_bytes,
+        ) {
             return Ok(match machine_override {
                 Some(m) => validate_project_with_machine_and_parts(
                     project,
-                    Some(dir),
+                    project_dir,
                     Some(&part_cads),
                     Some(m),
                 ),
-                None => validate_project_with_parts(project, Some(dir), Some(&part_cads)),
+                None => validate_project_with_parts(project, project_dir, Some(&part_cads)),
             });
         }
         Ok(match machine_override {

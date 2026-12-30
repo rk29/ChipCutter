@@ -135,6 +135,11 @@ pub(crate) fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), Step
         .custom_post_profile
         .as_ref()
         .or(world.cross_surface_parity.inch_post_profile.as_ref())
+        .or(world
+            .post_state
+            .dialects_datum
+            .custom_dialect_profile
+            .as_ref())
     {
         custom.clone()
     } else {

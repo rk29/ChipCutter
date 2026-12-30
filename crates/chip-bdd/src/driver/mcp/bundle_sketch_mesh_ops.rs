@@ -16,9 +16,9 @@ use serde_json::json;
 
 use crate::{
     driver::{
-        BddDriver, DriverBundleErrorKind, DriverExtendedMeasurements, DriverLoadedSample,
-        DriverSimSetupRequest, DriverTimelineScrubReport, DriverUnsafeBundleError,
-        TempWorkspacePool,
+        BddDriver, DriverBuiltinUriLoadOutcome, DriverBundleErrorKind, DriverExtendedMeasurements,
+        DriverLoadedSample, DriverSimSetupRequest, DriverTimelineScrubReport,
+        DriverUnsafeBundleError, TempWorkspacePool,
         in_process::{
             InProcessDriver,
             bundle_sketch_mesh_ops::{
@@ -286,6 +286,100 @@ impl McpDriver {
         }
         *project = reloaded;
         Ok(Ok(strokes))
+    }
+
+    pub(super) fn load_builtin_sample_by_slug_impl(
+        &mut self,
+        slug: &str,
+        empty_project: bool,
+    ) -> Result<Result<DriverLoadedSample, String>, StepError> {
+        let cfg_dir = self.alloc_config_dir("bdd_mcp_sample_slug")?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
+        let (is_err, payload) = session.call_tool(
+            "samples_manage",
+            json!({ "action": "load", "slug": slug, "empty_project": empty_project }),
+        )?;
+        if is_err {
+            return Ok(Err(error_payload_text(&payload)));
+        }
+        let sample_id = chip_demos::SampleCatalog::find_by_slug(slug).ok_or_else(|| {
+            StepError::Execution(format!("MCP accepted unrecognized sample slug '{slug}'"))
+        })?;
+        let spec = sample_id.spec();
+        let project = session.read_project_manifest()?;
+
+        let mut extra_model_files = BTreeMap::new();
+        let mut model_bytes = None;
+        let mut cad_doc = CadDocument::empty();
+
+        if let Ok(Some(raw)) = sample_id.generate_asset_bytes() {
+            let fname = project
+                .primary_part_model()
+                .map_or_else(|| spec.default_filename.to_string(), |m| m.path.clone());
+            if !chip_project::is_builtin_asset_uri(&fname) {
+                extra_model_files.insert(fname.clone(), raw.clone());
+            }
+            if spec.asset_kind == SampleAssetKind::Step || spec.asset_kind.is_3d_mesh() {
+                let mut doc =
+                    load_model_bytes_cad_doc(spec.default_filename, &raw, None).map_err(|e| {
+                        StepError::Execution(format!(
+                            "load MCP sample '{}' CAD: {e}",
+                            spec.canonical_slug
+                        ))
+                    })?;
+                if let Some(m) = project.primary_part_model()
+                    && !m.transform.is_identity()
+                {
+                    doc = doc.transformed(&m.transform);
+                }
+                cad_doc = doc;
+                model_bytes = Some((fname, raw));
+            }
+        }
+        if let Ok(fixtures) = sample_id.generate_fixture_assets() {
+            for (_id, fname, bytes) in fixtures {
+                extra_model_files.insert(fname, bytes);
+            }
+        }
+
+        Ok(Ok(DriverLoadedSample {
+            project,
+            cad_doc,
+            project_dir: None,
+            model_bytes,
+            extra_model_files,
+        }))
+    }
+
+    pub(super) fn probe_builtin_uri_project_load_impl(
+        &mut self,
+        path: &Path,
+    ) -> Result<DriverBuiltinUriLoadOutcome, StepError> {
+        let cfg_dir = self.alloc_config_dir("bdd_mcp_builtin_uri")?;
+        let mut session = McpSession::start(None, Some(cfg_dir))?;
+        let (is_err, payload) = session.call_tool(
+            "project_open",
+            json!({ "path": path.display().to_string() }),
+        )?;
+        if is_err {
+            return Ok(DriverBuiltinUriLoadOutcome {
+                rejected_error: Some(error_payload_text(&payload)),
+                loaded_model_count: 0,
+            });
+        }
+        let rejected_error = payload
+            .get("cad_load_warning")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let (cad_err, cad_payload) = session.call_tool("cad_inspect", json!({}))?;
+        let has_geometry = !cad_err
+            && (cad_payload["face_count"].as_u64().unwrap_or(0) > 0
+                || cad_payload["mesh_count"].as_u64().unwrap_or(0) > 0);
+        let loaded_model_count = usize::from(has_geometry);
+        Ok(DriverBuiltinUriLoadOutcome {
+            rejected_error,
+            loaded_model_count,
+        })
     }
 
     pub(super) fn load_builtin_sample_impl(

@@ -29,13 +29,15 @@ impl GuiDriver {
         project: &ProjectDocument,
         project_dir: Option<&Path>,
         cad_doc: Option<&CadDocument>,
-        _model_bytes: Option<(&str, &[u8])>,
+        model_bytes: Option<(&str, &[u8])>,
         machine_override: Option<&MachineDefinition>,
     ) -> Result<ProjectValidationReport, StepError> {
-        if crate::driver::project_uses_multimodel_composition(project)
-            && let Some(dir) = project_dir
-            && let Ok(part_cads) = chip_project::load_project_part_cads(project, Some(dir))
-        {
+        if let Some(part_cads) = crate::driver::resolve_part_cads_for_validation(
+            project,
+            project_dir,
+            cad_doc,
+            model_bytes,
+        ) {
             self.app.install_headless_multimodel_scene(
                 project.clone(),
                 part_cads,
@@ -43,7 +45,7 @@ impl GuiDriver {
                 ToolpathCache::new(16),
                 0,
             );
-            self.app.set_project_dir_headless(Some(dir));
+            self.app.set_project_dir_headless(project_dir);
         } else if let Some(doc) = cad_doc {
             self.install_scene_for_driver(project, doc, 1, &ToolpathCache::new(16), 0);
             self.app.set_project_dir_headless(project_dir);

@@ -97,6 +97,9 @@ pub struct ProjectState {
     // Background dispatch, selective cache reuse, validation faults, backplot bindings & pure-2D (`p45-m3`)
     pub p45_m3: super::project_dispatch_cache::ProjectDispatchCacheP45State,
     pub p45_m3_extra: super::project_coverage::ProjectCoverageP45State,
+
+    // Extended Welcome Gallery samples, starter mode, aliases, & `builtin://` URI security
+    pub sample_ext: super::project_sample_extensions::SampleExtensionsState,
 }
 
 impl ProjectState {
@@ -142,6 +145,7 @@ impl ProjectState {
             p44_m4: self.p44_m4.clone_pure_snapshot()?,
             p45_m3: self.p45_m3.clone(),
             p45_m3_extra: self.p45_m3_extra.clone(),
+            sample_ext: self.sample_ext.clone_pure_snapshot()?,
         })
     }
 }

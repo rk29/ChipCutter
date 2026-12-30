@@ -24,9 +24,9 @@ use chip_tools::{default_starter_tool_library, starter_undercut_tools};
 
 use crate::{
     driver::{
-        DriverBundleErrorKind, DriverExtendedMeasurements, DriverLoadedSample,
-        DriverSimSetupRequest, DriverTimelineScrubReport, DriverTimelineScrubSample,
-        DriverUnsafeBundleError, in_process::InProcessDriver,
+        DriverBuiltinUriLoadOutcome, DriverBundleErrorKind, DriverExtendedMeasurements,
+        DriverLoadedSample, DriverSimSetupRequest, DriverTimelineScrubReport,
+        DriverTimelineScrubSample, DriverUnsafeBundleError, in_process::InProcessDriver,
     },
     registry::StepError,
 };
@@ -348,6 +348,55 @@ impl InProcessDriver {
         &mut self,
         sample_id: SampleId,
     ) -> Result<DriverLoadedSample, StepError> {
+        self.load_builtin_sample_inner(sample_id, false)
+    }
+
+    pub(super) fn load_builtin_sample_by_slug_impl(
+        &mut self,
+        slug: &str,
+        empty_project: bool,
+    ) -> Result<Result<DriverLoadedSample, String>, StepError> {
+        let sample_id = match SampleId::from_cli_slug(slug) {
+            Ok(id) => id,
+            Err(err) => return Ok(Err(err)),
+        };
+        self.load_builtin_sample_inner(sample_id, empty_project)
+            .map(Ok)
+    }
+
+    pub(super) fn probe_builtin_uri_project_load_impl(
+        &mut self,
+        path: &Path,
+    ) -> Result<DriverBuiltinUriLoadOutcome, StepError> {
+        let project = ProjectDocument::load_from_path(path).map_err(|e| {
+            StepError::Execution(format!(
+                "load builtin-URI project '{}': {e}",
+                path.display()
+            ))
+        })?;
+        let mut rejected_error = None;
+        let mut loaded_model_count = 0usize;
+        for m in &project.models {
+            match chip_project::load_model_entry_cad_doc_from_project(path.parent(), m) {
+                Ok(_) => loaded_model_count += 1,
+                Err(err) => {
+                    if rejected_error.is_none() {
+                        rejected_error = Some(err);
+                    }
+                }
+            }
+        }
+        Ok(DriverBuiltinUriLoadOutcome {
+            rejected_error,
+            loaded_model_count,
+        })
+    }
+
+    fn load_builtin_sample_inner(
+        &mut self,
+        sample_id: SampleId,
+        empty_project: bool,
+    ) -> Result<DriverLoadedSample, StepError> {
         let spec = sample_id.spec();
         let mut available_tools = default_starter_tool_library().tools;
         for t in starter_undercut_tools() {
@@ -390,7 +439,7 @@ impl InProcessDriver {
                 asset_path,
                 sha256_hex: &sha,
                 available_tools: &available_tools,
-                empty_project: false,
+                empty_project,
             })
             .map_err(|e| {
                 StepError::Execution(format!(

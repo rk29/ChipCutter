@@ -14,9 +14,10 @@ use chip_sketch::{SketchEntityEntry, SketchTextSpec};
 
 use crate::{
     driver::{
-        DriverBundleErrorKind, DriverExtendedMeasurements, DriverLoadedSample,
-        DriverSimSetupRequest, DriverTimelineScrubReport, DriverUnsafeBundleError,
-        gui::{GuiDriver, GuiWorkerPermit},
+        DriverBuiltinUriLoadOutcome, DriverBundleErrorKind, DriverExtendedMeasurements,
+        DriverLoadedSample, DriverSimSetupRequest, DriverTimelineScrubReport,
+        DriverUnsafeBundleError,
+        gui::{GuiDriver, GuiWorkerPermit, HEADLESS_GUI_TIMEOUT},
         in_process::bundle_sketch_mesh_ops::scrub_sim_result_checkpoints,
     },
     registry::StepError,
@@ -125,6 +126,80 @@ impl GuiDriver {
                 Ok(Ok(strokes))
             }
             Err(err) => Ok(Err(err)),
+        }
+    }
+
+    pub(super) fn load_builtin_sample_by_slug_impl(
+        &mut self,
+        slug: &str,
+        empty_project: bool,
+    ) -> Result<Result<DriverLoadedSample, String>, StepError> {
+        let sample_id = match SampleId::from_cli_slug(slug) {
+            Ok(id) => id,
+            Err(err) => return Ok(Err(err)),
+        };
+        if !empty_project {
+            return self.load_builtin_sample_impl(sample_id).map(Ok);
+        }
+        let _permit = GuiWorkerPermit::acquire();
+        self.app
+            .spawn_catalog_sample_load_headless(sample_id, false, &self.ctx);
+        if !self
+            .app
+            .wait_for_model_load_settled(&self.ctx, HEADLESS_GUI_TIMEOUT)
+        {
+            return Err(StepError::Execution(format!(
+                "GUI empty starter sample '{}' timed out while loading",
+                sample_id.spec().canonical_slug
+            )));
+        }
+        if let Some(err) = self.app.last_load_error() {
+            return Ok(Err(err.to_string()));
+        }
+        let project = self.app.project().clone();
+        let cad_doc = self
+            .app
+            .effective_cad_doc_and_rev()
+            .map(|(doc, _)| doc.clone())
+            .unwrap_or_else(CadDocument::empty);
+        let mut extra_model_files = BTreeMap::new();
+        let mut model_bytes = None;
+        if let Ok(Some(raw)) = sample_id.generate_asset_bytes() {
+            let fname = sample_id.spec().default_filename.to_string();
+            extra_model_files.insert(fname.clone(), raw.clone());
+            model_bytes = Some((fname, raw));
+        }
+        Ok(Ok(DriverLoadedSample {
+            project,
+            cad_doc,
+            project_dir: None,
+            model_bytes,
+            extra_model_files,
+        }))
+    }
+
+    pub(super) fn probe_builtin_uri_project_load_impl(
+        &mut self,
+        path: &Path,
+    ) -> Result<DriverBuiltinUriLoadOutcome, StepError> {
+        let _permit = GuiWorkerPermit::acquire();
+        match self.app.open_project_headless(path) {
+            Ok(_) => {
+                let rejected_error = self.app.last_load_error().map(str::to_string);
+                let loaded_model_count = usize::from(
+                    self.app
+                        .effective_cad_doc_and_rev()
+                        .is_some_and(|(doc, _)| doc.has_3d_geometry()),
+                );
+                Ok(DriverBuiltinUriLoadOutcome {
+                    rejected_error,
+                    loaded_model_count,
+                })
+            }
+            Err(err) => Ok(DriverBuiltinUriLoadOutcome {
+                rejected_error: Some(err.to_string()),
+                loaded_model_count: 0,
+            }),
         }
     }
 
