@@ -2,7 +2,7 @@
 //! Embedded Project Tool Library, 2D Sketches, Typography, Vector Import, Layer Transforms, and
 //! interactive Undo through live `ChipCutterApp` UI-panel & modal headless hooks.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 use chip_cad::CadDocument;
 use chip_math::ParamLength;
@@ -21,7 +21,6 @@ use crate::{
             build_custom_font_text_entry, build_p57_cutting_preset, build_p57_flat_endmill,
             build_planar_face_anchor, resolve_builtin_machine,
         },
-        load_part_cads_from_files,
         project_tools_sketch_commands_types::{
             P57ProjectPropertyFaultObs, P57ProjectPropsSnapshot, P57SketchFaultObs,
             P57ToolLibraryFaultObs, ProjectToolsSketchCommandOutcome,
@@ -33,53 +32,6 @@ use crate::{
 };
 
 impl GuiDriver {
-    fn ensure_p57_scene_installed(
-        &mut self,
-        project: &ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        cad_doc: Option<&CadDocument>,
-        cad_revision: u64,
-        cache: &ToolpathCache,
-    ) {
-        if self.dirty_live_gui_state {
-            return;
-        }
-        let part_cads = if !model_files.is_empty() {
-            load_part_cads_from_files(project, model_files).unwrap_or_default()
-        } else {
-            BTreeMap::new()
-        };
-        if part_cads.len() > 1 {
-            self.app.install_headless_multimodel_scene(
-                project.clone(),
-                part_cads,
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else if let Some(cad) = cad_doc {
-            self.app.install_headless_scene(
-                project.clone(),
-                Arc::new(cad.clone()),
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else if !part_cads.is_empty() {
-            self.app.install_headless_multimodel_scene(
-                project.clone(),
-                part_cads,
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else {
-            self.app
-                .install_headless_project_only(project.clone(), None, 0);
-        }
-        self.dirty_live_gui_state = true;
-    }
-
     pub(super) fn p57_execute_impl(
         &mut self,
         project: &mut ProjectDocument,
@@ -92,7 +44,7 @@ impl GuiDriver {
         if matches!(req, ProjectToolsSketchCommandRequest::Undo) {
             return self.p57_gui_undo(project);
         }
-        self.ensure_p57_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+        self.ensure_multimodel_scene_installed(project, model_files, cad_doc, cad_revision, cache);
         match req {
             ProjectToolsSketchCommandRequest::Undo => unreachable!(),
             ProjectToolsSketchCommandRequest::UpdateProjectProperties {

@@ -30,12 +30,7 @@ impl InProcessDriver {
 
         let mut results = Vec::with_capacity(calls.len());
         for (idx, (name, arguments)) in calls.iter().enumerate() {
-            let raw = json!({
-                "jsonrpc": "2.0",
-                "id": (idx as i64) + 1,
-                "method": "tools/call",
-                "params": { "name": name, "arguments": arguments }
-            })
+            let raw = json!({ "jsonrpc": "2.0", "id": (idx as i64) + 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } })
             .to_string();
             let chip_mcp::McpDispatchOutcome::Response(resp) = server.handle_raw_message(&raw)
             else {

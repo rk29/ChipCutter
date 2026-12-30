@@ -50,10 +50,6 @@ struct CliGenerateOpItem {
     status: String,
 }
 
-fn svec(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| (*s).to_string()).collect()
-}
-
 fn with_staged(
     model_files: &BTreeMap<String, Vec<u8>>,
     name: &str,
@@ -114,13 +110,8 @@ impl CliDriver {
                 })
             }
             ModelsPersistenceCommandRequest::RemoveModel { model_id } => {
-                let (_dir, proj_path) = self.write_project_and_models(
-                    "p58_cli_remove_model",
-                    project,
-                    None,
-                    Some(model_files),
-                )?;
-                let p = proj_path.to_string_lossy().to_string();
+                let (_dir, proj_path, p) =
+                    self.stage_project("p58_cli_remove_model", project, None, model_files)?;
                 let out = run_cli_ok(
                     &["project", "remove-model", &p, "--id", &model_id, "--json"],
                     "project remove-model",
@@ -139,13 +130,8 @@ impl CliDriver {
                 shift_x_mm,
                 shift_y_mm,
             } => {
-                let (_dir, proj_path) = self.write_project_and_models(
-                    "p58_cli_transform_model",
-                    project,
-                    None,
-                    Some(model_files),
-                )?;
-                let p = proj_path.to_string_lossy().to_string();
+                let (_dir, proj_path, p) =
+                    self.stage_project("p58_cli_transform_model", project, None, model_files)?;
                 let (sx, sy) = (format!("{shift_x_mm}"), format!("{shift_y_mm}"));
                 let _ = run_cli_ok(
                     &["transform-model", &p, "--move-x", &sx, "--move-y", &sy],
@@ -193,33 +179,18 @@ impl CliDriver {
                     |dir, p| match fault {
                         ModelReloadFault::DuplicateModelId => {
                             let aux = dir.join(&aux_file_name).to_string_lossy().to_string();
-                            svec(&[
-                                "project",
-                                "add-model",
-                                p,
-                                &aux,
-                                "--id",
-                                &existing_id,
-                                "--json",
-                            ])
+                            cli_args!("project" "add-model" p aux "--id" existing_id "--json")
                         }
-                        ModelReloadFault::UnknownModelId => svec(&[
-                            "project",
-                            "remove-model",
-                            p,
-                            "--id",
-                            "nonexistent_model_id_999",
-                            "--json",
-                        ]),
+                        ModelReloadFault::UnknownModelId => cli_args!("project" "remove-model" p "--id" "nonexistent_model_id_999" "--json"),
                         ModelReloadFault::NonFiniteModelTransform => {
-                            svec(&["transform-model", p, "--move-x", "NaN"])
+                            cli_args!["transform-model", p, "--move-x", "NaN"]
                         }
                         ModelReloadFault::ReloadNeedsRepickRejected => {
                             let bad = dir
                                 .join(&incompatible_step_name)
                                 .to_string_lossy()
                                 .to_string();
-                            svec(&["reload-step", p, "--step", &bad, "--json"])
+                            cli_args!["reload-step", p, "--step", &bad, "--json"]
                         }
                         ModelReloadFault::OutOfRangeModelIndex => unreachable!(),
                     },
@@ -342,60 +313,19 @@ impl CliDriver {
         let p = proj_path.to_string_lossy().to_string();
         let (diam, len) = (format!("{stock_diam_mm}"), format!("{stock_len_mm}"));
         let _ = run_cli_ok(
-            &[
-                "project",
-                "new",
-                &p,
-                "--name",
-                "Rotary Parity Job",
-                "--machine",
-                "carvera",
-                "--json",
-            ],
+            &cli_args!("project" "new" p "--name" "Rotary Parity Job" "--machine" "carvera" "--json"),
             "project new rotary",
         )?;
         let _ = run_cli_ok(
-            &[
-                "setup",
-                "set-stock",
-                &p,
-                "--mode",
-                "fixed-cylinder",
-                "--axis",
-                "x",
-                "--diameter",
-                &diam,
-                "--length",
-                &len,
-                "--axial-top-offset",
-                "0",
-                "--json",
-            ],
+            &cli_args!("setup" "set-stock" p "--mode" "fixed-cylinder" "--axis" "x" "--diameter" diam "--length" len "--axial-top-offset" "0" "--json"),
             "setup set-stock cylinder",
         )?;
         let _ = run_cli_ok(
-            &[
-                "setup",
-                "set-rotary",
-                &p,
-                "--mode",
-                "indexed",
-                "--axis",
-                "x",
-                "--json",
-            ],
+            &cli_args!("setup" "set-rotary" p "--mode" "indexed" "--axis" "x" "--json"),
             "setup set-rotary",
         )?;
         let _ = run_cli_ok(
-            &[
-                "project",
-                "set-properties",
-                &p,
-                "--machine",
-                "carvera",
-                "--sync-setups",
-                "--json",
-            ],
+            &cli_args!("project" "set-properties" p "--machine" "carvera" "--sync-setups" "--json"),
             "project set-properties sync-setups",
         )?;
         let loaded = reload_project(&proj_path, "load CLI rotary project")?;
@@ -420,22 +350,7 @@ impl CliDriver {
             format!("{box_z_mm}"),
         );
         let _ = run_cli_ok(
-            &[
-                "project",
-                "new",
-                &p,
-                "--name",
-                "Fixed Box Parity Job",
-                "--machine",
-                "milo-1.5",
-                "--stock-x",
-                &sx,
-                "--stock-y",
-                &sy,
-                "--stock-z",
-                &sz,
-                "--json",
-            ],
+            &cli_args!("project" "new" p "--name" "Fixed Box Parity Job" "--machine" "milo-1.5" "--stock-x" sx "--stock-y" sy "--stock-z" sz "--json"),
             "project new fixed-box",
         )?;
         let loaded = reload_project(&proj_path, "load CLI fixed-box project")?;
@@ -450,13 +365,8 @@ impl CliDriver {
         model_files: &BTreeMap<String, Vec<u8>>,
         target_op_id: &str,
     ) -> Result<ModelsPersistenceCommandOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "p58_cli_filtered_gen",
-            project,
-            None,
-            Some(model_files),
-        )?;
-        let p = proj_path.to_string_lossy().to_string();
+        let (_dir, proj_path, p) =
+            self.stage_project("p58_cli_filtered_gen", project, None, model_files)?;
         let out = run_cli_ok(
             &["generate", &p, "--op", target_op_id, "--json"],
             "generate --op",
@@ -515,25 +425,13 @@ impl CliDriver {
                     .alloc_workspace("p58_cli_fault_mach")?
                     .join("bad_mach.chip.toml");
                 let p = dest.to_string_lossy().to_string();
-                run_cli(&[
-                    "project",
-                    "new",
-                    &p,
-                    "--name",
-                    "Valid Job",
-                    "--machine",
-                    "nonexistent-machine-xyz-999",
-                    "--json",
-                ])
+                run_cli(
+                    &cli_args!("project" "new" p "--name" "Valid Job" "--machine" "nonexistent-machine-xyz-999" "--json"),
+                )
             }
             PersistenceGenFault::UnknownFilteredOpId => {
-                let (_dir, proj_path) = self.write_project_and_models(
-                    "p58_cli_fault_op",
-                    project,
-                    None,
-                    Some(model_files),
-                )?;
-                let p = proj_path.to_string_lossy().to_string();
+                let (_dir, _proj_path, p) =
+                    self.stage_project("p58_cli_fault_op", project, None, model_files)?;
                 run_cli(&["generate", &p, "--op", "op_does_not_exist_999", "--json"])
             }
         };

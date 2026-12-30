@@ -250,11 +250,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_fixture_plate", project, model_bytes, None)?;
         let added = session.call_tool_ok(
             "workholding_add",
-            json!({
-                "kind": "plate",
-                "setup": setup_id,
-                "plate_preset": plate_preset_mcp_arg(req.preset),
-            }),
+            json!({ "kind": "plate", "setup": setup_id, "plate_preset": plate_preset_mcp_arg(req.preset) }),
         )?;
         let plate_id = added["fixture_id"]
             .as_str()
@@ -264,13 +260,7 @@ impl McpDriver {
         let invalid_pin_rejected = if let Some(bad_grid) = req.invalid_pin_grid {
             let (is_err, _) = session.call_tool(
                 "workholding_add",
-                json!({
-                    "kind": "pin",
-                    "setup": setup_id,
-                    "fixture_id": plate_id,
-                    "grid": [bad_grid.col, bad_grid.row],
-                    "snap_to_nearest_valid": false,
-                }),
+                json!({ "kind": "pin", "setup": setup_id, "fixture_id": plate_id, "grid": [bad_grid.col, bad_grid.row], "snap_to_nearest_valid": false }),
             )?;
             is_err
         } else {
@@ -280,13 +270,7 @@ impl McpDriver {
         let invalid_clamp_rejected = if let Some(bad_grid) = req.invalid_clamp_grid {
             let (is_err, _) = session.call_tool(
                 "workholding_add",
-                json!({
-                    "kind": "plate_clamp",
-                    "setup": setup_id,
-                    "fixture_id": plate_id,
-                    "grid": [bad_grid.col, bad_grid.row],
-                    "snap_to_nearest_valid": false,
-                }),
+                json!({ "kind": "plate_clamp", "setup": setup_id, "fixture_id": plate_id, "grid": [bad_grid.col, bad_grid.row], "snap_to_nearest_valid": false }),
             )?;
             is_err
         } else {
@@ -368,10 +352,8 @@ impl McpDriver {
         let (_dir, _proj_path, mut session) =
             self.open_session_for_project("bdd_mcp_probed_wcs", project, model_bytes, None)?;
 
-        let mut args = json!({
-            "setup": setup_id,
-            "emit_probe_datum_macro": emit_probe_datum_macro,
-        });
+        let mut args =
+            json!({ "setup": setup_id, "emit_probe_datum_macro": emit_probe_datum_macro });
         if let Some((fixture_id, pin_id, z_datum)) = anchor_to_pin
             && let Some(obj) = args.as_object_mut()
         {
@@ -478,12 +460,7 @@ impl McpDriver {
         };
         let _ = session.call_tool_ok(
             "workholding_add",
-            json!({
-                "kind": "vise",
-                "setup": setup_id,
-                "vise_preset": preset_arg,
-                "jaw_mode": jaw_mode_arg,
-            }),
+            json!({ "kind": "vise", "setup": setup_id, "vise_preset": preset_arg, "jaw_mode": jaw_mode_arg }),
         )?;
         *project = session.read_project_manifest()?;
         project.setups[setup_idx]
@@ -668,46 +645,23 @@ fn add_standard_workholding_fixtures_mcp(
 ) -> Result<(), StepError> {
     let _ = session.call_tool_ok(
         "project_models",
-        json!({
-            "action": "add",
-            "model_id": fixture_model_id,
-            "path": fix_step_path.display().to_string(),
-            "role": "fixture",
-        }),
+        json!({ "action": "add", "model_id": fixture_model_id, "path": fix_step_path.display().to_string(), "role": "fixture" }),
     )?;
     let _ = session.call_tool_ok(
         "workholding_add",
-        json!({
-            "kind": "model",
-            "model_id": fixture_model_id,
-            "name": "Imported Tombstone",
-        }),
+        json!({ "kind": "model", "model_id": fixture_model_id, "name": "Imported Tombstone" }),
     )?;
     let _ = session.call_tool_ok(
         "workholding_add",
-        json!({
-            "kind": "vise",
-            "name": "Shop Vise",
-            "clamp_axis": "y",
-        }),
+        json!({ "kind": "vise", "name": "Shop Vise", "clamp_axis": "y" }),
     )?;
     let _ = session.call_tool_ok(
         "workholding_add",
-        json!({
-            "kind": "clamp",
-            "name": "Outer Toe Clamp",
-            "x_mm": clamp_xy.x,
-            "y_mm": clamp_xy.y,
-        }),
+        json!({ "kind": "clamp", "name": "Outer Toe Clamp", "x_mm": clamp_xy.x, "y_mm": clamp_xy.y }),
     )?;
     let _ = session.call_tool_ok(
         "workholding_add",
-        json!({
-            "kind": "spoilboard",
-            "name": "Sacrificial Spoilboard",
-            "thickness_mm": 18.0,
-            "allowed_overcut_mm": 0.5,
-        }),
+        json!({ "kind": "spoilboard", "name": "Sacrificial Spoilboard", "thickness_mm": 18.0, "allowed_overcut_mm": 0.5 }),
     )?;
     Ok(())
 }

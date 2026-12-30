@@ -37,17 +37,9 @@ impl CliDriver {
         authorized_op_name: &str,
     ) -> Result<DriverMcpSecurityRejectionOutcome, StepError> {
         let dir = self.alloc_workspace("cli_mcp_sec_rej")?;
-        let cli_no_tok = run_cli(&[
-            "mcp",
-            "--transport",
-            "http",
-            "--host",
-            "0.0.0.0",
-            "--port",
-            "0",
-            "--token",
-            "",
-        ]);
+        let cli_no_tok = run_cli(
+            &cli_args!("mcp" "--transport" "http" "--host" "0.0.0.0" "--port" "0" "--token" ""),
+        );
         probe_http_mcp_security_rejections(
             &dir,
             "CLI Security Project",

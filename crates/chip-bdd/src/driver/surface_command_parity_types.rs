@@ -76,50 +76,71 @@ pub struct MachineLibraryObs {
     pub drift_prompt_shown: bool,
 }
 
-/// Cross-driver command request dispatched through [`crate::driver::BddDriver::surface_command_parity_execute`].
+/// CLI-only command completeness request dispatched through
+/// [`crate::driver::BddDriver::cli_command_completeness_execute`].
 #[derive(Debug, Clone)]
-pub enum SurfaceCommandParityRequest {
-    // ── CLI Completeness ─────────────────────────────────────────────────────────────
-    CliWorkholding {
+pub enum CliCompletenessRequest {
+    Workholding {
         action: CliWorkholdingCompletenessAction,
     },
-    CliOpSetTabs {
+    OpSetTabs {
         tab_width_mm: f64,
     },
-    CliOpMaterializePreset,
-    CliKeepout {
+    OpMaterializePreset,
+    Keepout {
         action: CliKeepoutCompletenessAction,
     },
-    CliSketch {
+    Sketch {
         action: CliSketchCompletenessAction,
     },
-    CliProjectEditModel,
-    CliCompletenessFault {
+    ProjectEditModel,
+    CompletenessFault {
         fault: CliCompletenessFault,
     },
+}
 
-    // ── MCP Parity ───────────────────────────────────────────────────────────────────
-    McpUpdateViseClearance {
-        new_clearance_mm: f64,
+/// MCP-only automation parity request dispatched through
+/// [`crate::driver::BddDriver::mcp_automation_parity_execute`].
+#[derive(Debug, Clone)]
+pub enum McpParityRequest {
+    UpdateViseClearance { new_clearance_mm: f64 },
+    AttachImportedFixtureDefaultClearance,
+    BuildCarryoverWithCustomPost,
+    AdvisorCheckFilteredSecondOp,
+    UpdateMissingFixture,
+}
+
+/// Desktop-GUI-only safety gate & load-time drift re-sync request dispatched through
+/// [`crate::driver::BddDriver::gui_desktop_safety_drift_execute`].
+#[derive(Debug, Clone)]
+pub enum DesktopSafetyDriftRequest {
+    BackplotPlungeCollision,
+    ValidateMultiPartTravel,
+    BatchExportCriticalBlocked,
+    BatchExportUnverifiedOverride,
+    OpenDriftedAndResync {
+        config_dir: PathBuf,
+        project_path: PathBuf,
     },
-    McpAttachImportedFixtureDefaultClearance,
-    McpBuildCarryoverWithCustomPost,
-    McpAdvisorCheckFilteredSecondOp,
-    McpUpdateMissingFixture,
+    UndoAfterDriftResync,
+    OpenDriftedAndKeep {
+        config_dir: PathBuf,
+        project_path: PathBuf,
+    },
+}
 
-    // ── Cross-Surface Advisor, Canonical DTOs, & Desktop Safety Gates ────────────────
+/// Multi-surface command request dispatched through [`crate::driver::BddDriver::surface_command_parity_execute`].
+#[derive(Debug, Clone)]
+pub enum SurfaceCommandParityRequest {
+    // ── Cross-Surface Advisor & Canonical DTOs ────────────────────────────────────────
     RunAdvisorFixScope {
         scope: AdvisorFixScope,
     },
     EmitCanonicalDto {
         kind: CanonicalDtoReportKind,
     },
-    DesktopBackplotPlungeCollision,
-    DesktopValidateMultiPartTravel,
-    DesktopBatchExportCriticalBlocked,
-    DesktopBatchExportUnverifiedOverride,
 
-    // ── Machine Setup Library Commands & Drift Re-Sync ───────────────────────────────
+    // ── Machine Setup Library Commands & Non-Destructive Drift Inspection ────────────
     LibraryCreateCustom {
         config_dir: PathBuf,
         catalog: MachineSetupCatalogKind,
@@ -132,25 +153,10 @@ pub enum SurfaceCommandParityRequest {
         config_dir: PathBuf,
         catalog: MachineSetupCatalogKind,
     },
-    LibrarySeedDriftedProject {
-        config_dir: PathBuf,
-        project_path: PathBuf,
-        orig_dia_mm: f64,
-        updated_global_dia_mm: Option<f64>,
-    },
     LibraryUpdateGlobalToolDia {
         config_dir: PathBuf,
         project_path: PathBuf,
         new_dia_mm: f64,
-    },
-    DesktopOpenDriftedAndResync {
-        config_dir: PathBuf,
-        project_path: PathBuf,
-    },
-    DesktopUndoAfterDriftResync,
-    DesktopOpenDriftedAndKeep {
-        config_dir: PathBuf,
-        project_path: PathBuf,
     },
     InspectDriftedProjectNonDestructive {
         config_dir: PathBuf,
@@ -158,7 +164,8 @@ pub enum SurfaceCommandParityRequest {
     },
 }
 
-/// Structured outcome returned by [`crate::driver::BddDriver::surface_command_parity_execute`].
+/// Structured outcome returned by [`crate::driver::BddDriver::surface_command_parity_execute`]
+/// and the surface-specific parity methods.
 #[derive(Debug, Clone)]
 pub enum SurfaceCommandParityOutcome {
     CliCompleteness(Box<CliCompletenessObs>),

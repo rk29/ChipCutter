@@ -254,13 +254,7 @@ pub(super) fn drive_op_tool_inspect_empty(
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
     let mut cap = OpToolTabCapture::default();
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 0,
-    });
-    app.set_operation_tab(OperationTab::Tool);
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "tool_tab_empty")?;
+    let ui = UiDriver::op_tab(app, ctx, 0, 0, OperationTab::Tool, "tool_tab_empty")?;
     cap.empty_tool_banner_rendered = ui.has_text_containing("Assign a tool above");
     cap.frames_audited = ui.frames_audited;
     Ok(cap)
@@ -271,13 +265,7 @@ pub(super) fn drive_op_tool_select_incompatible(
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
     let mut cap = OpToolTabCapture::default();
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 0,
-    });
-    app.set_operation_tab(OperationTab::Tool);
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "tool_tab_incompat_init")?;
+    let mut ui = UiDriver::op_tab(app, ctx, 0, 0, OperationTab::Tool, "tool_tab_incompat_init")?;
     let _ = ui.select_row_combo_containing("Active Cutter", "Show incompatible")?;
     if ui.has_text_containing("[Incompat]") {
         let _ = ui.click_containing_last("[Incompat]")?;
@@ -296,13 +284,7 @@ pub(super) fn drive_op_tool_assign_compatible(
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
     let mut cap = OpToolTabCapture::default();
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 0,
-    });
-    app.set_operation_tab(OperationTab::Tool);
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "tool_tab_compat_init")?;
+    let mut ui = UiDriver::op_tab(app, ctx, 0, 0, OperationTab::Tool, "tool_tab_compat_init")?;
     let _ = ui.select_row_combo_containing("Active Cutter", "6mm 3FL Flat Endmill")?;
     let _ = ui.settle(2, "tool_tab_compat")?;
     cap.compatible_tool_assigned = ui.app.project().setups[0].operations[0]
@@ -318,13 +300,7 @@ pub(super) fn drive_op_tool_select_mismatched_preset(
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
     let mut cap = OpToolTabCapture::default();
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 0,
-    });
-    app.set_operation_tab(OperationTab::Tool);
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "tool_tab_mismatch_init")?;
+    let mut ui = UiDriver::op_tab(app, ctx, 0, 0, OperationTab::Tool, "tool_tab_mismatch_init")?;
     let _ = ui.select_row_combo_containing("Material Preset", "Mild Steel Slotting")?;
     let _ = ui.settle(2, "tool_tab_mismatch")?;
     cap.mismatched_preset_badge_rendered = ui.has_text_containing("Mismatch");
@@ -337,13 +313,7 @@ pub(super) fn drive_op_tool_use_derived_preset(
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
     let mut cap = OpToolTabCapture::default();
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 0,
-    });
-    app.set_operation_tab(OperationTab::Tool);
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "tool_tab_derived_init")?;
+    let mut ui = UiDriver::op_tab(app, ctx, 0, 0, OperationTab::Tool, "tool_tab_derived_init")?;
     if ui.click_exact("Use Derived")? {
         cap.switched_to_derived_preset = ui.has_text_containing("Auto");
     }
@@ -356,13 +326,14 @@ pub(super) fn drive_op_tool_save_derived_preset(
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
     let mut cap = OpToolTabCapture::default();
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 0,
-    });
-    app.set_operation_tab(OperationTab::Tool);
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "tool_tab_save_preset_init")?;
+    let mut ui = UiDriver::op_tab(
+        app,
+        ctx,
+        0,
+        0,
+        OperationTab::Tool,
+        "tool_tab_save_preset_init",
+    )?;
     let presets_before = ui
         .app
         .project()
@@ -385,14 +356,7 @@ pub(super) fn drive_op_tool_edit_coupled_feeds(
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
     let mut cap = OpToolTabCapture::default();
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 0,
-    });
-    app.set_operation_tab(OperationTab::Tool);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "tool_tab_feeds_init")?;
+    let mut ui = UiDriver::op_tab(app, ctx, 0, 0, OperationTab::Tool, "tool_tab_feeds_init")?;
 
     let _ = ui.edit_row_value("Spindle Speed", "15000")?;
     let _ = ui.settle(1, "tool_tab_rpm")?;
@@ -441,13 +405,7 @@ pub(super) fn drive_op_tool_reset_overrides(
     ctx: &egui::Context,
 ) -> Result<OpToolTabCapture, StepError> {
     let mut cap = OpToolTabCapture::default();
-    app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 0,
-    });
-    app.set_operation_tab(OperationTab::Tool);
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "tool_tab_reset_init")?;
+    let mut ui = UiDriver::op_tab(app, ctx, 0, 0, OperationTab::Tool, "tool_tab_reset_init")?;
     let reset_clicked = ui.click_exact("Reset")?;
     let all_cleared = ui.app.project().setups[0].operations[0]
         .feed_overrides
@@ -583,15 +541,7 @@ pub(super) fn drive_op_geometry_3d_boundaries(
     ctx: &egui::Context,
 ) -> Result<OpGeometryCapture, StepError> {
     let mut cap = OpGeometryCapture::default();
-    let mut ui = UiDriver::inspector(app, ctx);
-
-    ui.app.set_active_setup_idx(0);
-    ui.app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 0,
-    });
-    ui.app.set_operation_tab(OperationTab::Geometry);
-    let _ = ui.settle(2, "geom_adp3d")?;
+    let mut ui = UiDriver::op_tab(app, ctx, 0, 0, OperationTab::Geometry, "geom_adp3d")?;
 
     for (opt, expected) in [
         ("Model Bounds", MachiningBoundaryMode::ModelBoundingBox),
@@ -764,14 +714,7 @@ pub(super) fn drive_op_geometry_clear_selections(
     ctx: &egui::Context,
 ) -> Result<OpGeometryCapture, StepError> {
     let mut cap = OpGeometryCapture::default();
-    let mut ui = UiDriver::inspector(app, ctx);
-    ui.app.set_active_setup_idx(0);
-    ui.app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 1,
-    });
-    ui.app.set_operation_tab(OperationTab::Geometry);
-    let _ = ui.settle(2, "geom_clear_init")?;
+    let mut ui = UiDriver::op_tab(app, ctx, 0, 1, OperationTab::Geometry, "geom_clear_init")?;
     let clr = ui.click_exact("Clear All")?;
     cap.selections_cleared = clr
         && ui.app.project().setups[0].operations[1]
@@ -786,14 +729,7 @@ pub(super) fn drive_op_geometry_create_shared_avoid(
     ctx: &egui::Context,
 ) -> Result<OpGeometryCapture, StepError> {
     let mut cap = OpGeometryCapture::default();
-    let mut ui = UiDriver::inspector(app, ctx);
-    ui.app.set_active_setup_idx(0);
-    ui.app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 1,
-    });
-    ui.app.set_operation_tab(OperationTab::Geometry);
-    let _ = ui.settle(2, "geom_avoid_init")?;
+    let mut ui = UiDriver::op_tab(app, ctx, 0, 1, OperationTab::Geometry, "geom_avoid_init")?;
 
     let _ = ui.click_containing("Avoid / Keep-Out Regions")?;
     let _ = ui.settle(2, "avoid_card_open")?;
@@ -811,14 +747,14 @@ pub(super) fn drive_op_geometry_enable_avoid_all_fixtures(
     ctx: &egui::Context,
 ) -> Result<OpGeometryCapture, StepError> {
     let mut cap = OpGeometryCapture::default();
-    let mut ui = UiDriver::inspector(app, ctx);
-    ui.app.set_active_setup_idx(0);
-    ui.app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 1,
-    });
-    ui.app.set_operation_tab(OperationTab::Geometry);
-    let _ = ui.settle(2, "geom_avoid_fix_init")?;
+    let mut ui = UiDriver::op_tab(
+        app,
+        ctx,
+        0,
+        1,
+        OperationTab::Geometry,
+        "geom_avoid_fix_init",
+    )?;
 
     let _ = ui.click_containing("Avoid / Keep-Out Regions")?;
     let _ = ui.settle(2, "avoid_fix_card_open")?;
@@ -836,14 +772,14 @@ pub(super) fn drive_op_geometry_detach_shared_avoid(
     ctx: &egui::Context,
 ) -> Result<OpGeometryCapture, StepError> {
     let mut cap = OpGeometryCapture::default();
-    let mut ui = UiDriver::inspector(app, ctx);
-    ui.app.set_active_setup_idx(0);
-    ui.app.set_inspector_focus(InspectorFocus::Operation {
-        setup_idx: 0,
-        op_idx: 1,
-    });
-    ui.app.set_operation_tab(OperationTab::Geometry);
-    let _ = ui.settle(2, "geom_avoid_detach_init")?;
+    let mut ui = UiDriver::op_tab(
+        app,
+        ctx,
+        0,
+        1,
+        OperationTab::Geometry,
+        "geom_avoid_detach_init",
+    )?;
 
     let detach = ui.click_exact("Detach to Local")?;
     let op = &ui.app.project().setups[0].operations[1];

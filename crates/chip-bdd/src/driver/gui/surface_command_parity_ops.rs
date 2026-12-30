@@ -26,9 +26,8 @@ use crate::{
         DriverKind, mcp_shared, not_applicable,
         surface_command_parity_types::{
             AdvisorFixScopeObs, CUSTOM_GLOBAL_TOOL_ID, CUSTOM_USER_MACHINE_ID, CUSTOM_USER_POST_ID,
-            CanonicalDtoObs, DesktopSafetyGateObs, MachineLibraryObs, SurfaceCommandParityOutcome,
-            SurfaceCommandParityRequest, build_custom_shop_tool,
-            seed_isolated_drifted_project_on_disk,
+            CanonicalDtoObs, DesktopSafetyDriftRequest, DesktopSafetyGateObs, MachineLibraryObs,
+            SurfaceCommandParityOutcome, SurfaceCommandParityRequest, build_custom_shop_tool,
         },
     },
     registry::StepError,
@@ -36,6 +35,50 @@ use crate::{
 };
 
 impl GuiDriver {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn gui_desktop_safety_drift_execute_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        cad_doc: Option<&CadDocument>,
+        cad_revision: u64,
+        cache: &mut ToolpathCache,
+        req: DesktopSafetyDriftRequest,
+    ) -> Result<SurfaceCommandParityOutcome, StepError> {
+        match req {
+            DesktopSafetyDriftRequest::BackplotPlungeCollision => {
+                self.gui_backplot_plunge_collision()
+            }
+            DesktopSafetyDriftRequest::ValidateMultiPartTravel => self
+                .gui_validate_multipart_travel(project, model_files, cad_doc, cad_revision, cache),
+            DesktopSafetyDriftRequest::BatchExportCriticalBlocked => self
+                .gui_batch_export_critical_blocked(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                ),
+            DesktopSafetyDriftRequest::BatchExportUnverifiedOverride => self
+                .gui_batch_export_unverified_override(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                ),
+            DesktopSafetyDriftRequest::OpenDriftedAndResync {
+                config_dir,
+                project_path,
+            } => self.gui_open_drifted_and_resync(&config_dir, &project_path),
+            DesktopSafetyDriftRequest::UndoAfterDriftResync => self.gui_undo_after_drift_resync(),
+            DesktopSafetyDriftRequest::OpenDriftedAndKeep {
+                config_dir,
+                project_path,
+            } => self.gui_open_drifted_and_keep(&config_dir, &project_path),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn p60_execute_impl(
         &mut self,
@@ -47,22 +90,6 @@ impl GuiDriver {
         req: SurfaceCommandParityRequest,
     ) -> Result<SurfaceCommandParityOutcome, StepError> {
         match req {
-            SurfaceCommandParityRequest::CliWorkholding { .. }
-            | SurfaceCommandParityRequest::CliOpSetTabs { .. }
-            | SurfaceCommandParityRequest::CliOpMaterializePreset
-            | SurfaceCommandParityRequest::CliKeepout { .. }
-            | SurfaceCommandParityRequest::CliSketch { .. }
-            | SurfaceCommandParityRequest::CliProjectEditModel
-            | SurfaceCommandParityRequest::CliCompletenessFault { .. } => {
-                Err(not_applicable(DriverKind::Gui, "cli_command_completeness"))
-            }
-            SurfaceCommandParityRequest::McpUpdateViseClearance { .. }
-            | SurfaceCommandParityRequest::McpAttachImportedFixtureDefaultClearance
-            | SurfaceCommandParityRequest::McpBuildCarryoverWithCustomPost
-            | SurfaceCommandParityRequest::McpAdvisorCheckFilteredSecondOp
-            | SurfaceCommandParityRequest::McpUpdateMissingFixture => {
-                Err(not_applicable(DriverKind::Gui, "mcp_automation_parity"))
-            }
             SurfaceCommandParityRequest::InspectDriftedProjectNonDestructive { .. } => Err(
                 not_applicable(DriverKind::Gui, "cli_mcp_non_destructive_drift"),
             ),
@@ -76,27 +103,6 @@ impl GuiDriver {
                 cache,
                 kind,
             ),
-            SurfaceCommandParityRequest::DesktopBackplotPlungeCollision => {
-                self.gui_backplot_plunge_collision()
-            }
-            SurfaceCommandParityRequest::DesktopValidateMultiPartTravel => self
-                .gui_validate_multipart_travel(project, model_files, cad_doc, cad_revision, cache),
-            SurfaceCommandParityRequest::DesktopBatchExportCriticalBlocked => self
-                .gui_batch_export_critical_blocked(
-                    project,
-                    model_files,
-                    cad_doc,
-                    cad_revision,
-                    cache,
-                ),
-            SurfaceCommandParityRequest::DesktopBatchExportUnverifiedOverride => self
-                .gui_batch_export_unverified_override(
-                    project,
-                    model_files,
-                    cad_doc,
-                    cad_revision,
-                    cache,
-                ),
             SurfaceCommandParityRequest::LibraryCreateCustom {
                 config_dir,
                 catalog,
@@ -109,38 +115,11 @@ impl GuiDriver {
                 config_dir,
                 catalog,
             } => self.gui_library_delete_custom(&config_dir, catalog),
-            SurfaceCommandParityRequest::LibrarySeedDriftedProject {
-                config_dir,
-                project_path,
-                orig_dia_mm,
-                updated_global_dia_mm,
-            } => {
-                seed_isolated_drifted_project_on_disk(
-                    &config_dir,
-                    &project_path,
-                    orig_dia_mm,
-                    updated_global_dia_mm,
-                )?;
-                Ok(SurfaceCommandParityOutcome::MachineLibrary(
-                    MachineLibraryObs::default(),
-                ))
-            }
             SurfaceCommandParityRequest::LibraryUpdateGlobalToolDia {
                 config_dir,
                 project_path,
                 new_dia_mm,
             } => self.gui_update_global_tool_and_reopen(&config_dir, &project_path, new_dia_mm),
-            SurfaceCommandParityRequest::DesktopOpenDriftedAndResync {
-                config_dir,
-                project_path,
-            } => self.gui_open_drifted_and_resync(&config_dir, &project_path),
-            SurfaceCommandParityRequest::DesktopUndoAfterDriftResync => {
-                self.gui_undo_after_drift_resync()
-            }
-            SurfaceCommandParityRequest::DesktopOpenDriftedAndKeep {
-                config_dir,
-                project_path,
-            } => self.gui_open_drifted_and_keep(&config_dir, &project_path),
         }
     }
 
@@ -724,10 +703,7 @@ fn gui_call_canonical_dto(
                 host,
                 3,
                 "build_gcode",
-                json!({
-                    "output_dir": out_dir.display().to_string(),
-                    "skip_sim": true,
-                }),
+                json!({ "output_dir": out_dir.display().to_string(), "skip_sim": true }),
             )?;
             Ok((
                 serde_json::to_string(&val)
@@ -751,10 +727,7 @@ fn gui_call_canonical_dto(
                 host,
                 5,
                 "verify_gcode",
-                json!({
-                    "gcode_text": "G21 G90 G54\nT1 M6\nS12000 M3\nG0 Z10\nG1 Z-1 F300\nM30\n",
-                    "resolution": "standard",
-                }),
+                json!({ "gcode_text": "G21 G90 G54\nT1 M6\nS12000 M3\nG0 Z10\nG1 Z-1 F300\nM30\n", "resolution": "standard" }),
             )?;
             Ok((
                 serde_json::to_string(&val)
@@ -771,12 +744,7 @@ fn gui_call_canonical_dto(
                 host,
                 7,
                 "simulate",
-                json!({
-                    "all_setups": false,
-                    "engine": "heightmap",
-                    "resolution": "standard",
-                    "backend": "cpu",
-                }),
+                json!({ "all_setups": false, "engine": "heightmap", "resolution": "standard", "backend": "cpu" }),
             )?;
             let parsed: ProjectSimReportJson =
                 serde_json::from_value(val.clone()).map_err(|e| {

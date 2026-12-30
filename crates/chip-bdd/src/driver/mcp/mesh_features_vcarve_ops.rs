@@ -63,11 +63,7 @@ impl McpDriver {
         let stl_path = TempWorkspacePool::write_file(&dir, file_name, stl_bytes)?;
         let resp = session.call_tool_ok(
             "cad_import_mesh",
-            json!({
-                "path": stl_path.to_string_lossy(),
-                "unit_override": "mm",
-                "replace_project": true,
-            }),
+            json!({ "path": stl_path.to_string_lossy(), "unit_override": "mm", "replace_project": true }),
         )?;
         let face_count = resp["imported"]["face_count"]
             .as_u64()

@@ -39,10 +39,6 @@ struct CliPresetId {
     id: String,
 }
 
-fn svec(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| (*s).to_string()).collect()
-}
-
 impl CliDriver {
     pub(super) fn p55_execute_impl(
         &mut self,
@@ -79,20 +75,7 @@ impl CliDriver {
                     model_files,
                     "setup set-stock relative-cylinder",
                     |_, p| {
-                        svec(&[
-                            "setup",
-                            "set-stock",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--mode",
-                            "relative-cylinder",
-                            "--radial-offset",
-                            &rad,
-                            "--top-offset",
-                            &ax,
-                            "--json",
-                        ])
+                        cli_args!("setup" "set-stock" p "--setup" sid "--mode" "relative-cylinder" "--radial-offset" rad "--top-offset" ax "--json")
                     },
                 )?;
                 Ok(CamConfigCommandOutcome::SetupUpdated)
@@ -109,16 +92,7 @@ impl CliDriver {
                     model_files,
                     "setup set-stock --top-offset",
                     |_, p| {
-                        svec(&[
-                            "setup",
-                            "set-stock",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--top-offset",
-                            &top,
-                            "--json",
-                        ])
+                        cli_args!("setup" "set-stock" p "--setup" sid "--top-offset" top "--json")
                     },
                 )?;
                 Ok(CamConfigCommandOutcome::SetupUpdated)
@@ -139,22 +113,7 @@ impl CliDriver {
                     model_files,
                     "setup set-rotary simultaneous",
                     |_, p| {
-                        svec(&[
-                            "setup",
-                            "set-rotary",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--mode",
-                            "simultaneous",
-                            "--chuck-diameter",
-                            &cd,
-                            "--chuck-length",
-                            "25",
-                            "--clearance-radius",
-                            &cl,
-                            "--json",
-                        ])
+                        cli_args!("setup" "set-rotary" p "--setup" sid "--mode" "simultaneous" "--chuck-diameter" cd "--chuck-length" "25" "--clearance-radius" cl "--json")
                     },
                 )?;
                 Ok(CamConfigCommandOutcome::SetupUpdated)
@@ -167,52 +126,10 @@ impl CliDriver {
                     model_files,
                     "upstream setup config change",
                     |_, p| match change {
-                        SetupConfigChange::StockAllowance => svec(&[
-                            "setup",
-                            "set-stock",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--top-offset",
-                            "4.5",
-                            "--json",
-                        ]),
-                        SetupConfigChange::WorkOrigin => svec(&[
-                            "setup",
-                            "set-wcs",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--origin",
-                            "stock-box-point",
-                            "--anchor",
-                            "top-front-left",
-                            "--offset",
-                            "2,0,0",
-                            "--json",
-                        ]),
-                        SetupConfigChange::RotaryConfiguration => svec(&[
-                            "setup",
-                            "set-rotary",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--mode",
-                            "indexed",
-                            "--clearance-radius",
-                            "8",
-                            "--json",
-                        ]),
-                        SetupConfigChange::TargetBodies => svec(&[
-                            "setup",
-                            "set-target-bodies",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--bodies",
-                            "0",
-                            "--json",
-                        ]),
+                        SetupConfigChange::StockAllowance => cli_args!("setup" "set-stock" p "--setup" sid "--top-offset" "4.5" "--json"),
+                        SetupConfigChange::WorkOrigin => cli_args!("setup" "set-wcs" p "--setup" sid "--origin" "stock-box-point" "--anchor" "top-front-left" "--offset" "2,0,0" "--json"),
+                        SetupConfigChange::RotaryConfiguration => cli_args!("setup" "set-rotary" p "--setup" sid "--mode" "indexed" "--clearance-radius" "8" "--json"),
+                        SetupConfigChange::TargetBodies => cli_args!("setup" "set-target-bodies" p "--setup" sid "--bodies" "0" "--json"),
                     },
                 )?;
                 Ok(CamConfigCommandOutcome::SetupUpdated)
@@ -228,16 +145,7 @@ impl CliDriver {
                     model_files,
                     "setup set-post",
                     |_, p| {
-                        svec(&[
-                            "setup",
-                            "set-post",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--post",
-                            &post_profile,
-                            "--json",
-                        ])
+                        cli_args!("setup" "set-post" p "--setup" sid "--post" post_profile "--json")
                     },
                 )?;
                 Ok(CamConfigCommandOutcome::SetupUpdated)
@@ -261,20 +169,7 @@ impl CliDriver {
                     model_files,
                     "keepout add",
                     |_, p| {
-                        svec(&[
-                            "keepout",
-                            "add",
-                            p,
-                            "--name",
-                            &name,
-                            "--sketches",
-                            &sketch_id,
-                            "--radial-clearance",
-                            &rc,
-                            "--axial-clearance",
-                            &ac,
-                            "--json",
-                        ])
+                        cli_args!("keepout" "add" p "--name" name "--sketches" sketch_id "--radial-clearance" rc "--axial-clearance" ac "--json")
                     },
                 )?;
                 let region_id = val["keepout"]["id"].as_str().unwrap_or("").to_string();
@@ -296,32 +191,11 @@ impl CliDriver {
                     model_files,
                     "keepout change",
                     |_, p| match change {
-                        KeepOutChange::ClearanceUpdate => svec(&[
-                            "keepout",
-                            "edit",
-                            p,
-                            "--id",
-                            &region_id,
-                            "--radial-clearance",
-                            "4.5",
-                            "--json",
-                        ]),
-                        KeepOutChange::SuppressionToggle => svec(&[
-                            "keepout",
-                            "edit",
-                            p,
-                            "--id",
-                            &region_id,
-                            "--suppressed",
-                            "true",
-                            "--json",
-                        ]),
-                        KeepOutChange::UnlinkFromOperation => svec(&[
-                            "keepout", "unlink", p, "--id", &region_id, "--setup", &sid, "--op",
-                            &oid, "--json",
-                        ]),
+                        KeepOutChange::ClearanceUpdate => cli_args!("keepout" "edit" p "--id" region_id "--radial-clearance" "4.5" "--json"),
+                        KeepOutChange::SuppressionToggle => cli_args!("keepout" "edit" p "--id" region_id "--suppressed" "true" "--json"),
+                        KeepOutChange::UnlinkFromOperation => cli_args!("keepout" "unlink" p "--id" region_id "--setup" sid "--op" oid "--json"),
                         KeepOutChange::RemoveSharedRegion => {
-                            svec(&["keepout", "remove", p, "--id", &region_id, "--json"])
+                            cli_args!["keepout", "remove", p, "--id", &region_id, "--json"]
                         }
                     },
                 )?;
@@ -338,16 +212,7 @@ impl CliDriver {
                     model_files,
                     "keepout apply-to-setup",
                     |_, p| {
-                        svec(&[
-                            "keepout",
-                            "apply-to-setup",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--id",
-                            &region_id,
-                            "--json",
-                        ])
+                        cli_args!("keepout" "apply-to-setup" p "--setup" sid "--id" region_id "--json")
                     },
                 )?;
                 Ok(CamConfigCommandOutcome::KeepOutUpdated)
@@ -358,7 +223,7 @@ impl CliDriver {
                     project,
                     model_files,
                     "keepout remove",
-                    |_, p| svec(&["keepout", "remove", p, "--id", &region_id, "--json"]),
+                    |_, p| cli_args!["keepout", "remove", p, "--id", &region_id, "--json"],
                 )?;
                 Ok(CamConfigCommandOutcome::KeepOutUpdated)
             }
@@ -380,20 +245,7 @@ impl CliDriver {
                     model_files,
                     "op edit --stepdown",
                     |_, p| {
-                        svec(&[
-                            "op",
-                            "edit",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--op",
-                            &oid,
-                            "--stepdown",
-                            &sd,
-                            "--multiple-depths",
-                            "true",
-                            "--json",
-                        ])
+                        cli_args!("op" "edit" p "--setup" sid "--op" oid "--stepdown" sd "--multiple-depths" "true" "--json")
                     },
                 )?;
                 Ok(CamConfigCommandOutcome::OperationUpdated)
@@ -412,18 +264,7 @@ impl CliDriver {
                     model_files,
                     "op edit --stepover",
                     |_, p| {
-                        svec(&[
-                            "op",
-                            "edit",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--op",
-                            &oid,
-                            "--stepover",
-                            &so,
-                            "--json",
-                        ])
+                        cli_args!("op" "edit" p "--setup" sid "--op" oid "--stepover" so "--json")
                     },
                 )?;
                 Ok(CamConfigCommandOutcome::OperationUpdated)
@@ -441,10 +282,10 @@ impl CliDriver {
                     model_files,
                     "op edit --tool",
                     |_, p| {
-                        svec(&[
+                        cli_args![
                             "op", "edit", p, "--setup", &sid, "--op", &oid, "--tool", &tool.id.0,
                             "--json",
-                        ])
+                        ]
                     },
                 )?;
                 let preset_id = project.setups[setup_idx].operations[op_idx]
@@ -468,19 +309,7 @@ impl CliDriver {
                     model_files,
                     "op select --clear --sketches",
                     |_, p| {
-                        svec(&[
-                            "op",
-                            "select",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--op",
-                            &oid,
-                            "--clear",
-                            "--sketches",
-                            &sketch_id,
-                            "--json",
-                        ])
+                        cli_args!("op" "select" p "--setup" sid "--op" oid "--clear" "--sketches" sketch_id "--json")
                     },
                 )?;
                 let selections = project.setups[setup_idx].operations[op_idx]
@@ -496,17 +325,7 @@ impl CliDriver {
             } => {
                 let sid = project.setups[setup_idx].id.clone();
                 let oid = project.setups[setup_idx].operations[op_idx].id.clone();
-                let patch = serde_json::json!({
-                    "tabs": {
-                        "enabled": true,
-                        "placement": { "mode": "manual" },
-                        "manual_anchors": [{
-                            "contour_index": 0,
-                            "s_norm": s_norm,
-                            "world_point_mm": world_point_mm,
-                        }]
-                    }
-                })
+                let patch = serde_json::json!({ "tabs": { "enabled": true, "placement": { "mode": "manual" }, "manual_anchors": [{ "contour_index": 0, "s_norm": s_norm, "world_point_mm": world_point_mm }] } })
                 .to_string();
                 let _ = self.run_cli_project_mutation(
                     "bdd_cli_p55_tab",
@@ -514,18 +333,7 @@ impl CliDriver {
                     model_files,
                     "op edit --params-json manual tab",
                     |_, p| {
-                        svec(&[
-                            "op",
-                            "edit",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--op",
-                            &oid,
-                            "--params-json",
-                            &patch,
-                            "--json",
-                        ])
+                        cli_args!("op" "edit" p "--setup" sid "--op" oid "--params-json" patch "--json")
                     },
                 )?;
                 Ok(CamConfigCommandOutcome::ManualTabPlaced)
@@ -536,7 +344,7 @@ impl CliDriver {
                     project,
                     model_files,
                     "advisor fix --all",
-                    |_, p| svec(&["advisor", "fix", p, "--all", "--json"]),
+                    |_, p| cli_args!["advisor", "fix", p, "--all", "--json"],
                 )?;
                 Ok(CamConfigCommandOutcome::AdvisorFixesApplied {
                     applied_count: val["applied_count"].as_u64().unwrap_or(0) as usize,
@@ -571,49 +379,13 @@ impl CliDriver {
             project,
             model_files,
             |_, p| match fault {
-                SetupConfigFault::SelfCarryoverLink => svec(&[
-                    "setup",
-                    "set-stock",
-                    p,
-                    "--setup",
-                    &s0_id,
-                    "--carryover-from",
-                    &s0_id,
-                ]),
-                SetupConfigFault::CyclicCarryoverLink => svec(&[
-                    "setup",
-                    "set-stock",
-                    p,
-                    "--setup",
-                    &s0_id,
-                    "--carryover-from",
-                    &s1_id,
-                ]),
-                SetupConfigFault::MissingFixturePinOrigin => svec(&[
-                    "setup",
-                    "set-wcs",
-                    p,
-                    "--setup",
-                    &s0_id,
-                    "--origin",
-                    "fixture-pin",
-                    "--fixture",
-                    "missing_plate",
-                    "--pin",
-                    "missing_pin",
-                ]),
+                SetupConfigFault::SelfCarryoverLink => cli_args!("setup" "set-stock" p "--setup" s0_id "--carryover-from" s0_id),
+                SetupConfigFault::CyclicCarryoverLink => cli_args!("setup" "set-stock" p "--setup" s0_id "--carryover-from" s1_id),
+                SetupConfigFault::MissingFixturePinOrigin => cli_args!("setup" "set-wcs" p "--setup" s0_id "--origin" "fixture-pin" "--fixture" "missing_plate" "--pin" "missing_pin"),
                 SetupConfigFault::BlankPostProfile => {
-                    svec(&["setup", "set-post", p, "--setup", &s0_id, "--post", "   "])
+                    cli_args!["setup", "set-post", p, "--setup", &s0_id, "--post", "   "]
                 }
-                SetupConfigFault::NonFiniteStockTransform => svec(&[
-                    "setup",
-                    "set-stock",
-                    p,
-                    "--setup",
-                    &s0_id,
-                    "--move-x",
-                    "NaN",
-                ]),
+                SetupConfigFault::NonFiniteStockTransform => cli_args!("setup" "set-stock" p "--setup" s0_id "--move-x" "NaN"),
             },
         )?;
         let after = SetupConfigSnapshot::from_setup(&project.setups[setup_idx]);
@@ -637,32 +409,9 @@ impl CliDriver {
         let (rejected, error_message) =
             self.run_cli_project_fault_probe("bdd_cli_p55_kflt", project, model_files, |_, p| {
                 match fault {
-                    KeepOutFault::DuplicateKeepOutId => svec(&[
-                        "keepout",
-                        "add",
-                        p,
-                        "--id",
-                        existing_region_id,
-                        "--name",
-                        "Dup Keep-Out",
-                    ]),
-                    KeepOutFault::UnknownKeepOutId => svec(&[
-                        "keepout",
-                        "edit",
-                        p,
-                        "--id",
-                        "nonexistent_keepout_id",
-                        "--radial-clearance",
-                        "2.0",
-                    ]),
-                    KeepOutFault::NegativeKeepOutClearance => svec(&[
-                        "keepout",
-                        "edit",
-                        p,
-                        "--id",
-                        existing_region_id,
-                        "--radial-clearance=-2.5",
-                    ]),
+                    KeepOutFault::DuplicateKeepOutId => cli_args!("keepout" "add" p "--id" existing_region_id "--name" "Dup Keep-Out"),
+                    KeepOutFault::UnknownKeepOutId => cli_args!("keepout" "edit" p "--id" "nonexistent_keepout_id" "--radial-clearance" "2.0"),
+                    KeepOutFault::NegativeKeepOutClearance => cli_args!("keepout" "edit" p "--id" existing_region_id "--radial-clearance=-2.5"),
                 }
             })?;
         let after = snapshot_keepout_list(project);
@@ -693,40 +442,16 @@ impl CliDriver {
             .0
             .clone();
         let material_id = project.effective_workpiece_material().id.clone();
-        let (_dir, proj_path) =
-            self.write_project_and_models("bdd_cli_p55_pre", project, None, Some(model_files))?;
-        let proj_arg = proj_path.to_string_lossy().to_string();
+        let (_dir, proj_path, proj_arg) =
+            self.stage_project("bdd_cli_p55_pre", project, None, model_files)?;
         let add_out = run_cli_ok(
-            &[
-                "tools",
-                "add-preset",
-                "--project",
-                &proj_arg,
-                "--tool",
-                &tool_id,
-                "--material-id",
-                &material_id,
-                "--derive",
-                "--json",
-            ],
+            &cli_args!("tools" "add-preset" "--project" proj_arg "--tool" tool_id "--material-id" material_id "--derive" "--json"),
             "tools add-preset --derive",
         )?;
         let added: CliToolsAddPresetResp = parse_cli_json(&add_out, "tools add-preset --json")?;
         let preset_id = added.preset.id;
         let edit_out = run_cli_ok(
-            &[
-                "op",
-                "edit",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--op",
-                &op_id,
-                "--preset",
-                &preset_id,
-                "--clear-overrides",
-                "--json",
-            ],
+            &cli_args!("op" "edit" proj_arg "--setup" setup_id "--op" op_id "--preset" preset_id "--clear-overrides" "--json"),
             "op edit --preset --clear-overrides",
         )?;
         let inv: OpEditCliJson = parse_cli_json(&edit_out, "op edit --preset --json")?;
@@ -752,42 +477,28 @@ impl CliDriver {
         let setup_id = project.setups[setup_idx].id.clone();
         let op_id = project.setups[setup_idx].operations[op_idx].id.clone();
         let drill_id = first_builtin_drill_id()?;
-        let (rejected, error_message) =
-            self.run_cli_project_fault_probe("bdd_cli_p55_oflt", project, model_files, |_, p| {
-                match fault {
-                    OpConfigFault::IncompatibleCutterKind => svec(&[
-                        "op", "edit", p, "--setup", &setup_id, "--op", &op_id, "--tool", &drill_id,
-                    ]),
-                    OpConfigFault::DuplicateOperationId => svec(&[
-                        "op",
-                        "add",
-                        p,
-                        "--setup",
-                        &setup_id,
-                        "--strategy",
-                        "pocket-2d",
-                        "--id",
-                        &op_id,
-                    ]),
-                    OpConfigFault::OutOfRangeOperationIndex => svec(&[
-                        "op",
-                        "edit",
-                        p,
-                        "--setup",
-                        &setup_id,
-                        "--op",
-                        "99",
-                        "--stepdown",
-                        "1.5",
-                    ]),
-                    OpConfigFault::NonFiniteFeedrateOverride => svec(&[
-                        "op", "edit", p, "--setup", &setup_id, "--op", &op_id, "--feed", "NaN",
-                    ]),
-                    OpConfigFault::BlankOperationName => svec(&[
-                        "op", "edit", p, "--setup", &setup_id, "--op", &op_id, "--name", "   ",
-                    ]),
+        let (rejected, error_message) = self.run_cli_project_fault_probe(
+            "bdd_cli_p55_oflt",
+            project,
+            model_files,
+            |_, p| match fault {
+                OpConfigFault::IncompatibleCutterKind => {
+                    cli_args!("op" "edit" p "--setup" setup_id "--op" op_id "--tool" drill_id)
                 }
-            })?;
+                OpConfigFault::DuplicateOperationId => {
+                    cli_args!("op" "add" p "--setup" setup_id "--strategy" "pocket-2d" "--id" op_id)
+                }
+                OpConfigFault::OutOfRangeOperationIndex => {
+                    cli_args!("op" "edit" p "--setup" setup_id "--op" "99" "--stepdown" "1.5")
+                }
+                OpConfigFault::NonFiniteFeedrateOverride => {
+                    cli_args!("op" "edit" p "--setup" setup_id "--op" op_id "--feed" "NaN")
+                }
+                OpConfigFault::BlankOperationName => {
+                    cli_args!("op" "edit" p "--setup" setup_id "--op" op_id "--name" "   ")
+                }
+            },
+        )?;
         let after_op =
             OperationConfigSnapshot::from_operation(&project.setups[setup_idx].operations[op_idx]);
         let after_op_count = project.setups[setup_idx].operations.len();

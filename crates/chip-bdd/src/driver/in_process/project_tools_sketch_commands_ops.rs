@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use chip_cad::CadDocument;
 use chip_math::ParamLength;
 use chip_project::{
-    CommandError, CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
+    CommandError, CommandOutcome, ProjectCommand, ProjectDocument, QueryContext,
     SketchEntityInsert, SwapToolChoice, compute_sha256_hex,
 };
 use chip_sketch::{
@@ -18,7 +18,7 @@ use chip_tools::{
     CutterGeometry, ProjectMaterialSelection, ToolId, ToolLibrary, default_starter_tool_library,
 };
 
-use super::InProcessDriver;
+use super::{InProcessDriver, SessionSlot};
 use crate::{
     driver::{
         load_part_cads_from_files,
@@ -95,10 +95,7 @@ pub(crate) fn build_p57_project_property_fault_cmd(
             })
         }
         ProjectPropertyFault::UnknownDisplayUnit => {
-            let bad_payload = serde_json::json!({
-                "cmd": "update_project_properties",
-                "display_units": "furlongs"
-            });
+            let bad_payload = serde_json::json!({ "cmd": "update_project_properties", "display_units": "furlongs" });
             serde_json::from_value::<ProjectCommand>(bad_payload)
                 .map_err(|e| format!("unknown display unit 'furlongs': {e}"))
         }
@@ -281,11 +278,9 @@ impl InProcessDriver {
             qctx = qctx.with_custom_fonts(&custom_fonts);
         }
 
-        let session = self
-            .p57_session
-            .get_or_insert_with(|| ProjectSession::new(project.clone()));
+        let mut session = self.open_slot_session(SessionSlot::P57, project);
         let res = session.execute_with_context(cmd, &qctx);
-        *project = session.doc().clone();
+        self.finish_slot_session(SessionSlot::P57, project, session);
         res
     }
 
@@ -298,11 +293,7 @@ impl InProcessDriver {
     ) -> Result<ProjectToolsSketchCommandOutcome, StepError> {
         match req {
             ProjectToolsSketchCommandRequest::Undo => {
-                let session = self.p57_session.as_mut().ok_or_else(|| {
-                    StepError::MissingState("p57_session for InProcess Undo".to_string())
-                })?;
-                let label = session.undo();
-                *project = session.doc().clone();
+                let label = self.undo_slot_session(SessionSlot::P57, project, "p57_session")?;
                 Ok(ProjectToolsSketchCommandOutcome::Undone { label })
             }
             ProjectToolsSketchCommandRequest::UpdateProjectProperties {

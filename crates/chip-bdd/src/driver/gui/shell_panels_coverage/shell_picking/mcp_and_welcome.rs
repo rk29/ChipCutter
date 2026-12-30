@@ -34,6 +34,7 @@ use crate::{
 
 use super::super::{
     HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, make_temp_dir, pump_checked_frame,
+    pump_modals_checked,
 };
 
 fn seed_mcp_focusable_entities(app: &mut ChipCutterApp, ctx: &egui::Context) {
@@ -101,20 +102,7 @@ pub(crate) fn run_extended_mcp_controls_positive(
 
     let mut vis_ok = true;
     for vis_args in [
-        json!({
-            "toolpaths": true,
-            "rapids": true,
-            "stock": true,
-            "fixtures": true,
-            "ghost_part": true,
-            "sim": true,
-            "sim_stock": true,
-            "sim_cutter": true,
-            "sim_heatmap": true,
-            "reach_heatmap": true,
-            "z_planes": true,
-            "grid": true
-        }),
+        json!({ "toolpaths": true, "rapids": true, "stock": true, "fixtures": true, "ghost_part": true, "sim": true, "sim_stock": true, "sim_cutter": true, "sim_heatmap": true, "reach_heatmap": true, "z_planes": true, "grid": true }),
         json!({"cutting_speed_heatmap": true, "sim_heatmap": false}),
         json!({"finish_heatmap": true, "cutting_speed_heatmap": false}),
         json!({"finish_heatmap": false, "ghost_part": false, "reach_heatmap": false}),
@@ -137,13 +125,7 @@ pub(crate) fn run_extended_mcp_controls_positive(
     for cam_args in [
         json!({"view": "setup_top", "orthographic": true}),
         json!({"view": "active_sketch"}),
-        json!({
-            "eye_mm": [120.0, -140.0, 110.0],
-            "target_mm": [0.0, 0.0, 5.0],
-            "distance_mm": 180.0,
-            "orthographic": false,
-            "fit": true
-        }),
+        json!({ "eye_mm": [120.0, -140.0, 110.0], "target_mm": [0.0, 0.0, 5.0], "distance_mm": 180.0, "orthographic": false, "fit": true }),
     ] {
         req_id += 1;
         let (is_err, _) = call_live_mcp_tool(
@@ -192,13 +174,7 @@ pub(crate) fn run_extended_mcp_controls_positive(
             auth_token,
             req_id,
             "gui_open_gcode_backplot",
-            json!({
-                "gcode_text": inline_nc,
-                "engine": "tridexel",
-                "resolution": "standard",
-                "backend": "cpu",
-                "wait_for_completion": true
-            }),
+            json!({ "gcode_text": inline_nc, "engine": "tridexel", "resolution": "standard", "backend": "cpu", "wait_for_completion": true }),
         )?
     };
     if bp_err {
@@ -302,12 +278,7 @@ fn call_live_mcp_tool(
         .ok_or_else(|| StepError::Execution("embedded MCP server is not running".to_string()))?;
     let connect_addr = SocketAddr::from(([127, 0, 0, 1], bound.port()));
     let host_header = format!("127.0.0.1:{}", bound.port());
-    let payload = json!({
-        "jsonrpc": "2.0",
-        "id": req_id,
-        "method": "tools/call",
-        "params": { "name": tool_name, "arguments": arguments }
-    });
+    let payload = json!({ "jsonrpc": "2.0", "id": req_id, "method": "tools/call", "params": { "name": tool_name, "arguments": arguments } });
     let body = payload.to_string();
     let sid = session_id.to_string();
     let tok = auth_token.map(str::to_string);
@@ -442,9 +413,7 @@ pub(crate) fn run_welcome_and_sample_gallery(
 
     app.sample_gallery_modal_state_mut().category = SampleCategory::All;
     app.sample_gallery_modal_state_mut().search_query = "Mounting Plate".to_string();
-    let (shapes, texts, _) = pump_checked_frame(ctx, MODAL_SCREEN, &mut ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
-    });
+    let (shapes, texts, _) = pump_modals_checked(app, ctx, &mut ft);
     cap.gallery_search_filtered_cards = texts.iter().any(|t| t.contains("CNC Mounting Plate"));
 
     if let Some(btn_rect) = find_text_rect(&shapes, "Open Sample")

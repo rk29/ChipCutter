@@ -13,13 +13,10 @@ use serde_json::Value;
 
 use super::{CliDriver, cli_error_text, reload_project, run_cli, run_cli_json, run_cli_ok};
 use crate::{
-    driver::{
-        DriverKind, not_applicable,
-        surface_command_parity_types::{
-            AdvisorFixScopeObs, CUSTOM_GLOBAL_TOOL_ID, CUSTOM_USER_MACHINE_ID, CUSTOM_USER_POST_ID,
-            CanonicalDtoObs, CliCompletenessObs, MachineLibraryObs, SurfaceCommandParityOutcome,
-            SurfaceCommandParityRequest, seed_isolated_drifted_project_on_disk,
-        },
+    driver::surface_command_parity_types::{
+        AdvisorFixScopeObs, CUSTOM_GLOBAL_TOOL_ID, CUSTOM_USER_MACHINE_ID, CUSTOM_USER_POST_ID,
+        CanonicalDtoObs, CliCompletenessObs, CliCompletenessRequest, MachineLibraryObs,
+        SurfaceCommandParityOutcome, SurfaceCommandParityRequest,
     },
     registry::StepError,
     steps::params::{
@@ -30,6 +27,43 @@ use crate::{
 };
 
 impl CliDriver {
+    pub(super) fn cli_command_completeness_execute_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        req: CliCompletenessRequest,
+    ) -> Result<CliCompletenessObs, StepError> {
+        let out = match req {
+            CliCompletenessRequest::Workholding { action } => {
+                self.cli_workholding_action(project, model_files, action)?
+            }
+            CliCompletenessRequest::OpSetTabs { tab_width_mm } => {
+                self.cli_op_set_tabs(project, model_files, tab_width_mm)?
+            }
+            CliCompletenessRequest::OpMaterializePreset => {
+                self.cli_op_materialize_preset(project, model_files)?
+            }
+            CliCompletenessRequest::Keepout { action } => {
+                self.cli_keepout_action(project, model_files, action)?
+            }
+            CliCompletenessRequest::Sketch { action } => {
+                self.cli_sketch_action(project, model_files, action)?
+            }
+            CliCompletenessRequest::ProjectEditModel => {
+                self.cli_project_edit_model(project, model_files)?
+            }
+            CliCompletenessRequest::CompletenessFault { fault } => {
+                self.cli_completeness_fault(project, model_files, fault)?
+            }
+        };
+        match out {
+            SurfaceCommandParityOutcome::CliCompleteness(obs) => Ok(*obs),
+            other => Err(StepError::Execution(format!(
+                "unexpected CliCompleteness outcome: {other:?}"
+            ))),
+        }
+    }
+
     pub(super) fn p60_execute_impl(
         &mut self,
         project: &mut ProjectDocument,
@@ -37,43 +71,6 @@ impl CliDriver {
         req: SurfaceCommandParityRequest,
     ) -> Result<SurfaceCommandParityOutcome, StepError> {
         match req {
-            SurfaceCommandParityRequest::McpUpdateViseClearance { .. }
-            | SurfaceCommandParityRequest::McpAttachImportedFixtureDefaultClearance
-            | SurfaceCommandParityRequest::McpBuildCarryoverWithCustomPost
-            | SurfaceCommandParityRequest::McpAdvisorCheckFilteredSecondOp
-            | SurfaceCommandParityRequest::McpUpdateMissingFixture => {
-                Err(not_applicable(DriverKind::Cli, "mcp_automation_parity"))
-            }
-            SurfaceCommandParityRequest::DesktopBackplotPlungeCollision
-            | SurfaceCommandParityRequest::DesktopValidateMultiPartTravel
-            | SurfaceCommandParityRequest::DesktopBatchExportCriticalBlocked
-            | SurfaceCommandParityRequest::DesktopBatchExportUnverifiedOverride
-            | SurfaceCommandParityRequest::DesktopOpenDriftedAndResync { .. }
-            | SurfaceCommandParityRequest::DesktopUndoAfterDriftResync
-            | SurfaceCommandParityRequest::DesktopOpenDriftedAndKeep { .. } => {
-                Err(not_applicable(DriverKind::Cli, "desktop_gui_only"))
-            }
-            SurfaceCommandParityRequest::CliWorkholding { action } => {
-                self.cli_workholding_action(project, model_files, action)
-            }
-            SurfaceCommandParityRequest::CliOpSetTabs { tab_width_mm } => {
-                self.cli_op_set_tabs(project, model_files, tab_width_mm)
-            }
-            SurfaceCommandParityRequest::CliOpMaterializePreset => {
-                self.cli_op_materialize_preset(project, model_files)
-            }
-            SurfaceCommandParityRequest::CliKeepout { action } => {
-                self.cli_keepout_action(project, model_files, action)
-            }
-            SurfaceCommandParityRequest::CliSketch { action } => {
-                self.cli_sketch_action(project, model_files, action)
-            }
-            SurfaceCommandParityRequest::CliProjectEditModel => {
-                self.cli_project_edit_model(project, model_files)
-            }
-            SurfaceCommandParityRequest::CliCompletenessFault { fault } => {
-                self.cli_completeness_fault(project, model_files, fault)
-            }
             SurfaceCommandParityRequest::RunAdvisorFixScope { scope } => {
                 self.cli_advisor_fix_scope(project, model_files, scope)
             }
@@ -92,22 +89,6 @@ impl CliDriver {
                 config_dir,
                 catalog,
             } => cli_library_delete_custom(&config_dir, catalog),
-            SurfaceCommandParityRequest::LibrarySeedDriftedProject {
-                config_dir,
-                project_path,
-                orig_dia_mm,
-                updated_global_dia_mm,
-            } => {
-                seed_isolated_drifted_project_on_disk(
-                    &config_dir,
-                    &project_path,
-                    orig_dia_mm,
-                    updated_global_dia_mm,
-                )?;
-                Ok(SurfaceCommandParityOutcome::MachineLibrary(
-                    MachineLibraryObs::default(),
-                ))
-            }
             SurfaceCommandParityRequest::LibraryUpdateGlobalToolDia {
                 config_dir,
                 project_path,
@@ -126,21 +107,7 @@ impl CliDriver {
         project: &ProjectDocument,
         model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<(PathBuf, PathBuf), StepError> {
-        let dir = self.alloc_workspace(prefix)?;
-        for (rel, bytes) in model_files {
-            let full = dir.join(rel);
-            if let Some(parent) = full.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| StepError::Execution(format!("mkdir model dir: {e}")))?;
-            }
-            std::fs::write(&full, bytes)
-                .map_err(|e| StepError::Execution(format!("write model '{rel}': {e}")))?;
-        }
-        let proj_path = dir.join("job.chip.toml");
-        project
-            .save_to_path(&proj_path)
-            .map_err(|e| StepError::Execution(format!("save workspace project: {e}")))?;
-        Ok((dir, proj_path))
+        self.write_project_and_models(prefix, project, None, Some(model_files))
     }
 
     fn cli_workholding_action(
@@ -190,18 +157,7 @@ impl CliDriver {
         let op_id = project.setups[0].operations[0].id.clone();
         let s_str = format!("{tab_width_mm:.3}");
         let val: Value = run_cli_json(
-            &[
-                "op",
-                "set-tabs",
-                &p,
-                "--op",
-                &op_id,
-                "--enabled",
-                "true",
-                "--spacing",
-                &s_str,
-                "--json",
-            ],
+            &cli_args!("op" "set-tabs" p "--op" op_id "--enabled" "true" "--spacing" s_str "--json"),
             "op set-tabs",
         )?;
         let reloaded = reload_project(&proj_path, "op set-tabs")?;
@@ -231,18 +187,7 @@ impl CliDriver {
         let c = cfg.to_string_lossy().to_string();
         let op_id = project.setups[0].operations[0].id.clone();
         let val: Value = run_cli_json(
-            &[
-                "op",
-                "materialize-preset",
-                &p,
-                "--op",
-                &op_id,
-                "--max-spindle-rpm",
-                "18000",
-                "--config-dir",
-                &c,
-                "--json",
-            ],
+            &cli_args!("op" "materialize-preset" p "--op" op_id "--max-spindle-rpm" "18000" "--config-dir" c "--json"),
             "op materialize-preset",
         )?;
         let preset_id = val["preset_id"].as_str().unwrap_or_default().to_string();
@@ -272,16 +217,7 @@ impl CliDriver {
         let (val, detail_id) = match action {
             CliKeepoutCompletenessAction::PromoteToShared => {
                 let val: Value = run_cli_json(
-                    &[
-                        "keepout",
-                        "promote",
-                        &p,
-                        "--op",
-                        &op_id,
-                        "--name",
-                        "Promoted Shared Zone",
-                        "--json",
-                    ],
+                    &cli_args!("keepout" "promote" p "--op" op_id "--name" "Promoted Shared Zone" "--json"),
                     "keepout promote",
                 )?;
                 let kid = val["keepout_id"].as_str().unwrap_or_default().to_string();
@@ -300,16 +236,7 @@ impl CliDriver {
             CliKeepoutCompletenessAction::ReorderShared => {
                 let second_kid = project.avoid_regions[1].id.clone();
                 let val: Value = run_cli_json(
-                    &[
-                        "keepout",
-                        "reorder",
-                        &p,
-                        "--id",
-                        &second_kid,
-                        "--to",
-                        "0",
-                        "--json",
-                    ],
+                    &cli_args!("keepout" "reorder" p "--id" second_kid "--to" "0" "--json"),
                     "keepout reorder",
                 )?;
                 (val, second_kid)
@@ -368,18 +295,7 @@ impl CliDriver {
             CliSketchCompletenessAction::EditSketch => {
                 let sk_id = project.sketches[0].id.clone();
                 let val: Value = run_cli_json(
-                    &[
-                        "sketch",
-                        "edit",
-                        &p,
-                        "--sketch",
-                        &sk_id,
-                        "--name",
-                        "Edited Sketch Title",
-                        "--cut-depth",
-                        "4.5",
-                        "--json",
-                    ],
+                    &cli_args!("sketch" "edit" p "--sketch" sk_id "--name" "Edited Sketch Title" "--cut-depth" "4.5" "--json"),
                     "sketch edit",
                 )?;
                 (val, sk_id)
@@ -388,16 +304,7 @@ impl CliDriver {
                 let sk_id = project.sketches[0].id.clone();
                 let ent_id = project.sketches[0].entities[0].id.clone();
                 let val: Value = run_cli_json(
-                    &[
-                        "sketch",
-                        "duplicate-entity",
-                        &p,
-                        "--sketch",
-                        &sk_id,
-                        "--entity",
-                        &ent_id,
-                        "--json",
-                    ],
+                    &cli_args!("sketch" "duplicate-entity" p "--sketch" sk_id "--entity" ent_id "--json"),
                     "sketch duplicate-entity",
                 )?;
                 (val, ent_id)
@@ -426,16 +333,7 @@ impl CliDriver {
         let p = proj_path.to_string_lossy().to_string();
         let mid = project.models[0].id.clone();
         let val: Value = run_cli_json(
-            &[
-                "project",
-                "edit-model",
-                &p,
-                "--id",
-                &mid,
-                "--mesh-units",
-                "in",
-                "--json",
-            ],
+            &cli_args!("project" "edit-model" p "--id" mid "--mesh-units" "in" "--json"),
             "project edit-model",
         )?;
         let reloaded = reload_project(&proj_path, "project edit-model")?;
@@ -468,35 +366,15 @@ impl CliDriver {
             CliCompletenessFault::UnknownFixtureEdit => {
                 run_cli(&["workholding", "edit", &p, "--id", "missing_fixture_xyz"])
             }
-            CliCompletenessFault::OutOfRangeSketchReorder => run_cli(&[
-                "sketch",
-                "reorder",
-                &p,
-                "--sketch",
-                "missing_sk",
-                "--to",
-                "99",
-            ]),
-            CliCompletenessFault::NonPositiveTabWidth => run_cli(&[
-                "op",
-                "set-tabs",
-                &p,
-                "--op",
-                &op_id,
-                "--enabled",
-                "true",
-                "--spacing",
-                "0",
-            ]),
-            CliCompletenessFault::UnknownModelEdit => run_cli(&[
-                "project",
-                "edit-model",
-                &p,
-                "--id",
-                "missing_model_xyz",
-                "--role",
-                "part",
-            ]),
+            CliCompletenessFault::OutOfRangeSketchReorder => {
+                run_cli(&cli_args!("sketch" "reorder" p "--sketch" "missing_sk" "--to" "99"))
+            }
+            CliCompletenessFault::NonPositiveTabWidth => run_cli(
+                &cli_args!("op" "set-tabs" p "--op" op_id "--enabled" "true" "--spacing" "0"),
+            ),
+            CliCompletenessFault::UnknownModelEdit => run_cli(
+                &cli_args!("project" "edit-model" p "--id" "missing_model_xyz" "--role" "part"),
+            ),
         };
         Ok(SurfaceCommandParityOutcome::CliCompleteness(Box::new(
             CliCompletenessObs {
@@ -571,18 +449,7 @@ fn cli_workholding_basic_action(
         CliWorkholdingCompletenessAction::EditFixture => {
             let fid = project.setups[0].fixtures[0].id.clone();
             let val: Value = run_cli_json(
-                &[
-                    "workholding",
-                    "edit",
-                    p,
-                    "--id",
-                    &fid,
-                    "--name",
-                    "Updated Clamp",
-                    "--clearance",
-                    "3.25",
-                    "--json",
-                ],
+                &cli_args!("workholding" "edit" p "--id" fid "--name" "Updated Clamp" "--clearance" "3.25" "--json"),
                 "workholding edit",
             )?;
             Ok((val, fid))
@@ -599,30 +466,14 @@ fn cli_workholding_basic_action(
         CliWorkholdingCompletenessAction::ReorderFixture => {
             let second_id = project.setups[0].fixtures[1].id.clone();
             let val: Value = run_cli_json(
-                &[
-                    "workholding",
-                    "reorder",
-                    p,
-                    "--id",
-                    &second_id,
-                    "--to",
-                    "0",
-                    "--json",
-                ],
+                &cli_args!("workholding" "reorder" p "--id" second_id "--to" "0" "--json"),
                 "workholding reorder",
             )?;
             Ok((val, second_id))
         }
         CliWorkholdingCompletenessAction::SetAutoAvoid => {
             let val: Value = run_cli_json(
-                &[
-                    "workholding",
-                    "set-auto-avoid",
-                    p,
-                    "--enabled",
-                    "false",
-                    "--json",
-                ],
+                &cli_args!("workholding" "set-auto-avoid" p "--enabled" "false" "--json"),
                 "workholding set-auto-avoid",
             )?;
             Ok((val, "auto_avoid".to_string()))
@@ -644,16 +495,7 @@ fn cli_workholding_plate_action(
                 _ => return Err(StepError::Execution("expected FixturePlate".into())),
             };
             let val: Value = run_cli_json(
-                &[
-                    "workholding",
-                    "remove",
-                    p,
-                    "--id",
-                    &plate_id,
-                    "--hardware-id",
-                    &pin_id,
-                    "--json",
-                ],
+                &cli_args!("workholding" "remove" p "--id" plate_id "--hardware-id" pin_id "--json"),
                 "workholding remove --hardware-id",
             )?;
             Ok((val, pin_id))
@@ -664,20 +506,7 @@ fn cli_workholding_plate_action(
                 _ => return Err(StepError::Execution("expected FixturePlate".into())),
             };
             let val: Value = run_cli_json(
-                &[
-                    "workholding",
-                    "edit-pin",
-                    p,
-                    "--fixture",
-                    &plate_id,
-                    "--pin",
-                    &pin_id,
-                    "--protrusion",
-                    "9.5",
-                    "--name",
-                    "Datum Pin Edited",
-                    "--json",
-                ],
+                &cli_args!("workholding" "edit-pin" p "--fixture" plate_id "--pin" pin_id "--protrusion" "9.5" "--name" "Datum Pin Edited" "--json"),
                 "workholding edit-pin",
             )?;
             Ok((val, pin_id))
@@ -688,22 +517,7 @@ fn cli_workholding_plate_action(
                 _ => return Err(StepError::Execution("expected FixturePlate".into())),
             };
             let val: Value = run_cli_json(
-                &[
-                    "workholding",
-                    "edit-plate-clamp",
-                    p,
-                    "--fixture",
-                    &plate_id,
-                    "--clamp",
-                    &clamp_id,
-                    "--yaw",
-                    "180",
-                    "--nose",
-                    "7.5",
-                    "--name",
-                    "Edited Plate Clamp",
-                    "--json",
-                ],
+                &cli_args!("workholding" "edit-plate-clamp" p "--fixture" plate_id "--clamp" clamp_id "--yaw" "180" "--nose" "7.5" "--name" "Edited Plate Clamp" "--json"),
                 "workholding edit-plate-clamp",
             )?;
             Ok((val, clamp_id))
@@ -734,15 +548,7 @@ fn cli_emit_gen_build_dto(
             let out_dir = dir.join("build_out");
             let out_s = out_dir.to_string_lossy().to_string();
             let _ = run_cli_ok(
-                &[
-                    "build",
-                    p,
-                    "--output-dir",
-                    &out_s,
-                    "--backend",
-                    "cpu",
-                    "--allow-warnings",
-                ],
+                &cli_args!("build" p "--output-dir" out_s "--backend" "cpu" "--allow-warnings"),
                 "build",
             )?;
             let raw = std::fs::read_to_string(out_dir.join("build_summary.json"))
@@ -779,17 +585,7 @@ fn cli_emit_advisor_verify_sim_dto(
         }
         CanonicalDtoReportKind::ProjectSimReport => {
             let out = run_cli_ok(
-                &[
-                    "simulate",
-                    p,
-                    "--engine",
-                    "heightmap",
-                    "--resolution",
-                    "standard",
-                    "--backend",
-                    "cpu",
-                    "--json",
-                ],
+                &cli_args!("simulate" p "--engine" "heightmap" "--resolution" "standard" "--backend" "cpu" "--json"),
                 "simulate --json",
             )?;
             Ok((out.stdout, true))
@@ -800,27 +596,7 @@ fn cli_emit_advisor_verify_sim_dto(
 
 fn cli_create_global_tool(cfg: &str) -> Result<(String, bool), StepError> {
     let _ = run_cli_ok(
-        &[
-            "tools",
-            "add",
-            "--config-dir",
-            cfg,
-            "--id",
-            CUSTOM_GLOBAL_TOOL_ID,
-            "--name",
-            "Shop Custom 6mm Flat",
-            "--type",
-            "flat",
-            "--diameter",
-            "6.0",
-            "--flute-length",
-            "16.0",
-            "--overall-length",
-            "50.0",
-            "--flutes",
-            "3",
-            "--json",
-        ],
+        &cli_args!("tools" "add" "--config-dir" cfg "--id" CUSTOM_GLOBAL_TOOL_ID "--name" "Shop Custom 6mm Flat" "--type" "flat" "--diameter" "6.0" "--flute-length" "16.0" "--overall-length" "50.0" "--flutes" "3" "--json"),
         "cli tools add global",
     )?;
     let list: Value = run_cli_json(
@@ -835,17 +611,7 @@ fn cli_create_global_tool(cfg: &str) -> Result<(String, bool), StepError> {
 
 fn cli_create_user_machine(cfg: &str) -> Result<(String, bool), StepError> {
     let _ = run_cli_ok(
-        &[
-            "machines",
-            "clone",
-            "generic",
-            CUSTOM_USER_MACHINE_ID,
-            "--name",
-            "Shop Custom Mill",
-            "--config-dir",
-            cfg,
-            "--json",
-        ],
+        &cli_args!("machines" "clone" "generic" CUSTOM_USER_MACHINE_ID "--name" "Shop Custom Mill" "--config-dir" cfg "--json"),
         "cli machines clone",
     )?;
     let list: Value = run_cli_json(
@@ -861,17 +627,7 @@ fn cli_create_user_machine(cfg: &str) -> Result<(String, bool), StepError> {
 
 fn cli_create_user_post(cfg: &str) -> Result<(String, bool), StepError> {
     let _ = run_cli_ok(
-        &[
-            "posts",
-            "clone",
-            "grbl",
-            CUSTOM_USER_POST_ID,
-            "--name",
-            "Shop Custom GRBL",
-            "--config-dir",
-            cfg,
-            "--json",
-        ],
+        &cli_args!("posts" "clone" "grbl" CUSTOM_USER_POST_ID "--name" "Shop Custom GRBL" "--config-dir" cfg "--json"),
         "cli posts clone",
     )?;
     let list: Value = run_cli_json(
@@ -942,14 +698,7 @@ fn cli_library_mutate_builtin(
 
 fn cli_delete_global_tool(cfg: &str) -> Result<(String, bool), StepError> {
     let _ = run_cli_ok(
-        &[
-            "tools",
-            "remove",
-            CUSTOM_GLOBAL_TOOL_ID,
-            "--config-dir",
-            cfg,
-            "--json",
-        ],
+        &cli_args!("tools" "remove" CUSTOM_GLOBAL_TOOL_ID "--config-dir" cfg "--json"),
         "cli tools remove global",
     )?;
     let list: Value = run_cli_json(
@@ -964,14 +713,7 @@ fn cli_delete_global_tool(cfg: &str) -> Result<(String, bool), StepError> {
 
 fn cli_delete_user_machine(cfg: &str) -> Result<(String, bool), StepError> {
     let _ = run_cli_ok(
-        &[
-            "machines",
-            "delete",
-            CUSTOM_USER_MACHINE_ID,
-            "--config-dir",
-            cfg,
-            "--json",
-        ],
+        &cli_args!("machines" "delete" CUSTOM_USER_MACHINE_ID "--config-dir" cfg "--json"),
         "cli machines delete",
     )?;
     let list: Value = run_cli_json(
@@ -987,14 +729,7 @@ fn cli_delete_user_machine(cfg: &str) -> Result<(String, bool), StepError> {
 
 fn cli_delete_user_post(cfg: &str) -> Result<(String, bool), StepError> {
     let _ = run_cli_ok(
-        &[
-            "posts",
-            "delete",
-            CUSTOM_USER_POST_ID,
-            "--config-dir",
-            cfg,
-            "--json",
-        ],
+        &cli_args!("posts" "delete" CUSTOM_USER_POST_ID "--config-dir" cfg "--json"),
         "cli posts delete",
     )?;
     let list: Value = run_cli_json(
@@ -1037,16 +772,7 @@ fn cli_update_global_tool_and_reopen(
     let cfg = config_dir.to_string_lossy().to_string();
     let d_str = format!("{new_dia_mm:.4}");
     let _ = run_cli_ok(
-        &[
-            "tools",
-            "edit",
-            CUSTOM_GLOBAL_TOOL_ID,
-            "--config-dir",
-            &cfg,
-            "--diameter",
-            &d_str,
-            "--json",
-        ],
+        &cli_args!("tools" "edit" CUSTOM_GLOBAL_TOOL_ID "--config-dir" cfg "--diameter" d_str "--json"),
         "cli tools edit global",
     )?;
     let reopened = reload_project(project_path, "reopen after global tool edit")?;

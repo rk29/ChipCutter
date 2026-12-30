@@ -69,10 +69,7 @@ impl McpDriver {
             PartPlacementRequest::ArrangeParts(r) => {
                 let dir = self.alloc_workspace("bdd_mcp_p46_arrange")?;
                 let (mut sess, proj_path) = start_mcp_on_project(&dir, project, model_files)?;
-                let mut args = json!({
-                    "setup": r.setup_id,
-                    "gap_mm": r.gap_mm,
-                });
+                let mut args = json!({ "setup": r.setup_id, "gap_mm": r.gap_mm });
                 match r.mode {
                     P46ArrangeMode::LinearX => {
                         args["mode"] = json!("linear_x");
@@ -109,15 +106,7 @@ impl McpDriver {
             PartPlacementRequest::AlignParts(r) => {
                 let dir = self.alloc_workspace("bdd_mcp_p46_align")?;
                 let (mut sess, proj_path) = start_mcp_on_project(&dir, project, model_files)?;
-                let mut args = json!({
-                    "setup": r.setup_id,
-                    "align": match r.mode {
-                        P46AlignMode::Bottoms => "bottoms",
-                        P46AlignMode::Tops => "tops",
-                        P46AlignMode::CenterX => "center_x",
-                        P46AlignMode::CenterY => "center_y",
-                    },
-                });
+                let mut args = json!({ "setup": r.setup_id, "align": match r.mode { P46AlignMode::Bottoms => "bottoms", P46AlignMode::Tops => "tops", P46AlignMode::CenterX => "center_x", P46AlignMode::CenterY => "center_y" } });
                 if let Some(ref ref_part) = r.reference {
                     args["reference_part"] = json!(ref_part);
                 }
@@ -135,11 +124,8 @@ impl McpDriver {
             PartPlacementRequest::SetPartPose(r) => {
                 let dir = self.alloc_workspace("bdd_mcp_p46_pose")?;
                 let (mut sess, proj_path) = start_mcp_on_project(&dir, project, model_files)?;
-                let mut args = json!({
-                    "setup": r.setup_id,
-                    "part": r.part_selector,
-                    "drop_z0": r.drop_z0,
-                });
+                let mut args =
+                    json!({ "setup": r.setup_id, "part": r.part_selector, "drop_z0": r.drop_z0 });
                 if let Some(face) = r.lay_flat_face {
                     args["lay_flat_face"] = json!(face);
                 }
@@ -180,15 +166,7 @@ impl McpDriver {
             PartPlacementRequest::TransformSketch(r) => {
                 let dir = self.alloc_workspace("bdd_mcp_p46_sketch_xf")?;
                 let (mut sess, proj_path) = start_mcp_on_project(&dir, project, model_files)?;
-                let mut args = json!({
-                    "action": "transform",
-                    "sketch": r.sketch_id,
-                    "dx_mm": r.translate_mm.0,
-                    "dy_mm": r.translate_mm.1,
-                    "rotation_deg": r.rotation_deg,
-                    "center_origin": r.center_at_origin,
-                    "anchor": if r.anchor_origin { "origin" } else { "group_center" },
-                });
+                let mut args = json!({ "action": "transform", "sketch": r.sketch_id, "dx_mm": r.translate_mm.0, "dy_mm": r.translate_mm.1, "rotation_deg": r.rotation_deg, "center_origin": r.center_at_origin, "anchor": if r.anchor_origin { "origin" } else { "group_center" } });
                 if r.fit_width_mm.is_none() && r.fit_height_mm.is_none() {
                     args["scale_x"] = json!(r.scale_xy.0);
                     args["scale_y"] = json!(r.scale_xy.1);
@@ -209,13 +187,7 @@ impl McpDriver {
             PartPlacementRequest::Import2dTransformed(r) => {
                 let dir = self.alloc_workspace("bdd_mcp_p46_import2d")?;
                 let (mut sess, proj_path) = start_mcp_on_project(&dir, project, model_files)?;
-                let mut args = json!({
-                    "path": r.file_path.display().to_string(),
-                    "setup": r.setup_id,
-                    "units": "auto",
-                    "center_origin": r.center_at_origin,
-                    "rotation_deg": r.rotation_deg,
-                });
+                let mut args = json!({ "path": r.file_path.display().to_string(), "setup": r.setup_id, "units": "auto", "center_origin": r.center_at_origin, "rotation_deg": r.rotation_deg });
                 if let Some(s) = r.scale {
                     args["scale"] = json!(s);
                 }

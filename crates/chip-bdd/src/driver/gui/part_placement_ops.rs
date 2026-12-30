@@ -18,12 +18,13 @@ use chip_project::{
 };
 use chip_sketch::{SketchTransform2D, SketchTransformAnchor};
 
+use super::ui_driver::{edit_drag_value_at, find_text_rect_matching_near_row, shapes_texts};
 use super::{GuiDriver, mcp_bridge_viewport::analyze_offscreen_render_stats};
 use crate::{
     builders::gui_harness::{
-        assert_modal_stability_and_ascii_glyphs, click_primary, collect_texts,
-        find_exotic_glyph_violations, find_text_rect, find_text_rect_containing, key_press,
-        pump_panel_and_assert_ascii_glyphs, pump_ui_frame,
+        assert_modal_stability_and_ascii_glyphs, click_primary, find_exotic_glyph_violations,
+        find_text_rect, find_text_rect_containing, key_press, pump_panel_and_assert_ascii_glyphs,
+        pump_ui_frame,
     },
     driver::{
         TempWorkspacePool,
@@ -48,71 +49,6 @@ const INSPECTOR_SCREEN: egui::Vec2 = egui::vec2(480.0, 1400.0);
 fn collect_app_setup_bounds(app: &ChipCutterApp, setup_idx: usize) -> Vec<P46PartBounds> {
     let part_cads = app.part_cad_docs_headless();
     collect_setup_part_bounds(app.project(), setup_idx, &part_cads)
-}
-
-fn shapes_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-    let mut out = Vec::new();
-    for cs in shapes {
-        collect_texts(&cs.shape, &mut out);
-    }
-    out
-}
-
-/// Finds the first drawn text rect matching `pred` located to the right of `min_x` and within
-/// `max_dy` vertical pixels of `row_y`.
-fn find_text_rect_matching_near_row(
-    shapes: &[egui::epaint::ClippedShape],
-    row_y: f32,
-    min_x: f32,
-    max_dy: f32,
-    pred: &impl Fn(&str) -> bool,
-) -> Option<egui::Rect> {
-    fn visit(
-        shape: &egui::Shape,
-        row_y: f32,
-        min_x: f32,
-        max_dy: f32,
-        pred: &impl Fn(&str) -> bool,
-    ) -> Option<egui::Rect> {
-        match shape {
-            egui::Shape::Text(t) if pred(t.galley.text()) => {
-                let r = t.visual_bounding_rect();
-                if r.left() >= min_x && (r.center().y - row_y).abs() <= max_dy {
-                    Some(r)
-                } else {
-                    None
-                }
-            }
-            egui::Shape::Vec(v) => v.iter().find_map(|s| visit(s, row_y, min_x, max_dy, pred)),
-            _ => None,
-        }
-    }
-    shapes
-        .iter()
-        .find_map(|cs| visit(&cs.shape, row_y, min_x, max_dy, pred))
-}
-
-/// Clicks an `egui::DragValue` at `pos` to enter inline text-edit mode, replaces its text with
-/// `value_text`, presses Enter, and settles one frame.
-fn edit_drag_value_at(
-    ctx: &egui::Context,
-    screen: egui::Vec2,
-    ft: &mut f64,
-    pos: egui::Pos2,
-    value_text: String,
-    mut render_fn: impl FnMut(&mut egui::Ui),
-) -> Vec<egui::epaint::ClippedShape> {
-    *ft += 0.016;
-    let _ = pump_ui_frame(ctx, screen, *ft, click_primary(pos), &mut render_fn);
-    *ft += 0.016;
-    let events = vec![
-        key_press(egui::Key::A, egui::Modifiers::COMMAND),
-        egui::Event::Text(value_text),
-        key_press(egui::Key::Enter, egui::Modifiers::NONE),
-    ];
-    let _ = pump_ui_frame(ctx, screen, *ft, events, &mut render_fn);
-    *ft += 0.016;
-    pump_ui_frame(ctx, screen, *ft, vec![], &mut render_fn)
 }
 
 /// Counts distinct Y rows in arranged part bounds by grouping parts whose `min_mm[1]` values are

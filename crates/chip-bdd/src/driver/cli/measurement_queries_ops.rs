@@ -139,13 +139,11 @@ impl CliDriver {
             args.push("--topology".to_string());
         }
         if let Some(seed) = expansion_seed_face {
-            args.push("--expand".to_string());
-            args.push(format!("all:{seed}"));
+            push_args!(args; "--expand" (format!("all:{seed}")));
         }
         args.push("--json".to_string());
 
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli(&refs);
+        let out = run_cli(&args);
         if !out.success() {
             return Ok(Err(parse_cli_query_error(&out)));
         }
@@ -175,29 +173,25 @@ impl CliDriver {
             target_path.to_string_lossy().into_owned(),
         ];
         if let Some(si) = setup_idx {
-            args.push("--setup".to_string());
-            args.push(si.to_string());
+            push_args!(args; "--setup" si);
         }
 
         match (&target_a, &target_b) {
             (CadMeasureTargetSpec::CylindricalFace { face_id: a }, None) => {
-                args.push("--bore".to_string());
-                args.push(a.to_string());
+                push_args!(args; "--bore" a);
             }
             (
                 CadMeasureTargetSpec::CylindricalFace { face_id: a },
                 Some(CadMeasureTargetSpec::CylindricalFace { face_id: b }),
             ) => {
-                args.push("--bores".to_string());
-                args.push(format!("{a},{b}"));
+                push_args!(args; "--bores" (format!("{a},{b}")));
             }
             (
                 CadMeasureTargetSpec::Face { face_id: a }
                 | CadMeasureTargetSpec::PlanarFace { face_id: a },
                 None,
             ) => {
-                args.push("--face".to_string());
-                args.push(a.to_string());
+                push_args!(args; "--face" a);
             }
             (
                 CadMeasureTargetSpec::Face { face_id: a }
@@ -207,30 +201,25 @@ impl CliDriver {
                     | CadMeasureTargetSpec::PlanarFace { face_id: b },
                 ),
             ) => {
-                args.push("--faces".to_string());
-                args.push(format!("{a},{b}"));
+                push_args!(args; "--faces" (format!("{a},{b}")));
             }
             (CadMeasureTargetSpec::Edge { edge_id: a }, None) => {
-                args.push("--edge".to_string());
-                args.push(a.to_string());
+                push_args!(args; "--edge" a);
             }
             (
                 CadMeasureTargetSpec::Edge { edge_id: a },
                 Some(CadMeasureTargetSpec::Edge { edge_id: b }),
             ) => {
-                args.push("--edges".to_string());
-                args.push(format!("{a},{b}"));
+                push_args!(args; "--edges" (format!("{a},{b}")));
             }
             (CadMeasureTargetSpec::Vertex { vertex_idx: a }, None) => {
-                args.push("--vertex".to_string());
-                args.push(a.to_string());
+                push_args!(args; "--vertex" a);
             }
             (
                 CadMeasureTargetSpec::Vertex { vertex_idx: a },
                 Some(CadMeasureTargetSpec::Vertex { vertex_idx: b }),
             ) => {
-                args.push("--vertices".to_string());
-                args.push(format!("{a},{b}"));
+                push_args!(args; "--vertices" (format!("{a},{b}")));
             }
             (
                 CadMeasureTargetSpec::SketchEntity {
@@ -239,8 +228,7 @@ impl CliDriver {
                 },
                 Some(CadMeasureTargetSpec::SketchEntity { entity_idx: b, .. }),
             ) => {
-                args.push("--sketch-pair".to_string());
-                args.push(format!("{sketch_id}:{a},{b}"));
+                push_args!(args; "--sketch-pair" (format!("{sketch_id}:{a},{b}")));
             }
             (CadMeasureTargetSpec::MeshPoint { point_world, .. }, None) => {
                 args.push("--mesh-point".to_string());
@@ -259,8 +247,7 @@ impl CliDriver {
         }
         args.push("--json".to_string());
 
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli(&refs);
+        let out = run_cli(&args);
         if !out.success() {
             return Ok(Err(parse_cli_query_error(&out)));
         }
@@ -388,8 +375,7 @@ impl CliDriver {
         }
         args.push("--json".to_string());
 
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli(&refs);
+        let out = run_cli(&args);
         if !out.success() {
             return Ok(Err(parse_cli_query_error(&out)));
         }
@@ -437,17 +423,9 @@ impl CliDriver {
                     self.materialize_query_project("bdd_cli_p54_sim_oob", env)?;
                 let proj_arg = proj_path.to_string_lossy().into_owned();
                 let idx_str = idx.to_string();
-                let out = run_cli(&[
-                    "measure",
-                    &proj_arg,
-                    "--setup",
-                    &idx_str,
-                    "--simulated-stock",
-                    "--stock-point",
-                    "0,0,0",
-                    "--require-existing-sim",
-                    "--json",
-                ]);
+                let out = run_cli(
+                    &cli_args!("measure" proj_arg "--setup" idx_str "--simulated-stock" "--stock-point" "0,0,0" "--require-existing-sim" "--json"),
+                );
                 return Ok(Err(parse_cli_query_error(&out)));
             }
             Some(idx) => idx,
@@ -469,17 +447,9 @@ impl CliDriver {
             let (_dir, proj_path) = self.materialize_query_project("bdd_cli_p54_sim_unsim", env)?;
             let proj_arg = proj_path.to_string_lossy().into_owned();
             let idx_str = target_idx.to_string();
-            let out = run_cli(&[
-                "measure",
-                &proj_arg,
-                "--setup",
-                &idx_str,
-                "--simulated-stock",
-                "--stock-point",
-                "0,0,0",
-                "--require-existing-sim",
-                "--json",
-            ]);
+            let out = run_cli(
+                &cli_args!("measure" proj_arg "--setup" idx_str "--simulated-stock" "--stock-point" "0,0,0" "--require-existing-sim" "--json"),
+            );
             return Ok(Err(parse_cli_query_error(&out)));
         }
 
@@ -509,8 +479,7 @@ impl CliDriver {
         if include_surface_finish {
             args.push("--surface-finish".to_string());
         }
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli(&refs);
+        let out = run_cli(&args);
         let parsed: ProjectSimReportJson = parse_cli_json(&out, "simulate --json")?;
         for item in &parsed.setups {
             let m = cli_setup_report_to_metrics(item);
@@ -658,17 +627,14 @@ impl CliDriver {
                 tolerance_mm,
             } => {
                 for z in zones {
-                    args.push("--rotary-u-zone".to_string());
-                    args.push(format!("{},{}", z.u_min_mm, z.u_max_mm));
+                    push_args!(args; "--rotary-u-zone" (format!("{},{}", z.u_min_mm, z.u_max_mm)));
                 }
-                args.push("--tolerance".to_string());
-                args.push(tolerance_mm.to_string());
+                push_args!(args; "--tolerance" tolerance_mm);
             }
         }
         args.push("--json".to_string());
 
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli(&refs);
+        let out = run_cli(&args);
         if !out.success() {
             return Ok(Err(parse_cli_query_error(&out)));
         }
@@ -685,14 +651,8 @@ impl CliDriver {
         let (_dir, proj_path) = self.materialize_query_project("bdd_cli_p54_clr", env)?;
         let proj_arg = proj_path.to_string_lossy().into_owned();
         let idx_str = setup_idx.to_string();
-        let out = run_cli(&[
-            "measure",
-            &proj_arg,
-            "--setup",
-            &idx_str,
-            "--setup-clearances",
-            "--json",
-        ]);
+        let out =
+            run_cli(&cli_args!("measure" proj_arg "--setup" idx_str "--setup-clearances" "--json"));
         if !out.success() {
             return Ok(Err(parse_cli_query_error(&out)));
         }
@@ -717,16 +677,13 @@ impl CliDriver {
             sketch_id.to_string(),
         ];
         if let Some(si) = setup_idx {
-            args.push("--setup".to_string());
-            args.push(si.to_string());
+            push_args!(args; "--setup" si);
         }
         if let Some((a, b)) = measure_pair {
-            args.push("--measure-pair".to_string());
-            args.push(format!("{a},{b}"));
+            push_args!(args; "--measure-pair" (format!("{a},{b}")));
         }
         args.push("--json".to_string());
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli(&refs);
+        let out = run_cli(&args);
         if !out.success() {
             return Ok(Err(parse_cli_query_error(&out)));
         }
@@ -744,18 +701,15 @@ impl CliDriver {
         if env.project.is_some() {
             let (_dir, proj_path) = self.materialize_query_project("bdd_cli_p54_tool", env)?;
             args.push(proj_path.to_string_lossy().into_owned());
-            args.push("--tool".to_string());
-            args.push(tool_id.to_string());
+            push_args!(args; "--tool" tool_id);
         } else {
             args.push(tool_id.to_string());
         }
         for &dz in probe_dz_mm {
-            args.push("--at-z".to_string());
-            args.push(dz.to_string());
+            push_args!(args; "--at-z" dz);
         }
         args.push("--json".to_string());
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let out = run_cli(&refs);
+        let out = run_cli(&args);
         if !out.success() {
             return Ok(Err(parse_cli_query_error(&out)));
         }
@@ -795,17 +749,9 @@ impl CliDriver {
             self.write_project_and_models("bdd_cli_p54_botz", project, None, None)?;
         let proj_arg = proj_path.to_string_lossy().into_owned();
         let bottom_spec = format!("wcs:{}", req.z_wcs);
-        let out = run_cli(&[
-            "op",
-            "edit",
-            &proj_arg,
-            "--setup",
-            &setup_id,
-            "--op",
-            &op_id,
-            "--bottom",
-            &bottom_spec,
-        ]);
+        let out = run_cli(
+            &cli_args!("op" "edit" proj_arg "--setup" setup_id "--op" op_id "--bottom" bottom_spec),
+        );
         if !out.success() {
             return Err(StepError::Execution(format!(
                 "CLI `op edit --bottom` failed: {}",

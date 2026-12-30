@@ -146,10 +146,8 @@ impl McpDriver {
         let tol_mm = req.tolerance_mm.unwrap_or(req.verify_config.gouge_tol_mm);
         let stl_export_path = req.export_stock_stl.then(|| dir.join("exported_stock.stl"));
 
-        let mut args = json!({
-            "setup": setup_id,
-            "report_path": report_path.display().to_string(),
-        });
+        let mut args =
+            json!({ "setup": setup_id, "report_path": report_path.display().to_string() });
         if let Some(obj) = args.as_object_mut() {
             if let Some(engine) = req.engine {
                 obj.insert("engine".to_string(), json!(sim_engine_mcp_arg(engine)));
@@ -303,9 +301,7 @@ impl McpDriver {
             .setups
             .iter()
             .any(|s| s.carryover_from_setup_id.is_some());
-        let mut args = json!({
-            "all_setups": true,
-        });
+        let mut args = json!({ "all_setups": true });
         if let Some(obj) = args.as_object_mut() {
             if let Some(engine) = req.engine {
                 obj.insert("engine".to_string(), json!(sim_engine_mcp_arg(engine)));
@@ -386,12 +382,7 @@ impl McpDriver {
         let setup_id = setup_id_at(req.project, req.setup_idx)?;
         let (is_err, payload) = session.call_tool(
             "build_gcode",
-            json!({
-                "output_dir": out_dir.display().to_string(),
-                "setup": setup_id,
-                "post": post_arg,
-                "allow_warnings": true,
-            }),
+            json!({ "output_dir": out_dir.display().to_string(), "setup": setup_id, "post": post_arg, "allow_warnings": true }),
         )?;
         if is_err {
             return Ok(Err(error_payload_text(&payload)));
@@ -441,11 +432,7 @@ impl McpDriver {
 
         let _ = session.call_tool_ok(
             "bundle_manage",
-            json!({
-                "action": "pack",
-                "source_path": proj_path.display().to_string(),
-                "output_path": archive_path.display().to_string(),
-            }),
+            json!({ "action": "pack", "source_path": proj_path.display().to_string(), "output_path": archive_path.display().to_string() }),
         )?;
 
         // Open and validate directly from the packed `.chipz` archive via MCP.
@@ -462,11 +449,7 @@ impl McpDriver {
 
         let _ = session.call_tool_ok(
             "bundle_manage",
-            json!({
-                "action": "unpack",
-                "source_path": archive_path.display().to_string(),
-                "output_path": extract_dir.display().to_string(),
-            }),
+            json!({ "action": "unpack", "source_path": archive_path.display().to_string(), "output_path": extract_dir.display().to_string() }),
         )?;
 
         let unpacked_project = ProjectDocument::load_from_path(
@@ -498,11 +481,7 @@ impl McpDriver {
         let mut session = McpSession::start(None, Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "bundle_manage",
-            json!({
-                "action": "unpack",
-                "source_path": archive_path.display().to_string(),
-                "output_path": extract_dir.display().to_string(),
-            }),
+            json!({ "action": "unpack", "source_path": archive_path.display().to_string(), "output_path": extract_dir.display().to_string() }),
         )?;
         if !is_err {
             return Ok(Ok(()));
@@ -553,12 +532,7 @@ impl McpDriver {
             chip_sim::SimResolution::Ultra => "ultra",
         };
 
-        let mut args = json!({
-            "gcode_path": nc_name,
-            "engine": engine_str,
-            "backend": backend_str,
-            "resolution": resolution_str,
-        });
+        let mut args = json!({ "gcode_path": nc_name, "engine": engine_str, "backend": backend_str, "resolution": resolution_str });
         if let Some(obj) = args.as_object_mut() {
             if !req.tool_overrides.is_empty() {
                 let tools_arr: Vec<Value> = req
@@ -670,21 +644,13 @@ impl McpDriver {
                 chip_project::BackplotStockSpec::Box { min_wcs, max_wcs } => {
                     obj.insert(
                         "stock".to_string(),
-                        json!({
-                            "mode": "box",
-                            "min_wcs": [min_wcs.x, min_wcs.y, min_wcs.z],
-                            "max_wcs": [max_wcs.x, max_wcs.y, max_wcs.z],
-                        }),
+                        json!({ "mode": "box", "min_wcs": [min_wcs.x, min_wcs.y, min_wcs.z], "max_wcs": [max_wcs.x, max_wcs.y, max_wcs.z] }),
                     );
                 }
                 chip_project::BackplotStockSpec::BoxCentered { size_mm, z_top_mm } => {
                     obj.insert(
                         "stock".to_string(),
-                        json!({
-                            "mode": "box_centered",
-                            "size_mm": [size_mm.x, size_mm.y, size_mm.z],
-                            "z_top_mm": z_top_mm,
-                        }),
+                        json!({ "mode": "box_centered", "size_mm": [size_mm.x, size_mm.y, size_mm.z], "z_top_mm": z_top_mm }),
                     );
                 }
                 chip_project::BackplotStockSpec::Cylinder {
@@ -700,13 +666,7 @@ impl McpDriver {
                     };
                     obj.insert(
                         "stock".to_string(),
-                        json!({
-                            "mode": "cylinder",
-                            "axis": ax,
-                            "diameter_mm": diameter_mm,
-                            "length_mm": length_mm,
-                            "center_wcs": [center_wcs.x, center_wcs.y, center_wcs.z],
-                        }),
+                        json!({ "mode": "cylinder", "axis": ax, "diameter_mm": diameter_mm, "length_mm": length_mm, "center_wcs": [center_wcs.x, center_wcs.y, center_wcs.z] }),
                     );
                 }
             }
@@ -731,10 +691,7 @@ impl McpDriver {
             jsonrpc: "2.0".to_string(),
             id: Some(JsonRpcId::Number(1)),
             method: "tools/call".to_string(),
-            params: Some(json!({
-                "name": "verify_gcode",
-                "arguments": args,
-            })),
+            params: Some(json!({ "name": "verify_gcode", "arguments": args })),
         };
         let resp = match server.handle_request(rpc) {
             McpDispatchOutcome::Response(r) => r,
@@ -810,10 +767,9 @@ impl McpDriver {
             jsonrpc: "2.0".to_string(),
             id: Some(JsonRpcId::Number(1)),
             method: "tools/call".to_string(),
-            params: Some(json!({
-                "name": "verify_gcode",
-                "arguments": { "gcode_path": file_name },
-            })),
+            params: Some(
+                json!({ "name": "verify_gcode", "arguments": { "gcode_path": file_name } }),
+            ),
         };
         match server.handle_request(req) {
             McpDispatchOutcome::Response(resp) => {

@@ -78,20 +78,7 @@ impl CliDriver {
 
         // 1. `chipcutter workholding add-vise`
         run_cli_ok(
-            &[
-                "workholding",
-                "add-vise",
-                &proj_arg,
-                "--name",
-                "Shop Vise",
-                "--axis",
-                "y",
-                "--jaw-width",
-                "120",
-                "--grip-depth",
-                "5",
-                "--parallels",
-            ],
+            &cli_args!("workholding" "add-vise" proj_arg "--name" "Shop Vise" "--axis" "y" "--jaw-width" "120" "--grip-depth" "5" "--parallels"),
             "workholding add-vise",
         )?;
 
@@ -99,37 +86,13 @@ impl CliDriver {
         let clamp_x = clamp_xy.x.to_string();
         let clamp_y = clamp_xy.y.to_string();
         run_cli_ok(
-            &[
-                "workholding",
-                "add-clamp",
-                &proj_arg,
-                "--name",
-                "Outer Toe Clamp",
-                "--x",
-                &clamp_x,
-                "--y",
-                &clamp_y,
-                "--yaw",
-                "0",
-            ],
+            &cli_args!("workholding" "add-clamp" proj_arg "--name" "Outer Toe Clamp" "--x" clamp_x "--y" clamp_y "--yaw" "0"),
             "workholding add-clamp",
         )?;
 
         // 3. `chipcutter workholding add-spoilboard`
         run_cli_ok(
-            &[
-                "workholding",
-                "add-spoilboard",
-                &proj_arg,
-                "--name",
-                "Sacrificial Spoilboard",
-                "--thickness",
-                "18",
-                "--margin-xy",
-                "30",
-                "--allowed-overcut",
-                "0.5",
-            ],
+            &cli_args!("workholding" "add-spoilboard" proj_arg "--name" "Sacrificial Spoilboard" "--thickness" "18" "--margin-xy" "30" "--allowed-overcut" "0.5"),
             "workholding add-spoilboard",
         )?;
 
@@ -198,25 +161,7 @@ impl CliDriver {
         let edge_margin = config.edge_margin_mm.to_string();
 
         let out = run_cli_ok(
-            &[
-                "workholding",
-                "flip-jig",
-                &proj_arg,
-                "--axis",
-                axis_str,
-                "--pin-dia",
-                &pin_dia,
-                "--pin-clearance",
-                &pin_clear,
-                "--count",
-                count_str,
-                "--poka-yoke",
-                &poka_yoke,
-                "--edge-margin",
-                &edge_margin,
-                "-o",
-                &out_arg,
-            ],
+            &cli_args!("workholding" "flip-jig" proj_arg "--axis" axis_str "--pin-dia" pin_dia "--pin-clearance" pin_clear "--count" count_str "--poka-yoke" poka_yoke "--edge-margin" edge_margin "-o" out_arg),
             "workholding flip-jig",
         )?;
 
@@ -356,34 +301,7 @@ impl CliDriver {
         let relief = config.corner_relief_radius_mm.to_string();
 
         run_cli_ok(
-            &[
-                "workholding",
-                "soft-jaws",
-                &proj_arg,
-                "--axis",
-                axis_str,
-                "--jaw-width",
-                &jaw_w,
-                "--jaw-depth",
-                &jaw_d,
-                "--jaw-height",
-                &jaw_h,
-                "--jaw-gap",
-                &jaw_gap,
-                "--grip-depth",
-                &grip_d,
-                "--clearance",
-                &clear,
-                "--corner-relief",
-                &relief,
-                "--bolt-pattern",
-                bolt_str,
-                "--add-setup",
-                "-o",
-                &out_arg,
-                "--export-stl-dir",
-                &stl_arg,
-            ],
+            &cli_args!("workholding" "soft-jaws" proj_arg "--axis" axis_str "--jaw-width" jaw_w "--jaw-depth" jaw_d "--jaw-height" jaw_h "--jaw-gap" jaw_gap "--grip-depth" grip_d "--clearance" clear "--corner-relief" relief "--bolt-pattern" bolt_str "--add-setup" "-o" out_arg "--export-stl-dir" stl_arg),
             "workholding soft-jaws",
         )?;
 
@@ -436,16 +354,7 @@ impl CliDriver {
         let proj_arg = proj_path.to_string_lossy();
 
         let added: AddPlateCliJson = run_cli_json(
-            &[
-                "workholding",
-                "add-plate",
-                &proj_arg,
-                "--preset",
-                preset_arg,
-                "--setup",
-                &setup_id,
-                "--json",
-            ],
+            &cli_args!("workholding" "add-plate" proj_arg "--preset" preset_arg "--setup" setup_id "--json"),
             "workholding add-plate --json",
         )?;
         let plate_id = added.fixture_id;
@@ -647,18 +556,7 @@ impl CliDriver {
             InceptionJawMode::StepSmooth3mm => "step-smooth-3mm",
         };
         run_cli_ok(
-            &[
-                "workholding",
-                "add-vise",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--preset",
-                preset_arg,
-                "--jaw-mode",
-                jaw_mode_arg,
-                "--json",
-            ],
+            &cli_args!("workholding" "add-vise" proj_arg "--setup" setup_id "--preset" preset_arg "--jaw-mode" jaw_mode_arg "--json"),
             "workholding add-vise --preset",
         )?;
         *project = reload_project(&proj_path, "after workholding add-vise")?;
@@ -711,44 +609,7 @@ impl CliDriver {
         let z_offset = spec.z_offset.value_mm.to_string();
 
         run_cli_ok(
-            &[
-                "workholding",
-                "add-vblock",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--axis",
-                axis,
-                "--v-angle",
-                &v_angle,
-                "--width",
-                &width,
-                "--length",
-                &length,
-                "--height",
-                &height,
-                "--groove-depth",
-                &groove_depth,
-                "--pair-count",
-                &pair_count,
-                "--pair-spacing",
-                &pair_spacing,
-                "--stock-profile",
-                stock_profile,
-                "--seat-mode",
-                seat_mode,
-                "--bridge-clamp",
-                bridge_clamp,
-                "--offset-x",
-                &offset_x,
-                "--offset-y",
-                &offset_y,
-                "--z-ref",
-                z_ref,
-                "--z-offset",
-                &z_offset,
-                "--json",
-            ],
+            &cli_args!("workholding" "add-vblock" proj_arg "--setup" setup_id "--axis" axis "--v-angle" v_angle "--width" width "--length" length "--height" height "--groove-depth" groove_depth "--pair-count" pair_count "--pair-spacing" pair_spacing "--stock-profile" stock_profile "--seat-mode" seat_mode "--bridge-clamp" bridge_clamp "--offset-x" offset_x "--offset-y" offset_y "--z-ref" z_ref "--z-offset" z_offset "--json"),
             "workholding add-vblock",
         )?;
         *project = reload_project(&proj_path, "after workholding add-vblock")?;
@@ -868,32 +729,7 @@ impl CliDriver {
         let z_offset = spec.z_offset.value_mm.to_string();
 
         run_cli_ok(
-            &[
-                "workholding",
-                "add-block-123",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--standard",
-                standard,
-                "--orientation",
-                orientation,
-                "--layout",
-                layout,
-                "--x",
-                &x,
-                "--y",
-                &y,
-                "--pair-spacing",
-                &pair_spacing,
-                "--yaw",
-                &yaw,
-                "--z-ref",
-                z_ref,
-                "--z-offset",
-                &z_offset,
-                "--json",
-            ],
+            &cli_args!("workholding" "add-block-123" proj_arg "--setup" setup_id "--standard" standard "--orientation" orientation "--layout" layout "--x" x "--y" y "--pair-spacing" pair_spacing "--yaw" yaw "--z-ref" z_ref "--z-offset" z_offset "--json"),
             "workholding add-block-123",
         )?;
         *project = reload_project(&proj_path, "after workholding add-block-123")?;
@@ -915,18 +751,7 @@ fn probe_invalid_plate_hardware_cli(
 ) -> (bool, bool) {
     let invalid_pin_rejected = if let Some(bad_grid) = req.invalid_pin_grid {
         let grid_arg = format!("{},{}", bad_grid.col, bad_grid.row);
-        !run_cli(&[
-            "workholding",
-            "add-pin",
-            proj_arg,
-            "--fixture",
-            plate_id,
-            "--grid",
-            &grid_arg,
-            "--setup",
-            setup_id,
-            "--json",
-        ])
+        !run_cli(&cli_args!("workholding" "add-pin" proj_arg "--fixture" plate_id "--grid" grid_arg "--setup" setup_id "--json"))
         .success()
     } else {
         false
@@ -934,18 +759,7 @@ fn probe_invalid_plate_hardware_cli(
 
     let invalid_clamp_rejected = if let Some(bad_grid) = req.invalid_clamp_grid {
         let grid_arg = format!("{},{}", bad_grid.col, bad_grid.row);
-        !run_cli(&[
-            "workholding",
-            "add-plate-clamp",
-            proj_arg,
-            "--fixture",
-            plate_id,
-            "--grid",
-            &grid_arg,
-            "--setup",
-            setup_id,
-            "--json",
-        ])
+        !run_cli(&cli_args!("workholding" "add-plate-clamp" proj_arg "--fixture" plate_id "--grid" grid_arg "--setup" setup_id "--json"))
         .success()
     } else {
         false

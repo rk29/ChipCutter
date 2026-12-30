@@ -11,19 +11,47 @@ use serde_json::json;
 
 use super::{McpDriver, McpSession, error_payload_text};
 use crate::{
-    driver::{
-        DriverKind, not_applicable,
-        surface_command_parity_types::{
-            AdvisorFixScopeObs, CUSTOM_GLOBAL_TOOL_ID, CUSTOM_USER_MACHINE_ID, CUSTOM_USER_POST_ID,
-            CanonicalDtoObs, MachineLibraryObs, McpParityObs, SurfaceCommandParityOutcome,
-            SurfaceCommandParityRequest, seed_isolated_drifted_project_on_disk,
-        },
+    driver::surface_command_parity_types::{
+        AdvisorFixScopeObs, CUSTOM_GLOBAL_TOOL_ID, CUSTOM_USER_MACHINE_ID, CUSTOM_USER_POST_ID,
+        CanonicalDtoObs, MachineLibraryObs, McpParityObs, McpParityRequest,
+        SurfaceCommandParityOutcome, SurfaceCommandParityRequest,
     },
     registry::StepError,
     steps::params::{AdvisorFixScope, CanonicalDtoReportKind, MachineSetupCatalogKind},
 };
 
 impl McpDriver {
+    pub(super) fn mcp_automation_parity_execute_impl(
+        &mut self,
+        project: &mut ProjectDocument,
+        model_files: &BTreeMap<String, Vec<u8>>,
+        req: McpParityRequest,
+    ) -> Result<McpParityObs, StepError> {
+        let out = match req {
+            McpParityRequest::UpdateViseClearance { new_clearance_mm } => {
+                self.mcp_update_vise_clearance(project, model_files, new_clearance_mm)?
+            }
+            McpParityRequest::AttachImportedFixtureDefaultClearance => {
+                self.mcp_attach_imported_fixture_default(project, model_files)?
+            }
+            McpParityRequest::BuildCarryoverWithCustomPost => {
+                self.mcp_build_carryover_custom_post(project, model_files)?
+            }
+            McpParityRequest::AdvisorCheckFilteredSecondOp => {
+                self.mcp_advisor_check_filtered_second_op(project, model_files)?
+            }
+            McpParityRequest::UpdateMissingFixture => {
+                self.mcp_update_missing_fixture(project, model_files)?
+            }
+        };
+        match out {
+            SurfaceCommandParityOutcome::McpParity(obs) => Ok(obs),
+            other => Err(StepError::Execution(format!(
+                "unexpected McpParity outcome: {other:?}"
+            ))),
+        }
+    }
+
     pub(super) fn p60_execute_impl(
         &mut self,
         project: &mut ProjectDocument,
@@ -31,39 +59,6 @@ impl McpDriver {
         req: SurfaceCommandParityRequest,
     ) -> Result<SurfaceCommandParityOutcome, StepError> {
         match req {
-            SurfaceCommandParityRequest::CliWorkholding { .. }
-            | SurfaceCommandParityRequest::CliOpSetTabs { .. }
-            | SurfaceCommandParityRequest::CliOpMaterializePreset
-            | SurfaceCommandParityRequest::CliKeepout { .. }
-            | SurfaceCommandParityRequest::CliSketch { .. }
-            | SurfaceCommandParityRequest::CliProjectEditModel
-            | SurfaceCommandParityRequest::CliCompletenessFault { .. } => {
-                Err(not_applicable(DriverKind::Mcp, "cli_command_completeness"))
-            }
-            SurfaceCommandParityRequest::DesktopBackplotPlungeCollision
-            | SurfaceCommandParityRequest::DesktopValidateMultiPartTravel
-            | SurfaceCommandParityRequest::DesktopBatchExportCriticalBlocked
-            | SurfaceCommandParityRequest::DesktopBatchExportUnverifiedOverride
-            | SurfaceCommandParityRequest::DesktopOpenDriftedAndResync { .. }
-            | SurfaceCommandParityRequest::DesktopUndoAfterDriftResync
-            | SurfaceCommandParityRequest::DesktopOpenDriftedAndKeep { .. } => {
-                Err(not_applicable(DriverKind::Mcp, "desktop_gui_only"))
-            }
-            SurfaceCommandParityRequest::McpUpdateViseClearance { new_clearance_mm } => {
-                self.mcp_update_vise_clearance(project, model_files, new_clearance_mm)
-            }
-            SurfaceCommandParityRequest::McpAttachImportedFixtureDefaultClearance => {
-                self.mcp_attach_imported_fixture_default(project, model_files)
-            }
-            SurfaceCommandParityRequest::McpBuildCarryoverWithCustomPost => {
-                self.mcp_build_carryover_custom_post(project, model_files)
-            }
-            SurfaceCommandParityRequest::McpAdvisorCheckFilteredSecondOp => {
-                self.mcp_advisor_check_filtered_second_op(project, model_files)
-            }
-            SurfaceCommandParityRequest::McpUpdateMissingFixture => {
-                self.mcp_update_missing_fixture(project, model_files)
-            }
             SurfaceCommandParityRequest::RunAdvisorFixScope { scope } => {
                 self.mcp_advisor_fix_scope(project, model_files, scope)
             }
@@ -82,22 +77,6 @@ impl McpDriver {
                 config_dir,
                 catalog,
             } => mcp_library_delete_custom(&config_dir, catalog),
-            SurfaceCommandParityRequest::LibrarySeedDriftedProject {
-                config_dir,
-                project_path,
-                orig_dia_mm,
-                updated_global_dia_mm,
-            } => {
-                seed_isolated_drifted_project_on_disk(
-                    &config_dir,
-                    &project_path,
-                    orig_dia_mm,
-                    updated_global_dia_mm,
-                )?;
-                Ok(SurfaceCommandParityOutcome::MachineLibrary(
-                    MachineLibraryObs::default(),
-                ))
-            }
             SurfaceCommandParityRequest::LibraryUpdateGlobalToolDia {
                 config_dir,
                 project_path,
@@ -132,11 +111,7 @@ impl McpDriver {
         let fid = project.setups[0].fixtures[0].id.clone();
         let _ = sess.call_tool_ok(
             "workholding_add",
-            json!({
-                "action": "update",
-                "fixture": fid,
-                "margin_mm": new_clearance_mm,
-            }),
+            json!({ "action": "update", "fixture": fid, "margin_mm": new_clearance_mm }),
         )?;
         let listed = sess.call_tool_ok("workholding_list", json!({}))?;
         let clearance = listed["setups"]
@@ -171,11 +146,7 @@ impl McpDriver {
             .map_err(|e| StepError::Execution(format!("write fixture step: {e}")))?;
         let added = sess.call_tool_ok(
             "project_models",
-            json!({
-                "action": "add",
-                "path": step_path.display().to_string(),
-                "role": "fixture",
-            }),
+            json!({ "action": "add", "path": step_path.display().to_string(), "role": "fixture" }),
         )?;
         let model_id = added["id"]
             .as_str()
@@ -184,11 +155,7 @@ impl McpDriver {
             .to_string();
         let _ = sess.call_tool_ok(
             "workholding_add",
-            json!({
-                "kind": "model",
-                "model_id": model_id,
-                "id": "fix_default_clearance",
-            }),
+            json!({ "kind": "model", "model_id": model_id, "id": "fix_default_clearance" }),
         )?;
         let doc = sess.read_project_manifest()?;
         let clearance = doc.setups[0]
@@ -229,12 +196,7 @@ impl McpDriver {
         let out_dir = dir.join("gcode_out");
         let build_val = sess.call_tool_ok(
             "build_gcode",
-            json!({
-                "output_dir": out_dir.display().to_string(),
-                "resolution": "standard",
-                "backend": "cpu",
-                "allow_warnings": true,
-            }),
+            json!({ "output_dir": out_dir.display().to_string(), "resolution": "standard", "backend": "cpu", "allow_warnings": true }),
         )?;
         let summary: chip_project::reports::BuildSummaryJson = serde_json::from_value(build_val)
             .map_err(|e| StepError::Execution(format!("parse BuildSummaryJson: {e}")))?;
@@ -267,13 +229,7 @@ impl McpDriver {
             self.open_session_with_project("p60_mcp_adv_filter", project, model_files)?;
         let setup_id = project.setups[0].id.clone();
         let op2_id = project.setups[0].operations[1].id.clone();
-        let val = sess.call_tool_ok(
-            "advisor_check",
-            json!({
-                "setup": setup_id,
-                "op": op2_id,
-            }),
-        )?;
+        let val = sess.call_tool_ok("advisor_check", json!({ "setup": setup_id, "op": op2_id }))?;
         let op_count = val["report"]["setups"].as_array().map(|setups| {
             setups
                 .iter()
@@ -295,11 +251,7 @@ impl McpDriver {
             self.open_session_with_project("p60_mcp_missing_fix", project, model_files)?;
         let (is_err, payload) = sess.call_tool(
             "workholding_add",
-            json!({
-                "action": "update",
-                "fixture": "nonexistent_fixture_id",
-                "margin_mm": 3.0,
-            }),
+            json!({ "action": "update", "fixture": "nonexistent_fixture_id", "margin_mm": 3.0 }),
         )?;
         Ok(SurfaceCommandParityOutcome::McpParity(McpParityObs {
             rejected: is_err,
@@ -323,10 +275,7 @@ impl McpDriver {
         let op_id = project.setups[0].operations[0].id.clone();
         let val = sess.call_tool_ok(
             "advisor_fix",
-            json!({
-                "op": op_id,
-                "all": matches!(scope, AdvisorFixScope::AllSeverities),
-            }),
+            json!({ "op": op_id, "all": matches!(scope, AdvisorFixScope::AllSeverities) }),
         )?;
         let report: chip_project::reports::AdvisorFixReportJson = serde_json::from_value(val)
             .map_err(|e| StepError::Execution(format!("parse AdvisorFixReportJson: {e}")))?;
@@ -396,10 +345,7 @@ fn mcp_emit_gen_build_dto(
             let out_dir = dir.join("build_out");
             let val = sess.call_tool_ok(
                 "build_gcode",
-                json!({
-                    "output_dir": out_dir.display().to_string(),
-                    "skip_sim": true,
-                }),
+                json!({ "output_dir": out_dir.display().to_string(), "skip_sim": true }),
             )?;
             Ok((
                 serde_json::to_string(&val)
@@ -427,10 +373,7 @@ fn mcp_emit_advisor_verify_sim_dto(
         CanonicalDtoReportKind::VerifyGcodeReport => {
             let val = sess.call_tool_ok(
                 "verify_gcode",
-                json!({
-                    "gcode_text": "G21 G90 G54\nT1 M6\nS12000 M3\nG0 Z10\nG1 Z-1 F300\nM30\n",
-                    "resolution": "standard",
-                }),
+                json!({ "gcode_text": "G21 G90 G54\nT1 M6\nS12000 M3\nG0 Z10\nG1 Z-1 F300\nM30\n", "resolution": "standard" }),
             )?;
             Ok((
                 serde_json::to_string(&val)
@@ -442,11 +385,7 @@ fn mcp_emit_advisor_verify_sim_dto(
             let _ = sess.call_tool_ok("generate", json!({}))?;
             let val = sess.call_tool_ok(
                 "simulate",
-                json!({
-                    "engine": "heightmap",
-                    "resolution": "standard",
-                    "backend": "cpu",
-                }),
+                json!({ "engine": "heightmap", "resolution": "standard", "backend": "cpu" }),
             )?;
             Ok((
                 serde_json::to_string(&val)
@@ -461,17 +400,7 @@ fn mcp_emit_advisor_verify_sim_dto(
 fn mcp_create_global_tool(sess: &mut McpSession) -> Result<(String, bool), StepError> {
     let _ = sess.call_tool_ok(
         "tools_manage",
-        json!({
-            "action": "add",
-            "scope": "global",
-            "id": CUSTOM_GLOBAL_TOOL_ID,
-            "name": "Shop Custom 6mm Flat",
-            "cutter_type": "flat",
-            "diameter_mm": 6.0,
-            "flute_length_mm": 16.0,
-            "overall_length_mm": 50.0,
-            "flutes": 3,
-        }),
+        json!({ "action": "add", "scope": "global", "id": CUSTOM_GLOBAL_TOOL_ID, "name": "Shop Custom 6mm Flat", "cutter_type": "flat", "diameter_mm": 6.0, "flute_length_mm": 16.0, "overall_length_mm": 50.0, "flutes": 3 }),
     )?;
     let list = sess.call_tool_ok("tools_list", json!({ "scope": "global" }))?;
     let present = list["tools"]
@@ -483,12 +412,7 @@ fn mcp_create_global_tool(sess: &mut McpSession) -> Result<(String, bool), StepE
 fn mcp_create_user_machine(sess: &mut McpSession) -> Result<(String, bool), StepError> {
     let _ = sess.call_tool_ok(
         "machines_manage",
-        json!({
-            "action": "clone",
-            "id": "generic",
-            "new_id": CUSTOM_USER_MACHINE_ID,
-            "name": "Shop Custom Mill",
-        }),
+        json!({ "action": "clone", "id": "generic", "new_id": CUSTOM_USER_MACHINE_ID, "name": "Shop Custom Mill" }),
     )?;
     let list = sess.call_tool_ok("machines_manage", json!({ "action": "list" }))?;
     let present = list["machines"]
@@ -500,12 +424,7 @@ fn mcp_create_user_machine(sess: &mut McpSession) -> Result<(String, bool), Step
 fn mcp_create_user_post(sess: &mut McpSession) -> Result<(String, bool), StepError> {
     let _ = sess.call_tool_ok(
         "posts_manage",
-        json!({
-            "action": "clone",
-            "id": "grbl",
-            "new_id": CUSTOM_USER_POST_ID,
-            "name": "Shop Custom GRBL",
-        }),
+        json!({ "action": "clone", "id": "grbl", "new_id": CUSTOM_USER_POST_ID, "name": "Shop Custom GRBL" }),
     )?;
     let list = sess.call_tool_ok("posts_manage", json!({ "action": "list" }))?;
     let present = list["posts"]
@@ -547,27 +466,16 @@ fn mcp_library_mutate_builtin(
                 .clone();
             sess.call_tool(
                 "tools_manage",
-                json!({
-                    "action": "remove",
-                    "scope": "global",
-                    "tool": builtin_id,
-                }),
+                json!({ "action": "remove", "scope": "global", "tool": builtin_id }),
             )?
         }
         MachineSetupCatalogKind::UserMachine => sess.call_tool(
             "machines_manage",
-            json!({
-                "action": "delete",
-                "id": "generic",
-            }),
+            json!({ "action": "delete", "id": "generic" }),
         )?,
-        MachineSetupCatalogKind::UserPost => sess.call_tool(
-            "posts_manage",
-            json!({
-                "action": "delete",
-                "id": "grbl",
-            }),
-        )?,
+        MachineSetupCatalogKind::UserPost => {
+            sess.call_tool("posts_manage", json!({ "action": "delete", "id": "grbl" }))?
+        }
     };
     let err = if is_err {
         error_payload_text(&payload)
@@ -589,11 +497,7 @@ fn mcp_library_mutate_builtin(
 fn mcp_delete_global_tool(sess: &mut McpSession) -> Result<(String, bool), StepError> {
     let _ = sess.call_tool_ok(
         "tools_manage",
-        json!({
-            "action": "remove",
-            "scope": "global",
-            "tool": CUSTOM_GLOBAL_TOOL_ID,
-        }),
+        json!({ "action": "remove", "scope": "global", "tool": CUSTOM_GLOBAL_TOOL_ID }),
     )?;
     let list = sess.call_tool_ok("tools_list", json!({ "scope": "global" }))?;
     let present = list["tools"]
@@ -605,10 +509,7 @@ fn mcp_delete_global_tool(sess: &mut McpSession) -> Result<(String, bool), StepE
 fn mcp_delete_user_machine(sess: &mut McpSession) -> Result<(String, bool), StepError> {
     let _ = sess.call_tool_ok(
         "machines_manage",
-        json!({
-            "action": "delete",
-            "id": CUSTOM_USER_MACHINE_ID,
-        }),
+        json!({ "action": "delete", "id": CUSTOM_USER_MACHINE_ID }),
     )?;
     let list = sess.call_tool_ok("machines_manage", json!({ "action": "list" }))?;
     let present = list["machines"]
@@ -620,10 +521,7 @@ fn mcp_delete_user_machine(sess: &mut McpSession) -> Result<(String, bool), Step
 fn mcp_delete_user_post(sess: &mut McpSession) -> Result<(String, bool), StepError> {
     let _ = sess.call_tool_ok(
         "posts_manage",
-        json!({
-            "action": "delete",
-            "id": CUSTOM_USER_POST_ID,
-        }),
+        json!({ "action": "delete", "id": CUSTOM_USER_POST_ID }),
     )?;
     let list = sess.call_tool_ok("posts_manage", json!({ "action": "list" }))?;
     let present = list["posts"]
@@ -660,12 +558,7 @@ fn mcp_update_global_tool_and_reopen(
     let mut sess = McpSession::start(None, Some(config_dir.to_path_buf()))?;
     let _ = sess.call_tool_ok(
         "tools_manage",
-        json!({
-            "action": "edit",
-            "scope": "global",
-            "tool": CUSTOM_GLOBAL_TOOL_ID,
-            "diameter_mm": new_dia_mm,
-        }),
+        json!({ "action": "edit", "scope": "global", "tool": CUSTOM_GLOBAL_TOOL_ID, "diameter_mm": new_dia_mm }),
     )?;
     let _ = sess.call_tool_ok(
         "project_open",

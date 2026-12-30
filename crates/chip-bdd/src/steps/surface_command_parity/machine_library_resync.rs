@@ -5,10 +5,11 @@ use std::path::PathBuf;
 
 use chip_project::create_private_temp_extract_dir;
 
-use super::dispatch_p60;
+use super::{dispatch_desktop_safety_drift, dispatch_p60};
 use crate::{
     driver::surface_command_parity_types::{
-        CUSTOM_GLOBAL_TOOL_ID, MachineLibraryObs, SurfaceCommandParityRequest as Req,
+        CUSTOM_GLOBAL_TOOL_ID, DesktopSafetyDriftRequest as GuiReq, MachineLibraryObs,
+        SurfaceCommandParityRequest as Req, seed_isolated_drifted_project_on_disk,
     },
     registry::{StepError, StepRegistry},
     steps::params::MachineSetupCatalogKind,
@@ -83,13 +84,7 @@ pub fn register(reg: &mut StepRegistry) {
             let orig_dia_mm = args.var_num("orig_dia")?;
             let (config_dir, project_path) = ensure_isolated_workspace(w)?;
             w.surface_command_parity.seeded_orig_dia_mm = Some(orig_dia_mm);
-            let _ = w.dispatch_surface_command_parity(Req::LibrarySeedDriftedProject {
-                config_dir,
-                project_path,
-                orig_dia_mm,
-                updated_global_dia_mm: None,
-            })?;
-            Ok(())
+            seed_isolated_drifted_project_on_disk(&config_dir, &project_path, orig_dia_mm, None)
         },
     );
     reg.when_template(
@@ -120,13 +115,12 @@ pub fn register(reg: &mut StepRegistry) {
                 "seeded_orig_dia_mm"
             );
             let (config_dir, project_path) = ensure_isolated_workspace(w)?;
-            let _ = w.dispatch_surface_command_parity(Req::LibrarySeedDriftedProject {
-                config_dir,
-                project_path,
+            seed_isolated_drifted_project_on_disk(
+                &config_dir,
+                &project_path,
                 orig_dia_mm,
-                updated_global_dia_mm: Some(new_dia_mm),
-            })?;
-            Ok(())
+                Some(new_dia_mm),
+            )
         },
     );
     reg.when(
@@ -150,16 +144,16 @@ pub fn register(reg: &mut StepRegistry) {
         when_desktop_open_and_confirm_resync,
     );
     reg.when("I invoke desktop Undo after drift re-sync", |w| {
-        dispatch_p60(w, Req::DesktopUndoAfterDriftResync)
+        dispatch_desktop_safety_drift(w, GuiReq::UndoAfterDriftResync)
     });
 
     reg.when(
         "I open the project on desktop and choose Keep Project Values",
         |w| {
             let (config_dir, project_path) = ensure_isolated_workspace(w)?;
-            dispatch_p60(
+            dispatch_desktop_safety_drift(
                 w,
-                Req::DesktopOpenDriftedAndKeep {
+                GuiReq::OpenDriftedAndKeep {
                     config_dir,
                     project_path,
                 },
@@ -216,9 +210,9 @@ fn ensure_isolated_workspace(world: &mut BddWorld) -> Result<(PathBuf, PathBuf),
 
 fn when_desktop_open_and_confirm_resync(world: &mut BddWorld) -> Result<(), StepError> {
     let (config_dir, project_path) = ensure_isolated_workspace(world)?;
-    dispatch_p60(
+    dispatch_desktop_safety_drift(
         world,
-        Req::DesktopOpenDriftedAndResync {
+        GuiReq::OpenDriftedAndResync {
             config_dir,
             project_path,
         },

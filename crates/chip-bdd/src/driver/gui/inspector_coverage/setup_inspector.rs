@@ -78,12 +78,7 @@ pub(super) fn configure_fixed_box_stock(
         mode: Some(RawStockModeChoice::FixedBox),
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Stock);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "stock_initial")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Stock, "stock_initial")?;
 
     // Switch Stock Mode -> Fixed-Size Box Stock via real combo click.
     if !ui.select_combo_exact("Relative Box Stock", "Fixed-Size Box Stock")? {
@@ -110,28 +105,18 @@ pub(super) fn configure_fixed_box_stock(
     }
 
     // Cycle Y Alignment: Center Y -> Offset from -Y -> Offset from +Y -> Center Y
-    let y_seq = [
+    cap.fixed_box_y_alignments_switched += ui.cycle_combos(&[
         ("Center Y", "Offset from -Y"),
         ("Offset from -Y", "Offset from +Y"),
         ("Offset from +Y", "Center Y"),
-    ];
-    for (from, to) in y_seq {
-        if ui.select_combo_exact(from, to)? {
-            cap.fixed_box_y_alignments_switched += 1;
-        }
-    }
+    ])?;
 
     // Cycle Z Alignment: Offset from Top (+Z) -> Offset from Bottom (-Z) -> Center Z -> Offset from Top (+Z)
-    let z_seq = [
+    cap.fixed_box_z_alignments_switched += ui.cycle_combos(&[
         ("Offset from Top (+Z)", "Offset from Bottom (-Z)"),
         ("Offset from Bottom (-Z)", "Center Z"),
         ("Center Z", "Offset from Top (+Z)"),
-    ];
-    for (from, to) in z_seq {
-        if ui.select_combo_exact(from, to)? {
-            cap.fixed_box_z_alignments_switched += 1;
-        }
-    }
+    ])?;
 
     // Leave X in OffsetFromMin so FixedBox per-axis alignment is verified active.
     let _ = ui.select_combo_exact("Center X", "Offset from -X")?;
@@ -332,12 +317,7 @@ pub(super) fn enable_setup2_stock_carryover_only(
         mode: Some(RawStockModeChoice::RelativeBox),
         ..Default::default()
     };
-    app.set_active_setup_idx(1);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 1 });
-    app.set_setup_tab(SetupTab::Stock);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "stock_carryover_setup2")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 1, SetupTab::Stock, "stock_carryover_setup2")?;
     let s0_name = ui.app.project().setups[0].name.clone();
     let carry_opt = format!("Carry Over From: {s0_name}");
     if ui.select_combo_exact("Independent Raw Stock", &carry_opt)? {
@@ -359,12 +339,7 @@ pub(super) fn inspect_pure2d_stock_views(
         mode: Some(RawStockModeChoice::RelativeBox),
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Stock);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "pure2d_rel")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Stock, "pure2d_rel")?;
     let saw_sheet = ui.has_text_containing("Sheet Thickness (Z)");
     let _ = ui.select_combo_exact("Relative Box Stock", "Fixed-Size Box Stock")?;
     let saw_pure2d_anchor = ui.has_text_containing("Pure-2D Anchor");
@@ -443,12 +418,7 @@ pub(super) fn reset_wcs_target_bodies(
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
     let mut cap = SetupWcsOrientationCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "wcs_initial")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "wcs_initial")?;
     let reset_clicked = ui.click_exact("Reset to All")?;
     cap.target_bodies_filtered_and_reset =
         reset_clicked && ui.app.project().setups[0].target_bodies.is_empty();
@@ -462,12 +432,7 @@ pub(super) fn migrate_wcs_legacy_pose(
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
     let mut cap = SetupWcsOrientationCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "wcs_migrate_initial")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "wcs_migrate_initial")?;
     if ui.click_exact("Migrate Pose to Active Setup")? {
         cap.legacy_pose_migrated = !ui.app.project().setups[0].model_transform.is_identity();
     }
@@ -481,12 +446,7 @@ pub(super) fn clear_wcs_legacy_pose(
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
     let mut cap = SetupWcsOrientationCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "wcs_clear_initial")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "wcs_clear_initial")?;
     if ui.click_exact("Clear Legacy Pose")? {
         cap.legacy_pose_cleared_on_secondary = ui
             .app
@@ -505,12 +465,7 @@ pub(super) fn apply_wcs_quick_pose_presets(
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
     let mut cap = SetupWcsOrientationCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "wcs_presets_initial")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "wcs_presets_initial")?;
     for btn in [
         "Y-Up -> Z-Up (+90 X)",
         "Center XY",
@@ -532,12 +487,7 @@ pub(super) fn configure_wcs_slot_and_model_xyz(
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
     let mut cap = SetupWcsOrientationCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "wcs_slot_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "wcs_slot_start")?;
 
     let cur_slot = ui.app.project().setups[0].wcs_slot.label();
     if ui.select_combo_containing(cur_slot, "G55")? {
@@ -559,12 +509,7 @@ pub(super) fn configure_wcs_select_zx_mode(
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
     let mut cap = SetupWcsOrientationCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "wcs_zx_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "wcs_zx_start")?;
 
     if ui.select_combo_exact("Model XYZ", "Select Z & X Axes")? {
         let p_z = ui.click_exact("Flip Z")?;
@@ -615,12 +560,7 @@ pub(super) fn configure_wcs_select_xy_and_set_fine_rot(
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
     let mut cap = SetupWcsOrientationCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "wcs_xy_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "wcs_xy_start")?;
 
     if ui.select_combo_exact("Model XYZ", "Select XY Plane")? {
         let mut toggles_ok = true;
@@ -667,12 +607,7 @@ pub(super) fn reset_wcs_fine_rot(
     ctx: &egui::Context,
 ) -> Result<SetupWcsOrientationCapture, StepError> {
     let mut cap = SetupWcsOrientationCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "wcs_fine_z_reset_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "wcs_fine_z_reset_start")?;
     let clicked = ui.click_exact("0°")?;
     let orient = &ui.app.project().setups[0].wcs.orientation;
     cap.select_xy_plane_active = matches!(orient, WcsOrientationMode::SelectXYPlane { .. });
@@ -688,12 +623,7 @@ pub(super) fn configure_wcs_origin_source(
     ctx: &egui::Context,
     source: WcsOriginSourceChoice,
 ) -> Result<SetupWcsOriginStepCapture, StepError> {
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "wcs_origin_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "wcs_origin_start")?;
 
     let cur_lbl = match ui.app.project().setups[0].wcs.origin {
         WcsOriginMode::StockBoxPoint { .. } => "Stock Box (27-Pt)",
@@ -843,12 +773,7 @@ pub(super) fn configure_fixture_catalog_family(
     fixture: WorkholdingFixtureKind,
 ) -> Result<SetupFixturesCatalogCapture, StepError> {
     let mut cap = SetupFixturesCatalogCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "fix_empty")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "fix_empty")?;
 
     match fixture {
         WorkholdingFixtureKind::Vise => fixture_catalog_vise(&mut ui, &mut cap)?,
@@ -1038,12 +963,7 @@ pub(super) fn toggle_fixtures_display_and_avoidance(
     ctx: &egui::Context,
 ) -> Result<SetupFixturesCatalogCapture, StepError> {
     let mut cap = SetupFixturesCatalogCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "fix_toggle_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "fix_toggle_start")?;
 
     let vis_before = ui.app.highlight().show_fixtures;
     let vis_clicked = ui.click_exact("Show in viewport")?;
@@ -1063,12 +983,7 @@ pub(super) fn seed_standard_fixtures(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<(), StepError> {
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "fix_seed_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "fix_seed_start")?;
     for add_btn in ["+ Toe Clamp", "+ Keep-Out", "+ Cylinder", "+ 1-2-3 Block"] {
         let _ = ui.click_exact(add_btn)?;
     }
@@ -1080,12 +995,7 @@ pub(super) fn duplicate_fixture_row(
     ctx: &egui::Context,
 ) -> Result<SetupFixturesCatalogCapture, StepError> {
     let mut cap = SetupFixturesCatalogCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "fix_dup_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "fix_dup_start")?;
     cap.fixture_count_before = ui.app.project().setups[0].fixtures.len();
     let mut dup_worked = false;
     if let Some(row_rect) =
@@ -1111,12 +1021,7 @@ pub(super) fn delete_duplicated_fixture_row(
     ctx: &egui::Context,
 ) -> Result<SetupFixturesCatalogCapture, StepError> {
     let mut cap = SetupFixturesCatalogCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "fix_del_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "fix_del_start")?;
     cap.fixture_count_before = ui.app.project().setups[0].fixtures.len();
     let mut del_worked = false;
     if let Some(row_rect) =
@@ -1168,12 +1073,7 @@ pub(super) fn inspect_setup_heights_tab(
     ctx: &egui::Context,
 ) -> Result<SetupFixturesCatalogCapture, StepError> {
     let mut cap = SetupFixturesCatalogCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Heights);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "setup_heights_tab")?;
+    let ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Heights, "setup_heights_tab")?;
     cap.heights_controls_rendered =
         ui.has_text_containing("Clearance") || ui.has_text_containing("Retract");
     cap.rotary_and_heights_tabs_exercised = cap.heights_controls_rendered;
@@ -1188,12 +1088,7 @@ pub(super) fn configure_fixture_plate_presets_and_grid(
     ctx: &egui::Context,
 ) -> Result<SetupFixturePlateCapture, StepError> {
     let mut cap = SetupFixturePlateCapture::default();
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "plate_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "plate_start")?;
 
     if ui.select_combo_containing("+ Fixture Plate", "SMW Metric 20")? {
         cap.plate_added_via_menu = ui.app.project().setups[0]
@@ -1219,12 +1114,7 @@ pub(super) fn add_smw_fixture_plate_precondition(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<(), StepError> {
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "plate_hw_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "plate_hw_start")?;
     if !ui.select_combo_containing("+ Fixture Plate", "SMW Metric 20")? {
         return Err(StepError::Execution(
             "failed to add SMW Metric 20 fixture plate".to_string(),
@@ -1242,12 +1132,7 @@ pub(super) fn mount_fixture_plate_pins_and_ref_datum(
         plate_added_via_menu: true,
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "plate_pins_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "plate_pins_start")?;
     let mut added_both = true;
     for _ in 0..2 {
         if !ui.click_exact("+ Pin")? {
@@ -1325,12 +1210,7 @@ pub(super) fn snap_invalid_fixture_plate_pin(
         slot_error_banner_rendered: true,
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "plate_snap_pin_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "plate_snap_pin_start")?;
     let snapped = ui.click_exact("Snap")?;
     cap.slot_error_currently_absent = snapped && !ui.has_text_containing("slot error");
     cap.pin_snapped_to_valid_hole = cap.slot_error_currently_absent;
@@ -1351,12 +1231,7 @@ pub(super) fn delete_fixture_plate_pin2(
         plate_added_via_menu: true,
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "plate_del_pin_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "plate_del_pin_start")?;
     if let Some(pin_rect) = find_text_rect(&ui.last_shapes, "Pin 2") {
         let clusters =
             trailing_widget_clusters(&ui.last_shapes, pin_rect.center().y, pin_rect.right());
@@ -1382,12 +1257,7 @@ pub(super) fn mount_rotate_snap_fixture_plate_clamps(
         plate_added_via_menu: true,
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "plate_clamps_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "plate_clamps_start")?;
     let mut added_both = true;
     for _ in 0..2 {
         if !ui.click_exact("+ Clamp")? {
@@ -1417,12 +1287,7 @@ pub(super) fn delete_fixture_plate_clamp2(
         plate_added_via_menu: true,
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Fixtures);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "plate_del_clamp_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Fixtures, "plate_del_clamp_start")?;
     if let Some(clamp_rect) = find_text_rect(&ui.last_shapes, "Clamp 2") {
         let clusters =
             trailing_widget_clusters(&ui.last_shapes, clamp_rect.center().y, clamp_rect.right());
@@ -1496,12 +1361,7 @@ pub(super) fn exclude_multipart_beta(
         initial_part_count: app.project().models.len(),
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "mp_exclude_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "mp_exclude_start")?;
     if click_beta_cover_checkbox(&mut ui, "exclude_beta")? {
         cap.excluded_badge_rendered = ui.has_text_containing("Excluded");
         cap.beta_currently_excluded = ui.app.project().setups[0]
@@ -1521,12 +1381,7 @@ pub(super) fn reinclude_multipart_beta(
         initial_part_count: app.project().models.len(),
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "mp_reinclude_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "mp_reinclude_start")?;
     if click_beta_cover_checkbox(&mut ui, "reinclude_beta")? {
         cap.all_parts_currently_included = ui.app.project().setups[0]
             .part_placements
@@ -1545,12 +1400,7 @@ pub(super) fn arrange_multipart_xy(
         initial_part_count: app.project().models.len(),
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "mp_arrange_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "mp_arrange_start")?;
     if ui.click_exact("Arrange Parts in XY")? {
         let pls = &ui.app.project().setups[0].part_placements;
         cap.arranged_parts_in_xy = pls.len() >= 2
@@ -1574,12 +1424,7 @@ pub(super) fn activate_multipart_gizmo_move(
         initial_part_count: app.project().models.len(),
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "mp_gizmo_move_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "mp_gizmo_move_start")?;
     select_alpha_active_part(&mut ui)?;
     let _ = ui.click_exact("Move (G)")?;
     let _ = ui.click_exact("Snap")?;
@@ -1597,12 +1442,7 @@ pub(super) fn activate_multipart_gizmo_rotate(
         initial_part_count: app.project().models.len(),
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "mp_gizmo_rotate_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "mp_gizmo_rotate_start")?;
     select_alpha_active_part(&mut ui)?;
     let _ = ui.click_exact("Rotate (R)")?;
     let _ = ui.click_exact("Snap")?;
@@ -1620,12 +1460,7 @@ pub(super) fn disable_multipart_gizmo(
         initial_part_count: app.project().models.len(),
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "mp_gizmo_off_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "mp_gizmo_off_start")?;
     let _ = ui.click_exact("Off")?;
     cap.gizmo_currently_enabled = ui.app.part_gizmo_state().enabled;
     cap.frames_audited = ui.frames_audited;
@@ -1640,12 +1475,7 @@ pub(super) fn apply_multipart_orientation_presets(
         initial_part_count: app.project().models.len(),
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "mp_presets_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "mp_presets_start")?;
     select_alpha_active_part(&mut ui)?;
     for btn in [
         "Y-Up -> Z-Up (+90 X)",
@@ -1669,12 +1499,7 @@ pub(super) fn reset_multipart_placement(
         initial_part_count: app.project().models.len(),
         ..Default::default()
     };
-    app.set_active_setup_idx(0);
-    app.set_inspector_focus(InspectorFocus::Setup { setup_idx: 0 });
-    app.set_setup_tab(SetupTab::Wcs);
-
-    let mut ui = UiDriver::inspector(app, ctx);
-    let _ = ui.settle(2, "mp_reset_start")?;
+    let mut ui = UiDriver::setup_tab(app, ctx, 0, SetupTab::Wcs, "mp_reset_start")?;
     if ui.click_exact("Reset Part Placement")? {
         cap.part_placement_reset = ui.app.project().setups[0]
             .part_placements

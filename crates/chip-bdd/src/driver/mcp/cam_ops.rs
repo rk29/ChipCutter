@@ -43,11 +43,7 @@ impl McpDriver {
         let mut session = McpSession::start(None, Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "tools_manage",
-            json!({
-                "action": "import_fusion",
-                "fusion_path": in_path.display().to_string(),
-                "name": lib_name,
-            }),
+            json!({ "action": "import_fusion", "fusion_path": in_path.display().to_string(), "name": lib_name }),
         )?;
         if is_err {
             let msg = error_payload_text(&payload);
@@ -104,9 +100,7 @@ impl McpDriver {
         )?;
         let cl_path = dir.join("generated_cl.json");
 
-        let mut args = json!({
-            "emit_cl_path": cl_path.display().to_string(),
-        });
+        let mut args = json!({ "emit_cl_path": cl_path.display().to_string() });
         if let Some(obj) = args.as_object_mut() {
             if let Some(sf) = req.setup_filter {
                 obj.insert("setup".to_string(), json!(sf));
@@ -204,11 +198,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_op_edit", project, model_bytes, None)?;
         let payload = session.call_tool_ok(
             "op_edit",
-            json!({
-                "setup": setup_id,
-                "op": op_id,
-                "stepdown": stepdown_mm.to_string(),
-            }),
+            json!({ "setup": setup_id, "op": op_id, "stepdown": stepdown_mm.to_string() }),
         )?;
         let invalidated_op_ids: Vec<String> = payload["invalidated_op_ids"]
             .as_array()
@@ -242,12 +232,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_param_sketch", project, None, None)?;
         let _ = session.call_tool_ok(
             "sketch_manage",
-            json!({
-                "action": "create",
-                "id": spec.sketch_id,
-                "name": spec.sketch_name,
-                "setup": spec.setup_id,
-            }),
+            json!({ "action": "create", "id": spec.sketch_id, "name": spec.sketch_name, "setup": spec.setup_id }),
         )?;
 
         let width_expr = format!("stock_x - {}", spec.margin_mm);
@@ -305,12 +290,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_sketch_constr", project, None, None)?;
         let _ = session.call_tool_ok(
             "sketch_manage",
-            json!({
-                "action": "set_construction",
-                "sketch": sketch_id,
-                "entity": entity_id,
-                "is_construction": is_construction,
-            }),
+            json!({ "action": "set_construction", "sketch": sketch_id, "entity": entity_id, "is_construction": is_construction }),
         )?;
         let mut reloaded = session.read_project_manifest()?;
         for sk in &mut reloaded.sketches {
@@ -334,11 +314,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_sketch_extract", project, model_bytes, None)?;
         let payload = session.call_tool_ok(
             "sketch_manage",
-            json!({
-                "action": "extract_features",
-                "sketch": sketch_id,
-                "setup": setup_id,
-            }),
+            json!({ "action": "extract_features", "sketch": sketch_id, "setup": setup_id }),
         )?;
         if payload["aligned"].as_bool() == Some(false)
             && payload["error_kind"].as_str() == Some("sketch_not_aligned_with_setup_z")
@@ -377,17 +353,7 @@ impl McpDriver {
         };
         let _ = session.call_tool_ok(
             "sketch_manage",
-            json!({
-                "action": "add_text",
-                "sketch": sketch_id,
-                "text": spec.content,
-                "font": font_arg,
-                "height": spec.cap_height.value_mm,
-                "x": spec.x.value_mm,
-                "y": spec.y.value_mm,
-                "h_align": h_align,
-                "v_align": v_align,
-            }),
+            json!({ "action": "add_text", "sketch": sketch_id, "text": spec.content, "font": font_arg, "height": spec.cap_height.value_mm, "x": spec.x.value_mm, "y": spec.y.value_mm, "h_align": h_align, "v_align": v_align }),
         )?;
 
         let mut reloaded = session.read_project_manifest()?;
@@ -419,12 +385,7 @@ impl McpDriver {
         for op_id in op_ids {
             let _ = session.call_tool_ok(
                 "keepout_manage",
-                json!({
-                    "action": "link",
-                    "id": keepout_id,
-                    "op": op_id,
-                    "setup": setup_id,
-                }),
+                json!({ "action": "link", "id": keepout_id, "op": op_id, "setup": setup_id }),
             )?;
         }
         *project = session.read_project_manifest()?;

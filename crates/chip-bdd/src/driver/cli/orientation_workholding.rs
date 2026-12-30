@@ -109,14 +109,7 @@ impl CliDriver {
         let cfg_dir = self.alloc_workspace("bdd_cli_machine_resolve")?;
         let cfg_arg = cfg_dir.to_string_lossy().into_owned();
         let machine_json: MachineCliJson = run_cli_json(
-            &[
-                "machines",
-                "inspect",
-                id_or_alias,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
+            &cli_args!("machines" "inspect" id_or_alias "--config-dir" cfg_arg "--json"),
             &format!("machines inspect {id_or_alias}"),
         )?;
         Ok(machine_json.machine)
@@ -182,8 +175,7 @@ impl CliDriver {
             }
         }
         owned.push("--json".to_string());
-        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let _ = run_cli_ok(&refs, "setup set-model-pose")?;
+        let _ = run_cli_ok(&owned, "setup set-model-pose")?;
         *project = reload_project(&proj_path, "after setup set-model-pose")?;
         Ok(())
     }
@@ -200,15 +192,7 @@ impl CliDriver {
         let setup_id = setup_id_at(project, setup_idx)?;
         let proj_arg = proj_path.to_string_lossy().into_owned();
         let _ = run_cli_ok(
-            &[
-                "setup",
-                "set-model-pose",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--reset",
-                "--json",
-            ],
+            &cli_args!("setup" "set-model-pose" proj_arg "--setup" setup_id "--reset" "--json"),
             "setup set-model-pose --reset",
         )?;
         *project = reload_project(&proj_path, "after setup set-model-pose --reset")?;
@@ -230,26 +214,7 @@ impl CliDriver {
         let [rx, ry, rz] = transform.rotate_deg.map(|v| v.to_string());
         let [mx, my, mz] = transform.translate_mm.map(|v| v.to_string());
         let _ = run_cli_ok(
-            &[
-                "setup",
-                "set-stock",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--rot-x",
-                &rx,
-                "--rot-y",
-                &ry,
-                "--rot-z",
-                &rz,
-                "--move-x",
-                &mx,
-                "--move-y",
-                &my,
-                "--move-z",
-                &mz,
-                "--json",
-            ],
+            &cli_args!("setup" "set-stock" proj_arg "--setup" setup_id "--rot-x" rx "--rot-y" ry "--rot-z" rz "--move-x" mx "--move-y" my "--move-z" mz "--json"),
             "setup set-stock",
         )?;
         *project = reload_project(&proj_path, "after setup set-stock")?;

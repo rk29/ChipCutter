@@ -43,15 +43,8 @@ impl CliDriver {
 
         let in_arg = in_path.to_string_lossy();
         let out_arg = out_path.to_string_lossy();
-        let out = run_cli(&[
-            "tools",
-            "import-fusion",
-            &in_arg,
-            "-o",
-            &out_arg,
-            "--name",
-            lib_name,
-        ]);
+        let out =
+            run_cli(&cli_args!("tools" "import-fusion" in_arg "-o" out_arg "--name" lib_name));
         if !out.success() {
             let msg = cli_error_text(&out);
             let lower = msg.to_ascii_lowercase();
@@ -223,18 +216,7 @@ impl CliDriver {
         let stepdown_arg = stepdown_mm.to_string();
 
         let parsed: OpEditCliJson = run_cli_json(
-            &[
-                "op",
-                "edit",
-                &proj_arg,
-                "--setup",
-                &setup_id,
-                "--op",
-                op_id,
-                "--stepdown",
-                &stepdown_arg,
-                "--json",
-            ],
+            &cli_args!("op" "edit" proj_arg "--setup" setup_id "--op" op_id "--stepdown" stepdown_arg "--json"),
             "op edit --json",
         )?;
         let mut reloaded = reload_project(&proj_path, "after op edit")?;
@@ -364,18 +346,7 @@ impl CliDriver {
         let val_arg = if is_construction { "true" } else { "false" };
 
         run_cli_ok(
-            &[
-                "sketch",
-                "set-construction",
-                &proj_arg,
-                "--sketch",
-                sketch_id,
-                "--entity",
-                entity_id,
-                "--value",
-                val_arg,
-                "--json",
-            ],
+            &cli_args!("sketch" "set-construction" proj_arg "--sketch" sketch_id "--entity" entity_id "--value" val_arg "--json"),
             "sketch set-construction",
         )?;
 
@@ -401,16 +372,9 @@ impl CliDriver {
         let setup_id = setup_id_at(project, setup_idx)?;
         let proj_arg = proj_path.to_string_lossy();
 
-        let out = run_cli(&[
-            "sketch",
-            "extract-features",
-            &proj_arg,
-            "--sketch",
-            sketch_id,
-            "--setup",
-            &setup_id,
-            "--json",
-        ]);
+        let out = run_cli(
+            &cli_args!("sketch" "extract-features" proj_arg "--sketch" sketch_id "--setup" setup_id "--json"),
+        );
         if out.success() {
             return Ok(Ok(()));
         }
@@ -513,10 +477,7 @@ impl CliDriver {
 
         for op_id in op_ids {
             run_cli_ok(
-                &[
-                    "keepout", "link", &proj_arg, "--id", keepout_id, "--op", op_id, "--setup",
-                    &setup_id, "--json",
-                ],
+                &cli_args!("keepout" "link" proj_arg "--id" keepout_id "--op" op_id "--setup" setup_id "--json"),
                 &format!("keepout link ({op_id})"),
             )?;
         }

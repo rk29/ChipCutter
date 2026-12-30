@@ -25,10 +25,6 @@ use crate::{
     },
 };
 
-fn svec(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| (*s).to_string()).collect()
-}
-
 impl CliDriver {
     fn run_cli_p56_reload(
         &mut self,
@@ -42,8 +38,7 @@ impl CliDriver {
             self.write_project_and_models(prefix, project, None, Some(model_files))?;
         let proj_arg = proj_path.to_string_lossy().to_string();
         let owned = build_args(&proj_arg);
-        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let _ = run_cli_ok(&refs, label)?;
+        let _ = run_cli_ok(&owned, label)?;
         *project = reload_project(&proj_path, label)?;
         Ok(())
     }
@@ -98,7 +93,7 @@ impl CliDriver {
                     "workholding add-model",
                     |dir, p| {
                         let m = dir.join(&fixture_file_name).to_string_lossy().to_string();
-                        svec(&["workholding", "add-model", p, &m, "--setup", &sid, "--json"])
+                        cli_args!["workholding", "add-model", p, &m, "--setup", &sid, "--json"]
                     },
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -114,18 +109,7 @@ impl CliDriver {
                     project,
                     model_files,
                     "workholding remove",
-                    |_, p| {
-                        svec(&[
-                            "workholding",
-                            "remove",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--id",
-                            &fid,
-                            "--json",
-                        ])
-                    },
+                    |_, p| cli_args!("workholding" "remove" p "--setup" sid "--id" fid "--json"),
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
@@ -148,17 +132,11 @@ impl CliDriver {
                     model_files,
                     |_, p| match fault {
                         WorkholdingFixtureFault::OutOfRangeFixtureIndex => {
-                            svec(&["workholding", "remove", p, "--setup", &sid, "--id", "999"])
+                            cli_args!["workholding", "remove", p, "--setup", &sid, "--id", "999"]
                         }
-                        WorkholdingFixtureFault::BlankFixtureName => svec(&[
-                            "workholding",
-                            "add-vise",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--name",
-                            "   ",
-                        ]),
+                        WorkholdingFixtureFault::BlankFixtureName => {
+                            cli_args!("workholding" "add-vise" p "--setup" sid "--name" "   ")
+                        }
                         _ => unreachable!(),
                     },
                 )?;
@@ -186,25 +164,10 @@ impl CliDriver {
                     "workholding wizard",
                     |p| match wizard_kind {
                         WorkholdingWizardKind::FlipJig => {
-                            svec(&["workholding", "flip-jig", p, "--setup", &sid, "--json"])
+                            cli_args!["workholding", "flip-jig", p, "--setup", &sid, "--json"]
                         }
-                        WorkholdingWizardKind::SoftJaw => svec(&[
-                            "workholding",
-                            "soft-jaws",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--add-setup",
-                            "--json",
-                        ]),
-                        WorkholdingWizardKind::FixturePlate => svec(&[
-                            "workholding",
-                            "plate-flip-wizard",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--json",
-                        ]),
+                        WorkholdingWizardKind::SoftJaw => cli_args!("workholding" "soft-jaws" p "--setup" sid "--add-setup" "--json"),
+                        WorkholdingWizardKind::FixturePlate => cli_args!("workholding" "plate-flip-wizard" p "--setup" sid "--json"),
                     },
                 )?;
                 let created_op_ids = collect_new_op_ids(&before_doc, project);
@@ -237,17 +200,7 @@ impl CliDriver {
                     project,
                     model_files,
                     |_, p| {
-                        svec(&[
-                            "workholding",
-                            "add-pin",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--fixture",
-                            &fid,
-                            "--grid",
-                            grid,
-                        ])
+                        cli_args!("workholding" "add-pin" p "--setup" sid "--fixture" fid "--grid" grid)
                     },
                 )?;
                 let after = PlateHardwareSnapshot::from_project(project, setup_idx, fixture_idx);
@@ -275,19 +228,7 @@ impl CliDriver {
                     model_files,
                     "setup set-part-pose",
                     |_, p| {
-                        svec(&[
-                            "setup",
-                            "set-part-pose",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--part",
-                            &model_id,
-                            "--mirror-x",
-                            "--translate",
-                            &tr,
-                            "--json",
-                        ])
+                        cli_args!("setup" "set-part-pose" p "--setup" sid "--part" model_id "--mirror-x" "--translate" tr "--json")
                     },
                 )?;
                 let part_cads = load_part_cads_from_files(project, model_files)?;
@@ -323,18 +264,7 @@ impl CliDriver {
                     model_files,
                     "setup set-model-pose",
                     |_, p| {
-                        svec(&[
-                            "setup",
-                            "set-model-pose",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--move-x",
-                            &px,
-                            "--move-y",
-                            &py,
-                            "--json",
-                        ])
+                        cli_args!("setup" "set-model-pose" p "--setup" sid "--move-x" px "--move-y" py "--json")
                     },
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -352,20 +282,7 @@ impl CliDriver {
                     model_files,
                     "setup arrange-parts",
                     |p| {
-                        svec(&[
-                            "setup",
-                            "arrange-parts",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--mode",
-                            "grid-xy",
-                            "--gap",
-                            &gap,
-                            "--max-row-width",
-                            &mw,
-                            "--json",
-                        ])
+                        cli_args!("setup" "arrange-parts" p "--setup" sid "--mode" "grid-xy" "--gap" gap "--max-row-width" mw "--json")
                     },
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -378,16 +295,7 @@ impl CliDriver {
                     model_files,
                     "setup align-parts",
                     |p| {
-                        svec(&[
-                            "setup",
-                            "align-parts",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--align",
-                            "center-y",
-                            "--json",
-                        ])
+                        cli_args!("setup" "align-parts" p "--setup" sid "--align" "center-y" "--json")
                     },
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -405,20 +313,7 @@ impl CliDriver {
                     model_files,
                     "setup pattern-parts mirror-xy",
                     |p| {
-                        svec(&[
-                            "setup",
-                            "pattern-parts",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--mode",
-                            "mirror-xy",
-                            "--source-part",
-                            &model_id,
-                            "--offset",
-                            &off,
-                            "--json",
-                        ])
+                        cli_args!("setup" "pattern-parts" p "--setup" sid "--mode" "mirror-xy" "--source-part" model_id "--offset" off "--json")
                     },
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -430,17 +325,7 @@ impl CliDriver {
                     project,
                     model_files,
                     "setup pattern-parts --clear",
-                    |p| {
-                        svec(&[
-                            "setup",
-                            "pattern-parts",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--clear",
-                            "--json",
-                        ])
-                    },
+                    |p| cli_args!("setup" "pattern-parts" p "--setup" sid "--clear" "--json"),
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
@@ -465,25 +350,7 @@ impl CliDriver {
                     model_files,
                     "setup nest-sheet",
                     |p| {
-                        svec(&[
-                            "setup",
-                            "nest-sheet",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--sheet-width",
-                            &sw,
-                            "--sheet-height",
-                            &sh,
-                            "--margin",
-                            "5.0",
-                            "--part-spacing",
-                            &gap,
-                            "--qty",
-                            &qty,
-                            "--sync-stock",
-                            "--json",
-                        ])
+                        cli_args!("setup" "nest-sheet" p "--setup" sid "--sheet-width" sw "--sheet-height" sh "--margin" "5.0" "--part-spacing" gap "--qty" qty "--sync-stock" "--json")
                     },
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
@@ -501,57 +368,10 @@ impl CliDriver {
                     project,
                     model_files,
                     |_, p| match fault {
-                        PlacementFault::NonFinitePartPose => svec(&[
-                            "setup",
-                            "set-part-pose",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--part",
-                            &model_id,
-                            "--translate",
-                            "NaN,0,0",
-                        ]),
-                        PlacementFault::NegativeArrangeSpacing => svec(&[
-                            "setup",
-                            "arrange-parts",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--mode",
-                            "grid-xy",
-                            "--gap",
-                            "-5.0",
-                            "--max-row-width",
-                            "200.0",
-                        ]),
-                        PlacementFault::UnknownPatternId => svec(&[
-                            "setup",
-                            "pattern-parts",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--clear",
-                            "--pattern-id",
-                            "nonexistent_pattern_999",
-                        ]),
-                        PlacementFault::OversizedSheetNestPart => svec(&[
-                            "setup",
-                            "nest-sheet",
-                            p,
-                            "--setup",
-                            &sid,
-                            "--sheet-width",
-                            "10.0",
-                            "--sheet-height",
-                            "10.0",
-                            "--margin",
-                            "2.0",
-                            "--part-spacing",
-                            "2.0",
-                            "--qty",
-                            &qty_arg,
-                        ]),
+                        PlacementFault::NonFinitePartPose => cli_args!("setup" "set-part-pose" p "--setup" sid "--part" model_id "--translate" "NaN,0,0"),
+                        PlacementFault::NegativeArrangeSpacing => cli_args!("setup" "arrange-parts" p "--setup" sid "--mode" "grid-xy" "--gap" "-5.0" "--max-row-width" "200.0"),
+                        PlacementFault::UnknownPatternId => cli_args!("setup" "pattern-parts" p "--setup" sid "--clear" "--pattern-id" "nonexistent_pattern_999"),
+                        PlacementFault::OversizedSheetNestPart => cli_args!("setup" "nest-sheet" p "--setup" sid "--sheet-width" "10.0" "--sheet-height" "10.0" "--margin" "2.0" "--part-spacing" "2.0" "--qty" qty_arg),
                     },
                 )?;
                 let after = snapshot_setup_placements(project, setup_idx);

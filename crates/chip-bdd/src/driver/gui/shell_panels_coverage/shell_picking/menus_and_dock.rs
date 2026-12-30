@@ -12,16 +12,15 @@ use chip_math::DisplayUnit;
 use egui::{Key, Modifiers};
 
 use crate::{
-    builders::gui_harness::{
-        assert_modal_stability_and_ascii_glyphs, key_press, pump_ui_frame_with_modifiers,
-    },
+    builders::gui_harness::{key_press, pump_ui_frame_with_modifiers},
     driver::{GuiR4DockPanesCapture, GuiR4MenusCommandsCapture, GuiShellPanelsOutcome},
     registry::StepError,
 };
 
 use super::super::{
-    HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label,
-    pump_checked_frame,
+    HEADLESS_GUI_TIMEOUT, STABILITY_FRAMES, WORKSPACE_SCREEN, check_modal_stability,
+    click_pane_label, click_rendered_label, pump_checked_frame, pump_modals_checked,
+    pump_pane_checked,
 };
 
 fn ensure_sample_model_and_op(
@@ -267,14 +266,12 @@ pub(crate) fn run_operation_commands_and_properties(
     );
 
     app.run_palette_command(CommandId::OpenProjectProperties, ctx);
-    let pp_report = assert_modal_stability_and_ascii_glyphs(
+    let pp_report = check_modal_stability(
+        app,
         ctx,
         "Project Properties",
         "chipcutter_project_properties_modal",
-        MODAL_SCREEN,
         &mut ft,
-        STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     cap.project_props_stability = Some(pp_report);
 
@@ -301,9 +298,7 @@ pub(crate) fn run_operation_commands_and_properties(
 
     app.trigger_app_close(ctx);
     cap.unsaved_close_prompt_shown = app.is_unsaved_close_modal_open();
-    let (_, _, v_close) = pump_checked_frame(ctx, MODAL_SCREEN, &mut ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
-    });
+    let (_, _, v_close) = pump_modals_checked(app, ctx, &mut ft);
     cap.exotic_glyph_violations.extend(v_close);
     app.close_all_modals();
 
@@ -383,9 +378,7 @@ pub(crate) fn run_dock_panes_and_diagnostics(
         WorkspacePane::DiagnosticsLog,
     ] {
         app.focus_workspace_pane_headless(pane);
-        let (_, texts, v) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, pane);
-        });
+        let (_, texts, v) = pump_pane_checked(app, ctx, pane, &mut ft);
         cap.exotic_glyph_violations.extend(v);
         cap.panes_rendered_count += 1;
         if pane == WorkspacePane::Viewport3D {
@@ -399,12 +392,12 @@ pub(crate) fn run_dock_panes_and_diagnostics(
                 .any(|t| t.contains("Machinability") || t.contains("Tool Safety"));
             cap.activity_log_has_entries = !app.logs().is_empty();
             let undo_before = app.undo_len();
-            if click_rendered_label(
+            if click_pane_label(
+                app,
                 ctx,
-                WORKSPACE_SCREEN,
+                WorkspacePane::DiagnosticsLog,
                 &mut ft,
                 "Apply Fix",
-                |ui| app.render_headless_single_pane(ui, WorkspacePane::DiagnosticsLog),
                 &mut cap.exotic_glyph_violations,
             ) {
                 cap.machinability_fix_applied = app.undo_len() > undo_before;
@@ -428,9 +421,7 @@ pub(crate) fn run_dock_panes_and_diagnostics(
         InspectorFocus::CadEntity,
     ] {
         app.set_inspector_focus(focus);
-        let (_, texts, v) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::Inspector);
-        });
+        let (_, texts, v) = pump_pane_checked(app, ctx, WorkspacePane::Inspector, &mut ft);
         cap.exotic_glyph_violations.extend(v);
         if !texts.is_empty() {
             cap.inspector_modes_rendered += 1;
@@ -475,9 +466,7 @@ pub(crate) fn run_backplot_workspace_panes(
         WorkspacePane::DiagnosticsLog,
         WorkspacePane::SimulationTimeline,
     ] {
-        let (_, texts, v) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, bp_pane);
-        });
+        let (_, texts, v) = pump_pane_checked(app, ctx, bp_pane, &mut ft);
         cap.exotic_glyph_violations.extend(v);
         cap.panes_rendered_count += 1;
         bp_ok &= !texts.is_empty();

@@ -71,47 +71,19 @@ pub(crate) fn build_authoring_tool_calls(
     vec![
         (
             "project_new",
-            json!({
-                "name": "BDD Automated Plate",
-                "output_path": proj_path.display().to_string(),
-                "units": "mm",
-                "machine": "generic",
-                "material": "aluminum-6061-t6",
-                "pure_2d": true,
-                "stock_x": req.stock_x_mm,
-                "stock_y": req.stock_y_mm,
-                "stock_z": req.stock_z_mm
-            }),
+            json!({ "name": "BDD Automated Plate", "output_path": proj_path.display().to_string(), "units": "mm", "machine": "generic", "material": "aluminum-6061-t6", "pure_2d": true, "stock_x": req.stock_x_mm, "stock_y": req.stock_y_mm, "stock_z": req.stock_z_mm }),
         ),
         (
             "workholding_add",
-            json!({
-                "kind": "spoilboard",
-                "thickness_mm": 18.0,
-                "allowed_overcut_mm": 0.5
-            }),
+            json!({ "kind": "spoilboard", "thickness_mm": 18.0, "allowed_overcut_mm": 0.5 }),
         ),
         (
             "sketch_manage",
-            json!({
-                "action": "create",
-                "id": "sk_auto",
-                "name": "Automated Layout",
-                "cut_depth_mm": req.stock_z_mm
-            }),
+            json!({ "action": "create", "id": "sk_auto", "name": "Automated Layout", "cut_depth_mm": req.stock_z_mm }),
         ),
         (
             "sketch_manage",
-            json!({
-                "action": "add_rect",
-                "sketch": "sk_auto",
-                "id": "r_pocket",
-                "x": cx,
-                "y": cy,
-                "width": req.pocket_width_mm,
-                "height": req.pocket_height_mm,
-                "corner_radius": 4.0
-            }),
+            json!({ "action": "add_rect", "sketch": "sk_auto", "id": "r_pocket", "x": cx, "y": cy, "width": req.pocket_width_mm, "height": req.pocket_height_mm, "corner_radius": 4.0 }),
         ),
         (
             "op_add",
@@ -129,10 +101,7 @@ pub(crate) fn build_authoring_tool_calls(
         ),
         (
             "op_select",
-            json!({
-                "op": "op_pocket",
-                "sketches": ["sk_auto/entity/r_pocket"]
-            }),
+            json!({ "op": "op_pocket", "sketches": ["sk_auto/entity/r_pocket"] }),
         ),
         (
             "project_save",

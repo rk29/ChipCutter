@@ -22,10 +22,6 @@ use crate::{
     steps::params::{ProjectPropertyFault, SketchAuthoringFault, ToolLibraryFault},
 };
 
-fn svec(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| (*s).to_string()).collect()
-}
-
 fn with_staged_file(
     model_files: &BTreeMap<String, Vec<u8>>,
     name: &str,
@@ -67,7 +63,7 @@ impl CliDriver {
                     model_files,
                     "project set-properties",
                     |_, p| {
-                        let mut args = svec(&["project", "set-properties", p, "--json"]);
+                        let mut args = cli_args!["project", "set-properties", p, "--json"];
                         if let Some(mid) = &machine_id {
                             args.extend(["--machine".into(), mid.clone()]);
                         }
@@ -97,15 +93,7 @@ impl CliDriver {
                     model_files,
                     "project set-properties --apply-presets",
                     |_, p| {
-                        svec(&[
-                            "project",
-                            "set-properties",
-                            p,
-                            "--material",
-                            &material_id,
-                            "--apply-presets",
-                            "--json",
-                        ])
+                        cli_args!("project" "set-properties" p "--material" material_id "--apply-presets" "--json")
                     },
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -121,14 +109,7 @@ impl CliDriver {
                     model_files,
                     "project swap-machine",
                     |_, p| {
-                        let mut args = svec(&[
-                            "project",
-                            "swap-machine",
-                            p,
-                            "--machine",
-                            &target_machine_id,
-                            "--json",
-                        ]);
+                        let mut args = cli_args!("project" "swap-machine" p "--machine" target_machine_id "--json");
                         if !sync_setups {
                             args.push("--no-sync-setups".into());
                         }
@@ -154,25 +135,13 @@ impl CliDriver {
                     model_files,
                     |_, p| match fault {
                         ProjectPropertyFault::BlankProjectName => {
-                            svec(&["project", "set-properties", p, "--name", "   "])
+                            cli_args!["project", "set-properties", p, "--name", "   "]
                         }
-                        ProjectPropertyFault::UnknownMachineProfile => svec(&[
-                            "project",
-                            "set-properties",
-                            p,
-                            "--machine",
-                            "nonexistent_machine_profile_p57",
-                        ]),
+                        ProjectPropertyFault::UnknownMachineProfile => cli_args!("project" "set-properties" p "--machine" "nonexistent_machine_profile_p57"),
                         ProjectPropertyFault::UnknownDisplayUnit => {
-                            svec(&["project", "set-properties", p, "--units", "furlongs"])
+                            cli_args!["project", "set-properties", p, "--units", "furlongs"]
                         }
-                        ProjectPropertyFault::InvalidSwapTargetMachine => svec(&[
-                            "project",
-                            "swap-machine",
-                            p,
-                            "--machine",
-                            "nonexistent_swap_machine_p57",
-                        ]),
+                        ProjectPropertyFault::InvalidSwapTargetMachine => cli_args!("project" "swap-machine" p "--machine" "nonexistent_swap_machine_p57"),
                         ProjectPropertyFault::UnknownSwapReplacementCutter => unreachable!(),
                     },
                 )?;
@@ -195,17 +164,7 @@ impl CliDriver {
                     model_files,
                     "tools add",
                     |_, p| {
-                        svec(&[
-                            "tools",
-                            "add",
-                            "--project",
-                            p,
-                            "--type",
-                            "flat",
-                            "--diameter",
-                            &dia,
-                            "--json",
-                        ])
+                        cli_args!("tools" "add" "--project" p "--type" "flat" "--diameter" dia "--json")
                     },
                 )?;
                 let tool_id = val["tool"]["id"].as_str().unwrap_or("").to_string();
@@ -222,18 +181,7 @@ impl CliDriver {
                     model_files,
                     "tools edit",
                     |_, p| {
-                        svec(&[
-                            "tools",
-                            "edit",
-                            &tool_id,
-                            "--project",
-                            p,
-                            "--diameter",
-                            &dia,
-                            "--shank-diameter",
-                            &dia,
-                            "--json",
-                        ])
+                        cli_args!("tools" "edit" tool_id "--project" p "--diameter" dia "--shank-diameter" dia "--json")
                     },
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -262,15 +210,7 @@ impl CliDriver {
                             .join("p57_sync.machine.toml")
                             .to_string_lossy()
                             .to_string();
-                        svec(&[
-                            "tools",
-                            "sync-from-machine",
-                            "--project",
-                            p,
-                            "--machine",
-                            &m,
-                            "--json",
-                        ])
+                        cli_args!("tools" "sync-from-machine" "--project" p "--machine" m "--json")
                     },
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -281,17 +221,7 @@ impl CliDriver {
                     project,
                     model_files,
                     "tools remove --force",
-                    |_, p| {
-                        svec(&[
-                            "tools",
-                            "remove",
-                            &tool_id,
-                            "--project",
-                            p,
-                            "--force",
-                            "--json",
-                        ])
-                    },
+                    |_, p| cli_args!("tools" "remove" tool_id "--project" p "--force" "--json"),
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
             }
@@ -301,7 +231,7 @@ impl CliDriver {
                     project,
                     model_files,
                     "tools prune-unused",
-                    |_, p| svec(&["tools", "prune-unused", "--project", p, "--json"]),
+                    |_, p| cli_args!["tools", "prune-unused", "--project", p, "--json"],
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
             }
@@ -319,24 +249,7 @@ impl CliDriver {
                     model_files,
                     "tools preset add",
                     |_, p| {
-                        svec(&[
-                            "tools",
-                            "preset",
-                            "add",
-                            "--project",
-                            p,
-                            "--tool",
-                            &tool_id,
-                            "--id",
-                            &preset_id,
-                            "--material-id",
-                            &material_id,
-                            "--rpm",
-                            &rpm_s,
-                            "--feed",
-                            &feed_s,
-                            "--json",
-                        ])
+                        cli_args!("tools" "preset" "add" "--project" p "--tool" tool_id "--id" preset_id "--material-id" material_id "--rpm" rpm_s "--feed" feed_s "--json")
                     },
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -352,34 +265,16 @@ impl CliDriver {
                     project,
                     model_files,
                     |_, p| match fault {
-                        ToolLibraryFault::DuplicateCutterId => svec(&[
-                            "tools",
-                            "add",
-                            "--project",
-                            p,
-                            "--id",
-                            &primary_tool_id,
-                            "--diameter",
-                            "6.0",
-                        ]),
-                        ToolLibraryFault::InvalidCutterGeometry => svec(&[
-                            "tools",
-                            "add",
-                            "--project",
-                            p,
-                            "--id",
-                            "p57_invalid_geom_tool",
-                            "--diameter",
-                            "0.0",
-                        ]),
+                        ToolLibraryFault::DuplicateCutterId => cli_args!("tools" "add" "--project" p "--id" primary_tool_id "--diameter" "6.0"),
+                        ToolLibraryFault::InvalidCutterGeometry => cli_args!("tools" "add" "--project" p "--id" "p57_invalid_geom_tool" "--diameter" "0.0"),
                         ToolLibraryFault::ReferencedPrimaryCutterWithoutForce => {
-                            svec(&["tools", "remove", &primary_tool_id, "--project", p])
+                            cli_args!["tools", "remove", &primary_tool_id, "--project", p]
                         }
                         ToolLibraryFault::ReferencedVCarveClearingCutterWithoutForce => {
-                            svec(&["tools", "remove", &clearing_tool_id, "--project", p])
+                            cli_args!["tools", "remove", &clearing_tool_id, "--project", p]
                         }
                         ToolLibraryFault::UnknownCutterId => {
-                            svec(&["tools", "remove", "nonexistent_cutter_p57", "--project", p])
+                            cli_args!["tools", "remove", "nonexistent_cutter_p57", "--project", p]
                         }
                     },
                 )?;
@@ -400,11 +295,7 @@ impl CliDriver {
                     project,
                     model_files,
                     "sketch create",
-                    |_, p| {
-                        svec(&[
-                            "sketch", "create", p, "--name", &name, "--setup", &setup_id, "--json",
-                        ])
-                    },
+                    |_, p| cli_args!("sketch" "create" p "--name" name "--setup" setup_id "--json"),
                 )?;
                 let sketch_id = val["id"].as_str().unwrap_or("").to_string();
                 let sketch_idx = project
@@ -431,20 +322,7 @@ impl CliDriver {
                     "sketch import-2d",
                     |dir, p| {
                         let dxf = dir.join("p57_vector.dxf").to_string_lossy().to_string();
-                        svec(&[
-                            "sketch",
-                            "import-2d",
-                            p,
-                            "--input",
-                            &dxf,
-                            "--setup",
-                            &setup_id,
-                            "--units",
-                            "mm",
-                            "--scale",
-                            &sc,
-                            "--json",
-                        ])
+                        cli_args!("sketch" "import-2d" p "--input" dxf "--setup" setup_id "--units" "mm" "--scale" sc "--json")
                     },
                 )?;
                 let sketch_id = val["sketch_id"].as_str().unwrap_or("").to_string();
@@ -479,10 +357,7 @@ impl CliDriver {
                     "sketch add-text",
                     |dir, p| {
                         let font_arg = format!("@{}", dir.join(&font_file_name).display());
-                        svec(&[
-                            "sketch", "add-text", p, "--sketch", &sketch_id, "--text", "CAM",
-                            "--font", &font_arg, "--height", &h, "--json",
-                        ])
+                        cli_args!("sketch" "add-text" p "--sketch" sketch_id "--text" "CAM" "--font" font_arg "--height" h "--json")
                     },
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -511,20 +386,7 @@ impl CliDriver {
                     model_files,
                     "sketch move-entity",
                     |_, p| {
-                        svec(&[
-                            "sketch",
-                            "move-entity",
-                            p,
-                            "--sketch",
-                            &sketch_id,
-                            "--entity",
-                            &entity_id,
-                            "--dx",
-                            &dx,
-                            "--dy",
-                            &dy,
-                            "--json",
-                        ])
+                        cli_args!("sketch" "move-entity" p "--sketch" sketch_id "--entity" entity_id "--dx" dx "--dy" dy "--json")
                     },
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -547,18 +409,7 @@ impl CliDriver {
                     model_files,
                     "sketch transform",
                     |_, p| {
-                        svec(&[
-                            "sketch",
-                            "transform",
-                            p,
-                            "--sketch",
-                            &sketch_id,
-                            "--scale",
-                            &sc,
-                            "--dx",
-                            &dx,
-                            "--json",
-                        ])
+                        cli_args!("sketch" "transform" p "--sketch" sketch_id "--scale" sc "--dx" dx "--json")
                     },
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -569,7 +420,7 @@ impl CliDriver {
                     project,
                     model_files,
                     "sketch rebuild",
-                    |_, p| svec(&["sketch", "rebuild", p, "--json"]),
+                    |_, p| cli_args!["sketch", "rebuild", p, "--json"],
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
             }
@@ -594,41 +445,13 @@ impl CliDriver {
                     model_files,
                     |_, p| match fault {
                         SketchAuthoringFault::BlankSketchName => {
-                            svec(&["sketch", "create", p, "--name", "   ", "--setup", &setup_id])
+                            cli_args!["sketch", "create", p, "--name", "   ", "--setup", &setup_id]
                         }
-                        SketchAuthoringFault::DuplicateEntityId => svec(&[
-                            "sketch",
-                            "add-circle",
-                            p,
-                            "--sketch",
-                            &sketch_id,
-                            "--id",
-                            &existing_entity_id,
-                            "--diameter",
-                            "10.0",
-                        ]),
-                        SketchAuthoringFault::NonFiniteMoveOffset => svec(&[
-                            "sketch",
-                            "move-entity",
-                            p,
-                            "--sketch",
-                            &sketch_id,
-                            "--entity",
-                            &existing_entity_id,
-                            "--dx",
-                            "NaN",
-                        ]),
-                        SketchAuthoringFault::ZeroLayerScaleFactor => svec(&[
-                            "sketch",
-                            "transform",
-                            p,
-                            "--sketch",
-                            &sketch_id,
-                            "--scale",
-                            "0.0",
-                        ]),
+                        SketchAuthoringFault::DuplicateEntityId => cli_args!("sketch" "add-circle" p "--sketch" sketch_id "--id" existing_entity_id "--diameter" "10.0"),
+                        SketchAuthoringFault::NonFiniteMoveOffset => cli_args!("sketch" "move-entity" p "--sketch" sketch_id "--entity" existing_entity_id "--dx" "NaN"),
+                        SketchAuthoringFault::ZeroLayerScaleFactor => cli_args!("sketch" "transform" p "--sketch" sketch_id "--scale" "0.0"),
                         SketchAuthoringFault::OutOfRangeSketchIndex => {
-                            svec(&["sketch", "rebuild", p, "--sketch", &oob_idx])
+                            cli_args!["sketch", "rebuild", p, "--sketch", &oob_idx]
                         }
                     },
                 )?;

@@ -72,17 +72,7 @@ impl CliDriver {
         let proj_arg = proj_path.to_string_lossy().to_string();
         let stl_arg = stl_path.to_string_lossy().to_string();
         let out = run_cli_ok(
-            &[
-                "project",
-                "add-model",
-                &proj_arg,
-                &stl_arg,
-                "--role",
-                "part",
-                "--mesh-units",
-                "mm",
-                "--json",
-            ],
+            &cli_args!("project" "add-model" proj_arg stl_arg "--role" "part" "--mesh-units" "mm" "--json"),
             "project add-model (STL)",
         )?;
         let resp: CliAddModelResp = parse_cli_json(&out, "project add-model --json")?;

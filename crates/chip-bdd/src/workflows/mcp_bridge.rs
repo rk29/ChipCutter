@@ -73,18 +73,13 @@ pub(crate) fn run_http_mcp_tool_sequence(
 
 /// Probes authenticated network HTTP MCP security rejections (`401` missing/wrong bearer token,
 /// `403` cross-origin) and verifies the project remains untouched afterward.
-pub(crate) fn probe_http_mcp_security_rejections(
+fn start_authenticated_http_mcp(
     dir: &Path,
-    project_title: &str,
-    unauthenticated_network_bind_refused: bool,
     bearer_token: &str,
-    authorized_op_name: &str,
-) -> Result<DriverMcpSecurityRejectionOutcome, StepError> {
+) -> Result<(chip_mcp::HttpServerHandle, SocketAddr, String), StepError> {
     let cfg_dir = dir.join("cfg");
     std::fs::create_dir_all(&cfg_dir)
         .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
-    let proj_path = dir.join("sec_job.chip.toml");
-
     let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
         initial_project: None,
         config_dir: Some(cfg_dir),
@@ -96,10 +91,22 @@ pub(crate) fn probe_http_mcp_security_rejections(
         auth_token: Some(bearer_token.to_string()),
         ..HttpServerConfig::default()
     };
-    let mut handle = start_http_server(McpServer::new(backend), net_cfg)
+    let handle = start_http_server(McpServer::new(backend), net_cfg)
         .map_err(|e| StepError::Execution(format!("start authenticated 0.0.0.0 HTTP: {e}")))?;
     let connect_addr = SocketAddr::from(([127, 0, 0, 1], handle.bound_addr().port()));
     let host = format!("192.168.10.50:{}", connect_addr.port());
+    Ok((handle, connect_addr, host))
+}
+
+pub(crate) fn probe_http_mcp_security_rejections(
+    dir: &Path,
+    project_title: &str,
+    unauthenticated_network_bind_refused: bool,
+    bearer_token: &str,
+    authorized_op_name: &str,
+) -> Result<DriverMcpSecurityRejectionOutcome, StepError> {
+    let proj_path = dir.join("sec_job.chip.toml");
+    let (mut handle, connect_addr, host) = start_authenticated_http_mcp(dir, bearer_token)?;
 
     let (seed_err, seed_res) = http_call_tool(
         connect_addr,
@@ -107,14 +114,7 @@ pub(crate) fn probe_http_mcp_security_rejections(
         Some(bearer_token),
         1,
         "project_new",
-        json!({
-            "name": project_title,
-            "output_path": proj_path.display().to_string(),
-            "pure_2d": true,
-            "stock_x": 100.0,
-            "stock_y": 60.0,
-            "stock_z": 6.0
-        }),
+        json!({ "name": project_title, "output_path": proj_path.display().to_string(), "pure_2d": true, "stock_x": 100.0, "stock_y": 60.0, "stock_z": 6.0 }),
     )?;
     if seed_err {
         handle.shutdown();
@@ -123,15 +123,7 @@ pub(crate) fn probe_http_mcp_security_rejections(
         )));
     }
 
-    let edit_req = json!({
-        "jsonrpc": "2.0",
-        "id": 10,
-        "method": "tools/call",
-        "params": {
-            "name": "op_add",
-            "arguments": { "strategy": "contour_2d", "name": authorized_op_name }
-        }
-    });
+    let edit_req = json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": { "name": "op_add", "arguments": { "strategy": "contour_2d", "name": authorized_op_name } } });
     let (missing_token_status, wrong_token_status, cross_origin_status) =
         probe_http_security_rejections(connect_addr, &host, bearer_token, &edit_req)?;
 
@@ -165,39 +157,14 @@ pub(crate) fn apply_http_mcp_authorized_edit_and_rollback(
     bearer_token: &str,
     authorized_op_name: &str,
 ) -> Result<DriverMcpAuthorizedUndoOutcome, StepError> {
-    let cfg_dir = dir.join("cfg");
-    std::fs::create_dir_all(&cfg_dir)
-        .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
     let proj_path = dir.join("sec_job.chip.toml");
     let snapshot_path = dir.join("sec_job_pre_edit.chip.toml");
-
-    let backend = HeadlessMcpBackend::new(HeadlessMcpConfig {
-        initial_project: None,
-        config_dir: Some(cfg_dir),
-    })
-    .map_err(|e| StepError::Execution(format!("init rw HeadlessMcpBackend: {e}")))?;
-    let net_cfg = HttpServerConfig {
-        host: "0.0.0.0".to_string(),
-        port: 0,
-        auth_token: Some(bearer_token.to_string()),
-        ..HttpServerConfig::default()
-    };
-    let mut handle = start_http_server(McpServer::new(backend), net_cfg)
-        .map_err(|e| StepError::Execution(format!("start authenticated 0.0.0.0 HTTP: {e}")))?;
-    let connect_addr = SocketAddr::from(([127, 0, 0, 1], handle.bound_addr().port()));
-    let host = format!("192.168.10.50:{}", connect_addr.port());
+    let (mut handle, connect_addr, host) = start_authenticated_http_mcp(dir, bearer_token)?;
 
     let seed_calls = [
         (
             "project_new",
-            json!({
-                "name": project_title,
-                "output_path": proj_path.display().to_string(),
-                "pure_2d": true,
-                "stock_x": 100.0,
-                "stock_y": 60.0,
-                "stock_z": 6.0
-            }),
+            json!({ "name": project_title, "output_path": proj_path.display().to_string(), "pure_2d": true, "stock_x": 100.0, "stock_y": 60.0, "stock_z": 6.0 }),
         ),
         (
             "project_save",
@@ -388,12 +355,7 @@ fn call_gui_mcp_tool(
     tool_name: &str,
     arguments: Value,
 ) -> Result<ParsedToolCall, StepError> {
-    let payload = json!({
-        "jsonrpc": "2.0",
-        "id": req_id,
-        "method": "tools/call",
-        "params": { "name": tool_name, "arguments": arguments }
-    });
+    let payload = json!({ "jsonrpc": "2.0", "id": req_id, "method": "tools/call", "params": { "name": tool_name, "arguments": arguments } });
     let (http_status, resp) = post_rpc_with_ui_pump(app, ctx, session_id, auth_token, &payload)?;
     let result = resp.get("result");
     let is_error = result
@@ -460,12 +422,7 @@ fn read_gui_mcp_resource(
     req_id: u64,
     uri: &str,
 ) -> Result<(u16, Option<Value>), StepError> {
-    let payload = json!({
-        "jsonrpc": "2.0",
-        "id": req_id,
-        "method": "resources/read",
-        "params": { "uri": uri }
-    });
+    let payload = json!({ "jsonrpc": "2.0", "id": req_id, "method": "resources/read", "params": { "uri": uri } });
     let (status, resp) = post_rpc_with_ui_pump(app, ctx, session_id, auth_token, &payload)?;
     let text = resp
         .get("result")
@@ -753,14 +710,7 @@ pub(crate) fn gui_mcp_query_live_state_and_project(
         auth_token,
         19,
         "gui_set_visibility",
-        json!({
-            "toolpaths": true,
-            "rapids": true,
-            "stock": true,
-            "fixtures": true,
-            "z_planes": true,
-            "grid": true
-        }),
+        json!({ "toolpaths": true, "rapids": true, "stock": true, "fixtures": true, "z_planes": true, "grid": true }),
     )?;
     let sel_model_res = call_gui_mcp_tool(
         app,
@@ -787,12 +737,7 @@ pub(crate) fn gui_mcp_query_live_state_and_project(
         auth_token,
         22,
         "gui_focus_item",
-        json!({
-            "kind": "operation",
-            "setup": expected_setup_id,
-            "id": expected_op_id,
-            "tab": "geometry"
-        }),
+        json!({ "kind": "operation", "setup": expected_setup_id, "id": expected_op_id, "tab": "geometry" }),
     )?;
     let focused_op_matches = focus_op_res
         .json_payload
@@ -1033,12 +978,7 @@ pub(crate) fn gui_mcp_run_live_generate_and_simulate(
         auth_token,
         61,
         "simulate",
-        json!({
-            "setup": setup_id,
-            "engine": "heightmap",
-            "resolution": "standard",
-            "backend": "cpu"
-        }),
+        json!({ "setup": setup_id, "engine": "heightmap", "resolution": "standard", "backend": "cpu" }),
     )?;
     let simulate_passed = sim_res
         .json_payload

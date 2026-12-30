@@ -118,12 +118,7 @@ pub(crate) fn http_call_tool(
         addr,
         host_header,
         auth_token,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "tools/call",
-            "params": { "name": tool_name, "arguments": arguments }
-        }),
+        &json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool_name, "arguments": arguments } }),
     )?;
     if status != 200 {
         return Err(StepError::Execution(format!(
@@ -240,15 +235,7 @@ pub(crate) fn run_embedded_gui_mcp_security_rejections(
     let connect_addr = SocketAddr::from(([127, 0, 0, 1], bound.port()));
     let host = format!("127.0.0.1:{}", bound.port());
     let prior_project = app.project().clone();
-    let edit_req = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "op_add",
-            "arguments": { "strategy": "contour_2d", "name": authorized_op_name }
-        }
-    });
+    let edit_req = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "op_add", "arguments": { "strategy": "contour_2d", "name": authorized_op_name } } });
 
     let (missing_token_status, wrong_token_status, cross_origin_status) =
         run_with_gui_mcp_pump(app, ctx, {
@@ -290,15 +277,7 @@ pub(crate) fn run_embedded_gui_mcp_authorized_edit_and_undo(
     let connect_addr = SocketAddr::from(([127, 0, 0, 1], bound.port()));
     let host = format!("127.0.0.1:{}", bound.port());
     let prior_project = app.project().clone();
-    let edit_req = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "op_add",
-            "arguments": { "strategy": "contour_2d", "name": authorized_op_name }
-        }
-    });
+    let edit_req = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "op_add", "arguments": { "strategy": "contour_2d", "name": authorized_op_name } } });
 
     let (ok_status, ok_body) = run_with_gui_mcp_pump(app, ctx, {
         let h = host.clone();
@@ -309,12 +288,7 @@ pub(crate) fn run_embedded_gui_mcp_authorized_edit_and_undo(
         && ok_body["result"]["isError"] != Value::Bool(true)
         && app.project().setups[0].operations.len() == prior_project.setups[0].operations.len() + 1;
 
-    let undo_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": { "name": "gui_undo_redo", "arguments": { "action": "undo" } }
-    });
+    let undo_req = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "gui_undo_redo", "arguments": { "action": "undo" } } });
     let (undo_status, _) = run_with_gui_mcp_pump(app, ctx, {
         let h = host;
         let tok = bearer_token.to_string();
@@ -389,12 +363,7 @@ impl GuiMcpLiveSession {
     fn call_rpc(&mut self, method: &str, params: Value) -> Result<Value, StepError> {
         let id = self.next_rpc_id;
         self.next_rpc_id += 1;
-        let payload = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        });
+        let payload = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let addr = self.addr;
         let host = self.host.clone();
         let (status, body) = run_with_gui_mcp_pump(&mut self.app, &self.ctx, move || {
@@ -444,26 +413,14 @@ impl GuiMcpLiveSession {
     ) -> Result<(bool, bool), StepError> {
         let cam_res = self.call_rpc(
             "tools/call",
-            json!({
-                "name": "gui_set_camera",
-                "arguments": {
-                    "view": camera_preset,
-                    "orthographic": orthographic
-                }
-            }),
+            json!({ "name": "gui_set_camera", "arguments": { "view": camera_preset, "orthographic": orthographic } }),
         )?;
         let camera_applied = cam_res["isError"] != Value::Bool(true)
             && self.app.camera_mut().projection.is_orthographic() == orthographic;
 
         let vis_res = self.call_rpc(
             "tools/call",
-            json!({
-                "name": "gui_set_visibility",
-                "arguments": {
-                    "rapids": show_rapids,
-                    "grid": show_grid
-                }
-            }),
+            json!({ "name": "gui_set_visibility", "arguments": { "rapids": show_rapids, "grid": show_grid } }),
         )?;
         let visibility_applied = vis_res["isError"] != Value::Bool(true)
             && self.app.highlight().show_rapids == show_rapids
@@ -481,10 +438,7 @@ impl GuiMcpLiveSession {
     ) -> Result<(bool, u32, u32, bool), StepError> {
         let cap_res = self.call_rpc(
             "tools/call",
-            json!({
-                "name": "gui_capture_viewport",
-                "arguments": { "width": width, "height": height }
-            }),
+            json!({ "name": "gui_capture_viewport", "arguments": { "width": width, "height": height } }),
         )?;
         let mut png_valid_header = false;
         let mut captured_width = 0u32;
@@ -531,15 +485,7 @@ impl GuiMcpLiveSession {
                 .map_err(|e| StepError::Execution(format!("write GUI focus STEP: {e}")))?;
             let add_res = self.call_rpc(
                 "tools/call",
-                json!({
-                    "name": "project_models",
-                    "arguments": {
-                        "action": "add",
-                        "model_id": "gui_focus_part",
-                        "path": step_path.display().to_string(),
-                        "role": "part",
-                    }
-                }),
+                json!({ "name": "project_models", "arguments": { "action": "add", "model_id": "gui_focus_part", "path": step_path.display().to_string(), "role": "part" } }),
             )?;
             if add_res["isError"] == Value::Bool(true) {
                 return Err(StepError::Execution(format!(
@@ -559,14 +505,7 @@ impl GuiMcpLiveSession {
         // 1. Focus an operation item in Project Browser & Inspector.
         let focus_res = self.call_rpc(
             "tools/call",
-            json!({
-                "name": "gui_focus_item",
-                "arguments": {
-                    "kind": "operation",
-                    "index": 0,
-                    "tab": "passes",
-                }
-            }),
+            json!({ "name": "gui_focus_item", "arguments": { "kind": "operation", "index": 0, "tab": "passes" } }),
         )?;
         let focus_item_ok = focus_res["isError"] != Value::Bool(true)
             && matches!(self.app.inspector_focus(), InspectorFocus::Operation { .. });
@@ -574,12 +513,7 @@ impl GuiMcpLiveSession {
         // 2. Select the 3D model via `gui_select_model`.
         let sel_res = self.call_rpc(
             "tools/call",
-            json!({
-                "name": "gui_select_model",
-                "arguments": {
-                    "model_id": model_id,
-                }
-            }),
+            json!({ "name": "gui_select_model", "arguments": { "model_id": model_id } }),
         )?;
         let sel_text = sel_res["content"][0]["text"].as_str().unwrap_or("");
         let sel_json: Value = serde_json::from_str(sel_text).unwrap_or(Value::Null);
@@ -590,14 +524,7 @@ impl GuiMcpLiveSession {
         // 3. Focus the setup part with gizmo enabled via `gui_focus_setup_part`.
         let part_res = self.call_rpc(
             "tools/call",
-            json!({
-                "name": "gui_focus_setup_part",
-                "arguments": {
-                    "setup": setup_id,
-                    "model_id": model_id,
-                    "enable_gizmo": true,
-                }
-            }),
+            json!({ "name": "gui_focus_setup_part", "arguments": { "setup": setup_id, "model_id": model_id, "enable_gizmo": true } }),
         )?;
         let part_text = part_res["content"][0]["text"].as_str().unwrap_or("");
         let part_json: Value = serde_json::from_str(part_text).unwrap_or(Value::Null);
@@ -635,15 +562,7 @@ impl GuiMcpLiveSession {
 
         let bp_res = self.call_rpc(
             "tools/call",
-            json!({
-                "name": "gui_open_gcode_backplot",
-                "arguments": {
-                    "gcode_path": nc_path.display().to_string(),
-                    "engine": "tri-dexel",
-                    "backend": "cpu",
-                    "wait_for_completion": true,
-                }
-            }),
+            json!({ "name": "gui_open_gcode_backplot", "arguments": { "gcode_path": nc_path.display().to_string(), "engine": "tri-dexel", "backend": "cpu", "wait_for_completion": true } }),
         )?;
         let bp_text = bp_res["content"][0]["text"].as_str().unwrap_or("");
         let bp_json: Value = serde_json::from_str(bp_text).unwrap_or(Value::Null);

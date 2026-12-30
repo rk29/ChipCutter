@@ -27,14 +27,10 @@ use chip_tools::{ToolId, ToolLibraryCommand, ToolLibraryError, ToolLibrarySessio
 
 use super::InProcessDriver;
 use crate::{
-    driver::{
-        DriverKind, not_applicable,
-        surface_command_parity_types::{
-            AdvisorFixScopeObs, CUSTOM_GLOBAL_TOOL_ID, CUSTOM_USER_MACHINE_ID, CUSTOM_USER_POST_ID,
-            CanonicalDtoObs, MachineLibraryObs, SurfaceCommandParityOutcome,
-            SurfaceCommandParityRequest, build_custom_shop_tool,
-            seed_isolated_drifted_project_on_disk,
-        },
+    driver::surface_command_parity_types::{
+        AdvisorFixScopeObs, CUSTOM_GLOBAL_TOOL_ID, CUSTOM_USER_MACHINE_ID, CUSTOM_USER_POST_ID,
+        CanonicalDtoObs, MachineLibraryObs, SurfaceCommandParityOutcome,
+        SurfaceCommandParityRequest, build_custom_shop_tool,
     },
     registry::StepError,
     steps::params::{AdvisorFixScope, CanonicalDtoReportKind, MachineSetupCatalogKind},
@@ -52,33 +48,6 @@ impl InProcessDriver {
         req: SurfaceCommandParityRequest,
     ) -> Result<SurfaceCommandParityOutcome, StepError> {
         match req {
-            SurfaceCommandParityRequest::CliWorkholding { .. }
-            | SurfaceCommandParityRequest::CliOpSetTabs { .. }
-            | SurfaceCommandParityRequest::CliOpMaterializePreset
-            | SurfaceCommandParityRequest::CliKeepout { .. }
-            | SurfaceCommandParityRequest::CliSketch { .. }
-            | SurfaceCommandParityRequest::CliProjectEditModel
-            | SurfaceCommandParityRequest::CliCompletenessFault { .. } => Err(not_applicable(
-                DriverKind::InProcess,
-                "cli_command_completeness",
-            )),
-            SurfaceCommandParityRequest::McpUpdateViseClearance { .. }
-            | SurfaceCommandParityRequest::McpAttachImportedFixtureDefaultClearance
-            | SurfaceCommandParityRequest::McpBuildCarryoverWithCustomPost
-            | SurfaceCommandParityRequest::McpAdvisorCheckFilteredSecondOp
-            | SurfaceCommandParityRequest::McpUpdateMissingFixture => Err(not_applicable(
-                DriverKind::InProcess,
-                "mcp_automation_parity",
-            )),
-            SurfaceCommandParityRequest::DesktopBackplotPlungeCollision
-            | SurfaceCommandParityRequest::DesktopValidateMultiPartTravel
-            | SurfaceCommandParityRequest::DesktopBatchExportCriticalBlocked
-            | SurfaceCommandParityRequest::DesktopBatchExportUnverifiedOverride
-            | SurfaceCommandParityRequest::DesktopOpenDriftedAndResync { .. }
-            | SurfaceCommandParityRequest::DesktopUndoAfterDriftResync
-            | SurfaceCommandParityRequest::DesktopOpenDriftedAndKeep { .. } => {
-                Err(not_applicable(DriverKind::InProcess, "desktop_gui_only"))
-            }
             SurfaceCommandParityRequest::RunAdvisorFixScope { scope } => {
                 run_advisor_fix_scope_in_process(project, cad_doc, scope)
             }
@@ -97,22 +66,6 @@ impl InProcessDriver {
                 config_dir,
                 catalog,
             } => library_delete_custom(&config_dir, catalog),
-            SurfaceCommandParityRequest::LibrarySeedDriftedProject {
-                config_dir,
-                project_path,
-                orig_dia_mm,
-                updated_global_dia_mm,
-            } => {
-                seed_isolated_drifted_project_on_disk(
-                    &config_dir,
-                    &project_path,
-                    orig_dia_mm,
-                    updated_global_dia_mm,
-                )?;
-                Ok(SurfaceCommandParityOutcome::MachineLibrary(
-                    MachineLibraryObs::default(),
-                ))
-            }
             SurfaceCommandParityRequest::LibraryUpdateGlobalToolDia {
                 config_dir,
                 project_path,

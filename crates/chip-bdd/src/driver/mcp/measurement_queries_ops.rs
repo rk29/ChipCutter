@@ -104,11 +104,7 @@ impl McpDriver {
         target_a: CadMeasureTargetSpec,
         target_b: Option<CadMeasureTargetSpec>,
     ) -> Result<Result<CadMeasurementReport, QueryError>, StepError> {
-        let mut args = json!({
-            "source": "cad",
-            "mode": "targets",
-            "target_a": target_a,
-        });
+        let mut args = json!({ "source": "cad", "mode": "targets", "target_a": target_a });
         if let Some(tb) = target_b {
             args["target_b"] = serde_json::to_value(tb)
                 .map_err(|e| StepError::Execution(format!("serialize target_b: {e}")))?;
@@ -226,20 +222,13 @@ impl McpDriver {
         if already_generated {
             let _ = session.call_tool_ok(
                 "generate",
-                json!({
-                    "setup": project.setups[setup_idx].id,
-                    "op": project.setups[setup_idx].operations[op_idx].id,
-                }),
+                json!({ "setup": project.setups[setup_idx].id, "op": project.setups[setup_idx].operations[op_idx].id }),
             )?;
         }
         call_tool_or_query_err(
             &mut session,
             "toolpath_inspect",
-            json!({
-                "setup": setup_idx.to_string(),
-                "op": op_idx.to_string(),
-                "include_clearances": include_clearances,
-            }),
+            json!({ "setup": setup_idx.to_string(), "op": op_idx.to_string(), "include_clearances": include_clearances }),
         )
     }
 
@@ -250,11 +239,7 @@ impl McpDriver {
         include_multi_setup: bool,
         include_surface_finish: bool,
     ) -> Result<Result<SimulationMetricsReport, QueryError>, StepError> {
-        let mut args = json!({
-            "query_only": true,
-            "all_setups": include_multi_setup,
-            "surface_finish": include_surface_finish,
-        });
+        let mut args = json!({ "query_only": true, "all_setups": include_multi_setup, "surface_finish": include_surface_finish });
         if let Some(si) = setup_idx {
             args["setup"] = json!(si.to_string());
         }
@@ -286,10 +271,7 @@ impl McpDriver {
         setup_idx: usize,
         probe: StockCaliperProbe,
     ) -> Result<Result<StockCaliperReport, QueryError>, StepError> {
-        let mut args = json!({
-            "source": "simulated_stock",
-            "setup": setup_idx.to_string(),
-        });
+        let mut args = json!({ "source": "simulated_stock", "setup": setup_idx.to_string() });
         match &probe {
             StockCaliperProbe::Point { point_wcs } => {
                 args["probe_kind"] = json!("point");
@@ -344,11 +326,7 @@ impl McpDriver {
         call_tool_or_query_err(
             &mut session,
             "measure",
-            json!({
-                "source": "cad",
-                "mode": "layout_clearances",
-                "setup": setup_idx.to_string(),
-            }),
+            json!({ "source": "cad", "mode": "layout_clearances", "setup": setup_idx.to_string() }),
         )
     }
 
@@ -384,10 +362,7 @@ impl McpDriver {
         call_tool_or_query_err(
             &mut session,
             "tools_inspect",
-            json!({
-                "tool": tool_id,
-                "probe_dz_mm": probe_dz_mm,
-            }),
+            json!({ "tool": tool_id, "probe_dz_mm": probe_dz_mm }),
         )
     }
 
@@ -423,11 +398,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_p54_botz", project, None, None)?;
         let _ = session.call_tool_ok(
             "op_edit",
-            json!({
-                "setup": setup_id,
-                "op": op_id,
-                "bottom": format!("wcs:{}", req.z_wcs),
-            }),
+            json!({ "setup": setup_id, "op": op_id, "bottom": format!("wcs:{ }", req.z_wcs) }),
         )?;
         let updated = session.read_project_manifest()?;
         let new_bottom_height = HeightSpec::new(HeightReference::WcsOrigin, req.z_wcs);

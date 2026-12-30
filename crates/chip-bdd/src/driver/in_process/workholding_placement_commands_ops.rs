@@ -13,11 +13,11 @@ use chip_cam::{
 use chip_math::ParamLength;
 use chip_project::{
     ArrangePartsOptions, CommandOutcome, FixturePlateWorkflowConfig, FlipJigConfig, ModelPosePatch,
-    PartAlignMode, PartPosePatch, ProjectCommand, ProjectDocument, ProjectSession, QueryContext,
-    SetupArrangeMode, SoftJawConfig, SoftJawOutputMode, ZGroundMode,
+    PartAlignMode, PartPosePatch, ProjectCommand, ProjectDocument, QueryContext, SetupArrangeMode,
+    SoftJawConfig, SoftJawOutputMode, ZGroundMode,
 };
 
-use super::InProcessDriver;
+use super::{InProcessDriver, SessionSlot};
 use crate::{
     driver::{
         load_part_cads_from_files,
@@ -227,20 +227,6 @@ pub(crate) fn build_p56_wizard_cmd(
 }
 
 impl InProcessDriver {
-    fn open_p56_session(&mut self, project: &ProjectDocument) -> ProjectSession {
-        if let Some(existing) = self.p56_session.take()
-            && existing.doc() == project
-        {
-            return existing;
-        }
-        ProjectSession::new(project.clone())
-    }
-
-    fn finish_p56_session(&mut self, project: &mut ProjectDocument, session: ProjectSession) {
-        *project = session.doc().clone();
-        self.p56_session = Some(session);
-    }
-
     fn load_part_cads_map(
         project: &ProjectDocument,
         model_files: &BTreeMap<String, Vec<u8>>,
@@ -270,7 +256,12 @@ impl InProcessDriver {
         req: WorkholdingPlacementCommandRequest,
     ) -> Result<WorkholdingPlacementCommandOutcome, StepError> {
         match req {
-            WorkholdingPlacementCommandRequest::Undo => self.p56_undo(project),
+            WorkholdingPlacementCommandRequest::Undo => {
+                let mut session = self.open_slot_session(SessionSlot::P56, project);
+                let label = session.undo();
+                self.finish_slot_session(SessionSlot::P56, project, session);
+                Ok(WorkholdingPlacementCommandOutcome::Undone { label })
+            }
             WorkholdingPlacementCommandRequest::AddRotaryChuckFixture {
                 setup_idx,
                 chuck_diameter_mm,
@@ -291,16 +282,17 @@ impl InProcessDriver {
                     spec.chuck_diameter = ParamLength::from_mm(chuck_diameter_mm);
                     spec.chuck_length = ParamLength::from_mm(chuck_length_mm);
                 }
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute(ProjectCommand::AddFixture {
+                self.exec_session_cmd(
+                    SessionSlot::P56,
+                    project,
+                    "AddFixture rotary",
+                    ProjectCommand::AddFixture {
                         setup_idx,
                         fixture: Box::new(body),
                         register_fixture_model: None,
                         undo_label: None,
-                    })
-                    .map_err(|e| StepError::Execution(format!("AddFixture rotary failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                    },
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::AddCustomModelFixture {
@@ -313,86 +305,85 @@ impl InProcessDriver {
                     format!("Custom Fixture ({model_id})"),
                     model_id,
                 );
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute(ProjectCommand::AddFixture {
+                self.exec_session_cmd(
+                    SessionSlot::P56,
+                    project,
+                    "AddFixture model",
+                    ProjectCommand::AddFixture {
                         setup_idx,
                         fixture: Box::new(body),
                         register_fixture_model: None,
                         undo_label: None,
-                    })
-                    .map_err(|e| StepError::Execution(format!("AddFixture model failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                    },
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::RemoveFixture {
                 setup_idx,
                 fixture_idx,
             } => {
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute(ProjectCommand::RemoveFixture {
+                self.exec_session_cmd(
+                    SessionSlot::P56,
+                    project,
+                    "RemoveFixture",
+                    ProjectCommand::RemoveFixture {
                         setup_idx,
                         fixture_idx,
-                    })
-                    .map_err(|e| StepError::Execution(format!("RemoveFixture failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                    },
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::DuplicateFixture {
                 setup_idx,
                 fixture_idx,
-            } => {
-                let mut session = self.open_p56_session(project);
-                let out = session
-                    .execute(ProjectCommand::DuplicateFixture {
-                        setup_idx,
-                        fixture_idx,
-                    })
-                    .map_err(|e| StepError::Execution(format!("DuplicateFixture failed: {e}")))?;
-                self.finish_p56_session(project, session);
-                match out {
-                    CommandOutcome::FixtureDuplicated {
-                        new_idx,
-                        new_fixture_id,
-                        ..
-                    } => Ok(WorkholdingPlacementCommandOutcome::FixtureDuplicated {
-                        new_idx,
-                        new_fixture_id,
-                    }),
-                    other => Err(StepError::Execution(format!(
-                        "unexpected DuplicateFixture outcome: {other:?}"
-                    ))),
-                }
-            }
+            } => match self.exec_session_cmd(
+                SessionSlot::P56,
+                project,
+                "DuplicateFixture",
+                ProjectCommand::DuplicateFixture {
+                    setup_idx,
+                    fixture_idx,
+                },
+            )? {
+                CommandOutcome::FixtureDuplicated {
+                    new_idx,
+                    new_fixture_id,
+                    ..
+                } => Ok(WorkholdingPlacementCommandOutcome::FixtureDuplicated {
+                    new_idx,
+                    new_fixture_id,
+                }),
+                other => Err(StepError::Execution(format!(
+                    "unexpected DuplicateFixture outcome: {other:?}"
+                ))),
+            },
             WorkholdingPlacementCommandRequest::ReorderFixture {
                 setup_idx,
                 from_idx,
                 to_slot,
             } => {
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute(ProjectCommand::ReorderFixture {
+                self.exec_session_cmd(
+                    SessionSlot::P56,
+                    project,
+                    "ReorderFixture",
+                    ProjectCommand::ReorderFixture {
                         setup_idx,
                         from_idx,
                         to_slot,
-                    })
-                    .map_err(|e| StepError::Execution(format!("ReorderFixture failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                    },
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::SubmitInvalidFixtureFault { setup_idx, fault } => {
                 let before = snapshot_setup_fixtures(project, setup_idx);
                 let cmd = build_p56_fixture_fault_cmd(project, setup_idx, fault);
-                let mut session = self.open_p56_session(project);
-                let res = session.execute(cmd);
-                self.finish_p56_session(project, session);
+                let (rejected, error_message, _) = self.probe_session_fault(project, cmd, None);
                 let after = snapshot_setup_fixtures(project, setup_idx);
                 Ok(WorkholdingPlacementCommandOutcome::FixtureFault(
                     P56FixtureFaultObs {
                         fault,
-                        rejected: res.is_err(),
-                        error_message: res.err().map(|e| e.to_string()).unwrap_or_default(),
+                        rejected,
+                        error_message,
                         before,
                         after,
                     },
@@ -413,16 +404,17 @@ impl InProcessDriver {
                 );
                 clamp.bolt_diameter = ParamLength::from_mm(bolt_diameter_mm);
                 clamp.strap_height = ParamLength::from_mm(strap_height_mm);
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute(ProjectCommand::AddPlateClamp {
+                self.exec_session_cmd(
+                    SessionSlot::P56,
+                    project,
+                    "AddPlateClamp",
+                    ProjectCommand::AddPlateClamp {
                         setup_idx,
                         fixture_idx,
                         clamp,
                         snap_to_nearest_valid: true,
-                    })
-                    .map_err(|e| StepError::Execution(format!("AddPlateClamp failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                    },
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::MovePlateLocatingPin {
@@ -440,19 +432,18 @@ impl InProcessDriver {
                     _ => return Err(StepError::MissingState("fixture plate".to_string())),
                 };
                 pin.grid = GridCoord::new(col, row);
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute(ProjectCommand::UpdatePlateDowelPin {
+                self.exec_session_cmd(
+                    SessionSlot::P56,
+                    project,
+                    "UpdatePlateDowelPin",
+                    ProjectCommand::UpdatePlateDowelPin {
                         setup_idx,
                         fixture_idx,
                         pin_idx,
                         pin,
                         snap_to_nearest_valid: false,
-                    })
-                    .map_err(|e| {
-                        StepError::Execution(format!("UpdatePlateDowelPin failed: {e}"))
-                    })?;
-                self.finish_p56_session(project, session);
+                    },
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::RemovePlateHardware {
@@ -460,17 +451,16 @@ impl InProcessDriver {
                 fixture_idx,
                 hardware_id,
             } => {
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute(ProjectCommand::RemovePlateHardware {
+                self.exec_session_cmd(
+                    SessionSlot::P56,
+                    project,
+                    "RemovePlateHardware",
+                    ProjectCommand::RemovePlateHardware {
                         setup_idx,
                         fixture_idx,
                         hardware_id,
-                    })
-                    .map_err(|e| {
-                        StepError::Execution(format!("RemovePlateHardware failed: {e}"))
-                    })?;
-                self.finish_p56_session(project, session);
+                    },
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::RunWorkholdingWizard {
@@ -484,11 +474,13 @@ impl InProcessDriver {
                     qctx = qctx.with_primary_cad(p);
                 }
                 let cmd = build_p56_wizard_cmd(setup_idx, wizard_kind);
-                let mut session = self.open_p56_session(project);
-                let out = session
-                    .execute_with_context(cmd, &qctx)
-                    .map_err(|e| StepError::Execution(format!("Workholding wizard failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                let out = self.exec_session_cmd_with_ctx(
+                    SessionSlot::P56,
+                    project,
+                    "Workholding wizard",
+                    cmd,
+                    &qctx,
+                )?;
                 let created_op_ids = match out {
                     CommandOutcome::FlipJigWizardApplied { created_op_ids, .. }
                     | CommandOutcome::SoftJawWizardApplied { created_op_ids, .. } => created_op_ids,
@@ -506,15 +498,13 @@ impl InProcessDriver {
             } => {
                 let before = PlateHardwareSnapshot::from_project(project, setup_idx, fixture_idx);
                 let cmd = build_p56_plate_fault_cmd(project, setup_idx, fixture_idx, fault);
-                let mut session = self.open_p56_session(project);
-                let res = session.execute(cmd);
-                self.finish_p56_session(project, session);
+                let (rejected, error_message, _) = self.probe_session_fault(project, cmd, None);
                 let after = PlateHardwareSnapshot::from_project(project, setup_idx, fixture_idx);
                 Ok(WorkholdingPlacementCommandOutcome::PlateFault(
                     P56PlateFaultObs {
                         fault,
-                        rejected: res.is_err(),
-                        error_message: res.err().map(|e| e.to_string()).unwrap_or_default(),
+                        rejected,
+                        error_message,
                         before,
                         after,
                     },
@@ -534,28 +524,25 @@ impl InProcessDriver {
                     translate_z_mm: Some(0.0),
                     ..PartPosePatch::default()
                 };
-                let mut session = self.open_p56_session(project);
-                let out = session
-                    .execute_with_context(
-                        ProjectCommand::SetSetupPartPlacement {
-                            setup_idx,
-                            model_id: model_id.clone(),
-                            body_index: None,
-                            instance_id: None,
-                            transform: None,
-                            patch: Some(patch),
-                            mirror_x: Some(true),
-                            mirror_y: None,
-                            included: Some(true),
-                            z_ground: None,
-                            undo_label: None,
-                        },
-                        &qctx,
-                    )
-                    .map_err(|e| {
-                        StepError::Execution(format!("SetSetupPartPlacement failed: {e}"))
-                    })?;
-                self.finish_p56_session(project, session);
+                let out = self.exec_session_cmd_with_ctx(
+                    SessionSlot::P56,
+                    project,
+                    "SetSetupPartPlacement",
+                    ProjectCommand::SetSetupPartPlacement {
+                        setup_idx,
+                        model_id: model_id.clone(),
+                        body_index: None,
+                        instance_id: None,
+                        transform: None,
+                        patch: Some(patch),
+                        mirror_x: Some(true),
+                        mirror_y: None,
+                        included: Some(true),
+                        z_ground: None,
+                        undo_label: None,
+                    },
+                    &qctx,
+                )?;
                 let (min_mm, max_mm) = match out {
                     CommandOutcome::SetupPartPlacementUpdated { placement, .. } => part_cads
                         .get(&model_id)
@@ -587,19 +574,18 @@ impl InProcessDriver {
                     translate_z_mm: Some(0.0),
                     ..ModelPosePatch::default()
                 };
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute_with_context(
-                        ProjectCommand::SetSetupModelPose {
-                            setup_idx,
-                            transform: None,
-                            patch: Some(patch),
-                            undo_label: None,
-                        },
-                        &qctx,
-                    )
-                    .map_err(|e| StepError::Execution(format!("SetSetupModelPose failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                self.exec_session_cmd_with_ctx(
+                    SessionSlot::P56,
+                    project,
+                    "SetSetupModelPose",
+                    ProjectCommand::SetSetupModelPose {
+                        setup_idx,
+                        transform: None,
+                        patch: Some(patch),
+                        undo_label: None,
+                    },
+                    &qctx,
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::ArrangePartsInGrid {
@@ -609,40 +595,38 @@ impl InProcessDriver {
             } => {
                 let part_cads = Self::load_part_cads_map(project, model_files, cad_doc);
                 let qctx = QueryContext::empty().with_cad_docs(&part_cads);
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute_with_context(
-                        ProjectCommand::ArrangeSetupParts {
-                            setup_idx,
-                            options: ArrangePartsOptions {
-                                mode: SetupArrangeMode::GridXY { max_row_width_mm },
-                                gap_mm,
-                                ground_z: ZGroundMode::Zero,
-                                part_selectors: Vec::new(),
-                            },
+                self.exec_session_cmd_with_ctx(
+                    SessionSlot::P56,
+                    project,
+                    "ArrangeSetupParts",
+                    ProjectCommand::ArrangeSetupParts {
+                        setup_idx,
+                        options: ArrangePartsOptions {
+                            mode: SetupArrangeMode::GridXY { max_row_width_mm },
+                            gap_mm,
+                            ground_z: ZGroundMode::Zero,
+                            part_selectors: Vec::new(),
                         },
-                        &qctx,
-                    )
-                    .map_err(|e| StepError::Execution(format!("ArrangeSetupParts failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                    },
+                    &qctx,
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::AlignPartsMinY { setup_idx } => {
                 let part_cads = Self::load_part_cads_map(project, model_files, cad_doc);
                 let qctx = QueryContext::empty().with_cad_docs(&part_cads);
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute_with_context(
-                        ProjectCommand::AlignSetupParts {
-                            setup_idx,
-                            mode: PartAlignMode::CenterY,
-                            part_keys: Vec::new(),
-                            reference_part: None,
-                        },
-                        &qctx,
-                    )
-                    .map_err(|e| StepError::Execution(format!("AlignSetupParts failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                self.exec_session_cmd_with_ctx(
+                    SessionSlot::P56,
+                    project,
+                    "AlignSetupParts",
+                    ProjectCommand::AlignSetupParts {
+                        setup_idx,
+                        mode: PartAlignMode::CenterY,
+                        part_keys: Vec::new(),
+                        reference_part: None,
+                    },
+                    &qctx,
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::ApplyMirrorXyPattern {
@@ -652,33 +636,35 @@ impl InProcessDriver {
             } => {
                 let part_cads = Self::load_part_cads_map(project, model_files, cad_doc);
                 let qctx = QueryContext::empty().with_cad_docs(&part_cads);
-                let offset_mm = -0.5 * mirror_gap_mm;
-                let specs =
-                    build_p56_mirror_xy_specs(&project.setups[setup_idx], &model_id, offset_mm);
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute_with_context(
-                        ProjectCommand::ApplyPartPattern {
-                            setup_idx,
-                            specs,
-                            undo_label: Some("Apply 4-Quadrant Mirror XY Pattern".to_string()),
-                        },
-                        &qctx,
-                    )
-                    .map_err(|e| StepError::Execution(format!("ApplyPartPattern failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                let specs = build_p56_mirror_xy_specs(
+                    &project.setups[setup_idx],
+                    &model_id,
+                    -0.5 * mirror_gap_mm,
+                );
+                self.exec_session_cmd_with_ctx(
+                    SessionSlot::P56,
+                    project,
+                    "ApplyPartPattern",
+                    ProjectCommand::ApplyPartPattern {
+                        setup_idx,
+                        specs,
+                        undo_label: Some("Apply 4-Quadrant Mirror XY Pattern".to_string()),
+                    },
+                    &qctx,
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::ClearPatternsAndSheetNest { setup_idx } => {
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute(ProjectCommand::RemovePartPattern {
+                self.exec_session_cmd(
+                    SessionSlot::P56,
+                    project,
+                    "RemovePartPattern",
+                    ProjectCommand::RemovePartPattern {
                         setup_idx,
                         pattern_id: None,
                         clear_sheet_nest: true,
-                    })
-                    .map_err(|e| StepError::Execution(format!("RemovePartPattern failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                    },
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::NestSheetCopies {
@@ -705,17 +691,16 @@ impl InProcessDriver {
                         quantity: copy_count,
                     }],
                 };
-                let mut session = self.open_p56_session(project);
-                session
-                    .execute_with_context(
-                        ProjectCommand::NestSetupSheet {
-                            setup_idx,
-                            spec: Box::new(spec),
-                        },
-                        &qctx,
-                    )
-                    .map_err(|e| StepError::Execution(format!("NestSetupSheet failed: {e}")))?;
-                self.finish_p56_session(project, session);
+                self.exec_session_cmd_with_ctx(
+                    SessionSlot::P56,
+                    project,
+                    "NestSetupSheet",
+                    ProjectCommand::NestSetupSheet {
+                        setup_idx,
+                        spec: Box::new(spec),
+                    },
+                    &qctx,
+                )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
             WorkholdingPlacementCommandRequest::SubmitInvalidPlacementFault {
@@ -727,30 +712,19 @@ impl InProcessDriver {
                 let qctx = QueryContext::empty().with_cad_docs(&part_cads);
                 let before = snapshot_setup_placements(project, setup_idx);
                 let cmd = build_p56_placement_fault_cmd(setup_idx, &model_id, fault);
-                let mut session = self.open_p56_session(project);
-                let res = session.execute_with_context(cmd, &qctx);
-                self.finish_p56_session(project, session);
+                let (rejected, error_message, _) =
+                    self.probe_session_fault(project, cmd, Some(&qctx));
                 let after = snapshot_setup_placements(project, setup_idx);
                 Ok(WorkholdingPlacementCommandOutcome::PlacementFault(
                     P56PlacementFaultObs {
                         fault,
-                        rejected: res.is_err(),
-                        error_message: res.err().map(|e| e.to_string()).unwrap_or_default(),
+                        rejected,
+                        error_message,
                         before,
                         after,
                     },
                 ))
             }
         }
-    }
-
-    fn p56_undo(
-        &mut self,
-        project: &mut ProjectDocument,
-    ) -> Result<WorkholdingPlacementCommandOutcome, StepError> {
-        let mut session = self.open_p56_session(project);
-        let label = session.undo();
-        self.finish_p56_session(project, session);
-        Ok(WorkholdingPlacementCommandOutcome::Undone { label })
     }
 }

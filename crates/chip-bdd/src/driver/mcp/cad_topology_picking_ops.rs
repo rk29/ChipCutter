@@ -43,10 +43,7 @@ impl McpDriver {
         let mut session = McpSession::start(None, Some(cfg_dir))?;
         let entities_payload = session.call_tool_ok(
             "measure",
-            json!({
-                "mode": "entities",
-                "path": model_path.display().to_string(),
-            }),
+            json!({ "mode": "entities", "path": model_path.display().to_string() }),
         )?;
         if entities_payload["edge_count"].as_u64().unwrap_or(0) == 0 {
             return Err(StepError::Assertion(
@@ -130,12 +127,7 @@ impl McpDriver {
         let mut session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
         let _ = session.call_tool_ok(
             "op_manage",
-            json!({
-                "action": "reorder",
-                "setup": setup_id,
-                "op": op_id,
-                "to_index": op_to,
-            }),
+            json!({ "action": "reorder", "setup": setup_id, "op": op_id, "to_index": op_to }),
         )?;
         let _ = session.call_tool_ok("project_save", json!({}))?;
         *project = ProjectDocument::load_from_path(&proj_path)
@@ -159,10 +151,7 @@ impl McpDriver {
             .map_err(|e| StepError::Execution(format!("create MCP batch_out: {e}")))?;
         let _ = session.call_tool_ok(
             "build_gcode",
-            json!({
-                "output_dir": mcp_out.display().to_string(),
-                "allow_warnings": true,
-            }),
+            json!({ "output_dir": mcp_out.display().to_string(), "allow_warnings": true }),
         )?;
         std::fs::create_dir_all(output_dir)
             .map_err(|e| StepError::Execution(format!("create output_dir: {e}")))?;

@@ -36,10 +36,6 @@ struct CliSetupRemoveResp {
     remaining_setups: usize,
 }
 
-fn svec(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| (*s).to_string()).collect()
-}
-
 impl CliDriver {
     pub(super) fn p53_execute_impl(
         &mut self,
@@ -58,7 +54,7 @@ impl CliDriver {
                     project,
                     model_files,
                     "setup add",
-                    |_, p| svec(&["setup", "add", p, "--json"]),
+                    |_, p| cli_args!["setup", "add", p, "--json"],
                 )?;
                 let setup_idx = val["index"].as_u64().unwrap_or(0) as usize;
                 let setup_id = val["id"].as_str().unwrap_or("").to_string();
@@ -71,13 +67,8 @@ impl CliDriver {
             }
             LifecycleCommandRequest::DuplicateSetup { setup_idx } => {
                 let prev = snapshot_statuses(project);
-                let (_dir, proj_path) = self.write_project_and_models(
-                    "bdd_cli_p53_dup",
-                    project,
-                    None,
-                    Some(model_files),
-                )?;
-                let p = proj_path.to_string_lossy().to_string();
+                let (_dir, proj_path, p) =
+                    self.stage_project("bdd_cli_p53_dup", project, None, model_files)?;
                 let idx_s = setup_idx.to_string();
                 let out = run_cli_ok(
                     &["setup", "duplicate", &p, "--setup", &idx_s, "--json"],
@@ -98,13 +89,8 @@ impl CliDriver {
             }
             LifecycleCommandRequest::RemoveSetup { setup_idx } => {
                 let prev = snapshot_statuses(project);
-                let (_dir, proj_path) = self.write_project_and_models(
-                    "bdd_cli_p53_rm",
-                    project,
-                    None,
-                    Some(model_files),
-                )?;
-                let p = proj_path.to_string_lossy().to_string();
+                let (_dir, proj_path, p) =
+                    self.stage_project("bdd_cli_p53_rm", project, None, model_files)?;
                 let idx_s = setup_idx.to_string();
                 let out = run_cli_ok(
                     &["setup", "remove", &p, "--setup", &idx_s, "--json"],
@@ -131,11 +117,7 @@ impl CliDriver {
                     project,
                     model_files,
                     "setup rename",
-                    |_, p| {
-                        svec(&[
-                            "setup", "rename", p, "--setup", &idx_s, "--name", &new_name, "--json",
-                        ])
-                    },
+                    |_, p| cli_args!("setup" "rename" p "--setup" idx_s "--name" new_name "--json"),
                 )?;
                 Ok(LifecycleCommandOutcome::SetupRenamed {
                     setup_idx,
@@ -169,26 +151,10 @@ impl CliDriver {
                     model_files,
                     "op lifecycle",
                     |_, p| match change {
-                        OpLifecycleChange::ReorderAfterRest => svec(&[
-                            "op", "reorder", p, "--setup", &idx_s, "--op", &up_op_id, "--to",
-                            &to_s, "--json",
-                        ]),
-                        OpLifecycleChange::SuppressOperation => svec(&[
-                            "op", "suppress", p, "--setup", &idx_s, "--op", &up_op_id, "--json",
-                        ]),
-                        OpLifecycleChange::DuplicateOperation => svec(&[
-                            "op",
-                            "duplicate",
-                            p,
-                            "--setup",
-                            &idx_s,
-                            "--op",
-                            &up_op_id,
-                            "--json",
-                        ]),
-                        OpLifecycleChange::RemoveOperation => svec(&[
-                            "op", "remove", p, "--setup", &idx_s, "--op", &up_op_id, "--json",
-                        ]),
+                        OpLifecycleChange::ReorderAfterRest => cli_args!("op" "reorder" p "--setup" idx_s "--op" up_op_id "--to" to_s "--json"),
+                        OpLifecycleChange::SuppressOperation => cli_args!("op" "suppress" p "--setup" idx_s "--op" up_op_id "--json"),
+                        OpLifecycleChange::DuplicateOperation => cli_args!("op" "duplicate" p "--setup" idx_s "--op" up_op_id "--json"),
+                        OpLifecycleChange::RemoveOperation => cli_args!("op" "remove" p "--setup" idx_s "--op" up_op_id "--json"),
                     },
                 )?;
                 Ok(LifecycleCommandOutcome::UpstreamOpChanged { change, rest_op_id })
@@ -201,21 +167,10 @@ impl CliDriver {
                     project,
                     model_files,
                     |_, p| match fault {
-                        SetupLifecycleFault::BlankSetupName => svec(&[
-                            "setup", "rename", p, "--setup", "0", "--name", "   ", "--json",
-                        ]),
-                        SetupLifecycleFault::OutOfRangeSetupIndex => svec(&[
-                            "setup",
-                            "rename",
-                            p,
-                            "--setup",
-                            &bad_idx,
-                            "--name",
-                            "Out Of Range Setup",
-                            "--json",
-                        ]),
+                        SetupLifecycleFault::BlankSetupName => cli_args!("setup" "rename" p "--setup" "0" "--name" "   " "--json"),
+                        SetupLifecycleFault::OutOfRangeSetupIndex => cli_args!("setup" "rename" p "--setup" bad_idx "--name" "Out Of Range Setup" "--json"),
                         SetupLifecycleFault::RemovingLastSetup => {
-                            svec(&["setup", "remove", p, "--setup", "0", "--json"])
+                            cli_args!["setup", "remove", p, "--setup", "0", "--json"]
                         }
                     },
                 )?;

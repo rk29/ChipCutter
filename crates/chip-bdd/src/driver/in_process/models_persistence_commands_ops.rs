@@ -10,7 +10,7 @@ use chip_project::{
     ProjectDocument, ProjectSession, QueryContext, ToolpathCache, compute_sha256_hex,
 };
 
-use super::InProcessDriver;
+use super::{InProcessDriver, SessionSlot};
 use crate::{
     driver::{
         load_part_cads_from_files,
@@ -429,17 +429,9 @@ impl InProcessDriver {
                 })
             }
 
-            ModelsPersistenceCommandRequest::Undo => {
-                let session = self.ensure_p58_session(project);
-                let label = session.undo();
-                *project = session.doc().clone();
-                if label.is_none() {
-                    return Err(StepError::Execution(
-                        "InProcess Undo stack was unexpectedly empty".to_string(),
-                    ));
-                }
-                Ok(ModelsPersistenceCommandOutcome::Undone { label })
-            }
+            ModelsPersistenceCommandRequest::Undo => Ok(ModelsPersistenceCommandOutcome::Undone {
+                label: self.undo_slot_session(SessionSlot::P58, project, "p58_session")?,
+            }),
         }
     }
 }

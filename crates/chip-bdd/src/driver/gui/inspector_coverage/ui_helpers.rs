@@ -75,6 +75,64 @@ impl<'a> UiDriver<'a> {
         }
     }
 
+    /// Focuses `setup_idx` on `tab` and returns a settled Inspector [`UiDriver`].
+    pub fn setup_tab(
+        app: &'a mut ChipCutterApp,
+        ctx: &'a egui::Context,
+        setup_idx: usize,
+        tab: chip_gui::panels::SetupTab,
+        label: &str,
+    ) -> Result<Self, StepError> {
+        app.set_active_setup_idx(setup_idx);
+        app.set_inspector_focus(chip_gui::panels::InspectorFocus::Setup { setup_idx });
+        app.set_setup_tab(tab);
+        let mut ui = Self::inspector(app, ctx);
+        let _ = ui.settle(2, label)?;
+        Ok(ui)
+    }
+
+    /// Focuses `(setup_idx, op_idx)` on `tab` and returns a settled Inspector [`UiDriver`].
+    pub fn op_tab(
+        app: &'a mut ChipCutterApp,
+        ctx: &'a egui::Context,
+        setup_idx: usize,
+        op_idx: usize,
+        tab: chip_gui::panels::OperationTab,
+        label: &str,
+    ) -> Result<Self, StepError> {
+        let mut ui = Self::inspector(app, ctx);
+        ui.focus_op_tab(setup_idx, op_idx, tab, label)?;
+        Ok(ui)
+    }
+
+    /// Switches an existing Inspector [`UiDriver`] to `(setup_idx, op_idx)` on `tab` and settles.
+    pub fn focus_op_tab(
+        &mut self,
+        setup_idx: usize,
+        op_idx: usize,
+        tab: chip_gui::panels::OperationTab,
+        label: &str,
+    ) -> Result<(), StepError> {
+        self.app.set_active_setup_idx(setup_idx);
+        self.app
+            .set_inspector_focus(chip_gui::panels::InspectorFocus::Operation { setup_idx, op_idx });
+        self.app.set_operation_tab(tab);
+        let _ = self.settle(2, label)?;
+        Ok(())
+    }
+
+    /// Cycles through `(from_label, to_label)` exact combo-box transitions and returns how many
+    /// succeeded.
+    pub fn cycle_combos(&mut self, transitions: &[(&str, &str)]) -> Result<usize, StepError> {
+        let mut count = 0usize;
+        for &(from, to) in transitions {
+            if self.select_combo_exact(from, to)? {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
     pub fn step(
         &mut self,
         events: Vec<egui::Event>,

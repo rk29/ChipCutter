@@ -11,12 +11,12 @@ use chip_project::{
     },
 };
 
-use super::dispatch_p60;
+use super::{dispatch_desktop_safety_drift, dispatch_p60};
 use crate::{
     builders::geometry::build_block_step_and_doc_named,
     driver::surface_command_parity_types::{
-        AdvisorFixScopeObs, CanonicalDtoObs, DesktopSafetyGateObs,
-        SurfaceCommandParityRequest as Req,
+        AdvisorFixScopeObs, CanonicalDtoObs, DesktopSafetyDriftRequest as GuiReq,
+        DesktopSafetyGateObs, SurfaceCommandParityRequest as Req,
     },
     registry::{StepError, StepRegistry},
     steps::params::CanonicalDtoReportKind,
@@ -80,7 +80,7 @@ pub fn register(reg: &mut StepRegistry) {
         },
     );
     reg.when("I run desktop G-code backplot simulation", |w| {
-        dispatch_p60(w, Req::DesktopBackplotPlungeCollision)
+        dispatch_desktop_safety_drift(w, GuiReq::BackplotPlungeCollision)
     });
     reg.then(
         "the desktop backplot report tallies at least 1 simulation error diagnostic",
@@ -92,7 +92,7 @@ pub fn register(reg: &mut StepRegistry) {
         given_multipart_exceeding_machine_travel,
     );
     reg.when("I trigger desktop Validate Project Invariants", |w| {
-        dispatch_p60(w, Req::DesktopValidateMultiPartTravel)
+        dispatch_desktop_safety_drift(w, GuiReq::ValidateMultiPartTravel)
     });
     reg.then(
         "desktop project validation reports a machine travel limit diagnostic",
@@ -105,7 +105,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I attempt desktop Export All Setups without safety override",
-        |w| dispatch_p60(w, Req::DesktopBatchExportCriticalBlocked),
+        |w| dispatch_desktop_safety_drift(w, GuiReq::BatchExportCriticalBlocked),
     );
     reg.then(
         "desktop batch export is blocked by the simulation safety gate",
@@ -118,7 +118,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I request desktop Export All Setups with unverified-export override confirmed",
-        |w| dispatch_p60(w, Req::DesktopBatchExportUnverifiedOverride),
+        |w| dispatch_desktop_safety_drift(w, GuiReq::BatchExportUnverifiedOverride),
     );
     reg.then(
         "desktop batch export emits G-code files after recording the unverified warning",

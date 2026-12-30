@@ -5,7 +5,7 @@
 //! `create_new_project_headless`, `save_project_headless`, `generate_scoped_headless`,
 //! `rename_setup_ui_headless`, and `undo_headless`).
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 use chip_cad::{CadDocument, ModelTransform, load_model_bytes_cad_doc};
 use chip_project::{
@@ -18,7 +18,6 @@ use crate::{
         in_process::models_persistence_commands_ops::{
             build_fixed_box_new_project_spec, build_rotary_new_project_spec,
         },
-        load_part_cads_from_files,
         models_persistence_commands_types::{
             ModelsPersistenceCommandOutcome, ModelsPersistenceCommandRequest,
             P58ModelReloadFaultObs, P58ModelsSnapshot, P58PersistenceGenFaultObs, P58SaveAsObs,
@@ -29,53 +28,6 @@ use crate::{
 };
 
 impl GuiDriver {
-    fn ensure_p58_scene_installed(
-        &mut self,
-        project: &ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        cad_doc: Option<&CadDocument>,
-        cad_revision: u64,
-        cache: &ToolpathCache,
-    ) {
-        if self.dirty_live_gui_state {
-            return;
-        }
-        let part_cads = if !model_files.is_empty() {
-            load_part_cads_from_files(project, model_files).unwrap_or_default()
-        } else {
-            BTreeMap::new()
-        };
-        if part_cads.len() > 1 {
-            self.app.install_headless_multimodel_scene(
-                project.clone(),
-                part_cads,
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else if let Some(cad) = cad_doc {
-            self.app.install_headless_scene(
-                project.clone(),
-                Arc::new(cad.clone()),
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else if !part_cads.is_empty() {
-            self.app.install_headless_multimodel_scene(
-                project.clone(),
-                part_cads,
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else {
-            self.app
-                .install_headless_project_only(project.clone(), None, 0);
-        }
-        self.dirty_live_gui_state = true;
-    }
-
     pub(super) fn p58_execute_impl(
         &mut self,
         project: &mut ProjectDocument,
@@ -91,7 +43,13 @@ impl GuiDriver {
                 bytes,
                 explicit_id,
             } => {
-                self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+                self.ensure_multimodel_scene_installed(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                );
                 let sha = compute_sha256_hex(&bytes);
                 let entry =
                     ModelEntry::new(explicit_id.clone().unwrap_or_default(), file_name, sha);
@@ -107,7 +65,13 @@ impl GuiDriver {
             }
 
             ModelsPersistenceCommandRequest::RemoveModel { model_id } => {
-                self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+                self.ensure_multimodel_scene_installed(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                );
                 let (model_id, remaining_models) = self
                     .app
                     .remove_model_ui_headless(&self.ctx, model_id)
@@ -123,7 +87,13 @@ impl GuiDriver {
                 shift_x_mm,
                 shift_y_mm,
             } => {
-                self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+                self.ensure_multimodel_scene_installed(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                );
                 let mut xf = self
                     .app
                     .project()
@@ -143,7 +113,13 @@ impl GuiDriver {
                 role,
                 unit_override,
             } => {
-                self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+                self.ensure_multimodel_scene_installed(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                );
                 let changed = self
                     .app
                     .update_model_metadata_ui_headless(&self.ctx, 0, role, unit_override)
@@ -159,7 +135,13 @@ impl GuiDriver {
                 step_bytes,
                 allow_needs_repick,
             } => {
-                self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+                self.ensure_multimodel_scene_installed(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                );
                 let new_doc = load_model_bytes_cad_doc(&file_name, &step_bytes, None)
                     .map_err(|e| StepError::Execution(format!("parse revised CAD: {e}")))?;
                 let new_sha = compute_sha256_hex(&step_bytes);
@@ -203,7 +185,13 @@ impl GuiDriver {
                 incompatible_step_name,
                 incompatible_step_bytes,
             } => {
-                self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+                self.ensure_multimodel_scene_installed(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                );
                 let before = P58ModelsSnapshot::from_project(self.app.project());
                 let existing_id = self
                     .app
@@ -316,7 +304,13 @@ impl GuiDriver {
                 output_dir,
                 output_file_name,
             } => {
-                self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+                self.ensure_multimodel_scene_installed(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                );
                 std::fs::create_dir_all(&output_dir)
                     .map_err(|e| StepError::Execution(format!("create output_dir: {e}")))?;
                 let dest = output_dir.join(&output_file_name);
@@ -338,7 +332,13 @@ impl GuiDriver {
             }
 
             ModelsPersistenceCommandRequest::RunFilteredGeneration { target_op_id } => {
-                self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+                self.ensure_multimodel_scene_installed(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                );
                 let report = self
                     .app
                     .generate_scoped_headless(None, Some(&target_op_id))
@@ -364,7 +364,13 @@ impl GuiDriver {
             }
 
             ModelsPersistenceCommandRequest::SubmitInvalidPersistenceGenFault { fault } => {
-                self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+                self.ensure_multimodel_scene_installed(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                );
                 let err_res: Result<(), CommandError> = match fault {
                     PersistenceGenFault::BlankNewProjectName => self
                         .app
@@ -398,7 +404,13 @@ impl GuiDriver {
                 setup_idx,
                 new_name,
             } => {
-                self.ensure_p58_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+                self.ensure_multimodel_scene_installed(
+                    project,
+                    model_files,
+                    cad_doc,
+                    cad_revision,
+                    cache,
+                );
                 self.app
                     .rename_setup_ui_headless(&self.ctx, setup_idx, new_name.clone())
                     .map_err(|e| StepError::Execution(format!("GUI RenameSetup: {e}")))?;

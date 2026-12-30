@@ -70,12 +70,7 @@ impl McpDriver {
         let mut session = McpSession::start(None, Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "bundle_manage",
-            json!({
-                "action": "pack",
-                "source_path": project_path.display().to_string(),
-                "output_path": archive_path.display().to_string(),
-                "allow_external_assets": allow_external_assets,
-            }),
+            json!({ "action": "pack", "source_path": project_path.display().to_string(), "output_path": archive_path.display().to_string(), "allow_external_assets": allow_external_assets }),
         )?;
         if !is_err {
             Ok(Ok(()))
@@ -101,16 +96,9 @@ impl McpDriver {
                 length,
                 width,
                 ..
-            } => Ok(json!({
-                "action": "add_slot",
-                "sketch": sketch_id,
-                "id": entry.id,
-                "name": entry.name,
-                "x": x.value_mm,
-                "y": y.value_mm,
-                "length": length.value_mm,
-                "width": width.value_mm,
-            })),
+            } => Ok(
+                json!({ "action": "add_slot", "sketch": sketch_id, "id": entry.id, "name": entry.name, "x": x.value_mm, "y": y.value_mm, "length": length.value_mm, "width": width.value_mm }),
+            ),
             SketchEntity::RegularPolygon {
                 center_x,
                 center_y,
@@ -118,27 +106,15 @@ impl McpDriver {
                 diameter,
                 corner_radius,
                 ..
-            } => Ok(json!({
-                "action": "add_polygon",
-                "sketch": sketch_id,
-                "id": entry.id,
-                "name": entry.name,
-                "x": center_x.value_mm,
-                "y": center_y.value_mm,
-                "sides": sides,
-                "diameter": diameter.value_mm,
-                "corner_radius": corner_radius.value_mm,
-            })),
+            } => Ok(
+                json!({ "action": "add_polygon", "sketch": sketch_id, "id": entry.id, "name": entry.name, "x": center_x.value_mm, "y": center_y.value_mm, "sides": sides, "diameter": diameter.value_mm, "corner_radius": corner_radius.value_mm }),
+            ),
             SketchEntity::Polyline { polyline, .. } => {
                 let poly_val = serde_json::to_value(polyline)
                     .map_err(|e| StepError::Execution(format!("serialize ArcPolyline2D: {e}")))?;
-                Ok(json!({
-                    "action": "add_polyline",
-                    "sketch": sketch_id,
-                    "id": entry.id,
-                    "name": entry.name,
-                    "polyline": poly_val,
-                }))
+                Ok(
+                    json!({ "action": "add_polyline", "sketch": sketch_id, "id": entry.id, "name": entry.name, "polyline": poly_val }),
+                )
             }
             SketchEntity::PointPattern(PointPatternSpec::LinearGrid {
                 origin_x,
@@ -170,18 +146,9 @@ impl McpDriver {
                 hole_diameter,
                 count,
                 start_angle_deg,
-            }) => Ok(json!({
-                "action": "add_bolt_circle",
-                "sketch": sketch_id,
-                "id": entry.id,
-                "name": entry.name,
-                "x": center_x.value_mm,
-                "y": center_y.value_mm,
-                "bcd": bolt_circle_diameter.value_mm,
-                "hole_diameter": hole_diameter.value_mm,
-                "count": count,
-                "start_angle_deg": start_angle_deg,
-            })),
+            }) => Ok(
+                json!({ "action": "add_bolt_circle", "sketch": sketch_id, "id": entry.id, "name": entry.name, "x": center_x.value_mm, "y": center_y.value_mm, "bcd": bolt_circle_diameter.value_mm, "hole_diameter": hole_diameter.value_mm, "count": count, "start_angle_deg": start_angle_deg }),
+            ),
             SketchEntity::Rectangle {
                 anchor,
                 x,
@@ -195,33 +162,18 @@ impl McpDriver {
                     RectAnchorMode::Center => "center",
                     RectAnchorMode::FrontLeft => "front_left",
                 };
-                Ok(json!({
-                    "action": "add_rect",
-                    "sketch": sketch_id,
-                    "id": entry.id,
-                    "name": entry.name,
-                    "anchor": anchor_s,
-                    "x": x.value_mm,
-                    "y": y.value_mm,
-                    "width": width.value_mm,
-                    "height": height.value_mm,
-                    "corner_radius": corner_radius.value_mm,
-                }))
+                Ok(
+                    json!({ "action": "add_rect", "sketch": sketch_id, "id": entry.id, "name": entry.name, "anchor": anchor_s, "x": x.value_mm, "y": y.value_mm, "width": width.value_mm, "height": height.value_mm, "corner_radius": corner_radius.value_mm }),
+                )
             }
             SketchEntity::Circle {
                 center_x,
                 center_y,
                 diameter,
                 ..
-            } => Ok(json!({
-                "action": "add_circle",
-                "sketch": sketch_id,
-                "id": entry.id,
-                "name": entry.name,
-                "x": center_x.value_mm,
-                "y": center_y.value_mm,
-                "diameter": diameter.value_mm,
-            })),
+            } => Ok(
+                json!({ "action": "add_circle", "sketch": sketch_id, "id": entry.id, "name": entry.name, "x": center_x.value_mm, "y": center_y.value_mm, "diameter": diameter.value_mm }),
+            ),
             SketchEntity::PointPattern(PointPatternSpec::Single { .. }) | SketchEntity::Text(_) => {
                 Err(StepError::Execution(format!(
                     "unexpected entity variant in MCP author_sketch_entity: {:?}",
@@ -261,13 +213,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_sketch_move", project, None, None)?;
         let _ = session.call_tool_ok(
             "sketch_manage",
-            json!({
-                "action": "move_entity",
-                "sketch": sketch_id,
-                "entity": entity_id,
-                "dx": dx_mm,
-                "dy": dy_mm,
-            }),
+            json!({ "action": "move_entity", "sketch": sketch_id, "entity": entity_id, "dx": dx_mm, "dy": dy_mm }),
         )?;
         let mut reloaded = session.read_project_manifest()?;
         for sk in &mut reloaded.sketches {
@@ -287,11 +233,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_sketch_remove", project, None, None)?;
         let _ = session.call_tool_ok(
             "sketch_manage",
-            json!({
-                "action": "remove_entity",
-                "sketch": sketch_id,
-                "entity": entity_id,
-            }),
+            json!({ "action": "remove_entity", "sketch": sketch_id, "entity": entity_id }),
         )?;
         let mut reloaded = session.read_project_manifest()?;
         for sk in &mut reloaded.sketches {
@@ -355,10 +297,7 @@ impl McpDriver {
         let mut session = McpSession::start(None, Some(cfg_dir))?;
         let _ = session.call_tool_ok(
             "samples_manage",
-            json!({
-                "action": "load",
-                "slug": spec.canonical_slug,
-            }),
+            json!({ "action": "load", "slug": spec.canonical_slug }),
         )?;
         let project = session.read_project_manifest()?;
 
@@ -426,10 +365,7 @@ impl McpDriver {
         let mut session = McpSession::start(None, Some(cfg_dir))?;
         let entities_payload = session.call_tool_ok(
             "measure",
-            json!({
-                "mode": "entities",
-                "path": model_path.display().to_string(),
-            }),
+            json!({ "mode": "entities", "path": model_path.display().to_string() }),
         )?;
         let mcp_edges = entities_payload["edge_count"].as_u64().unwrap_or(0);
         if mcp_edges == 0 {

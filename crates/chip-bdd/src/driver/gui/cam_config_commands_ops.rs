@@ -1,8 +1,6 @@
 //! `GuiDriver` implementations routing D1 Setup Config, D3 Keep-Out, D2 Operation Config /
 //! Advisor fixes, and interactive Undo through live `ChipCutterApp` UI-panel headless hooks.
 
-use std::sync::Arc;
-
 use chip_cad::{BodyId, CadDocument};
 use chip_cam::{
     OperationKind, PinWcsZDatum, RotaryDriveMode, StockConfig, StockTransform, TabPlacementMode,
@@ -31,31 +29,6 @@ use crate::{
 };
 
 impl GuiDriver {
-    fn ensure_p55_scene_installed(
-        &mut self,
-        project: &ProjectDocument,
-        cad_doc: Option<&CadDocument>,
-        cad_revision: u64,
-        cache: &ToolpathCache,
-    ) {
-        if self.dirty_live_gui_state {
-            return;
-        }
-        if let Some(cad) = cad_doc {
-            self.app.install_headless_scene(
-                project.clone(),
-                Arc::new(cad.clone()),
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else {
-            self.app
-                .install_headless_project_only(project.clone(), None, 0);
-        }
-        self.dirty_live_gui_state = true;
-    }
-
     pub(super) fn p55_execute_impl(
         &mut self,
         project: &mut ProjectDocument,
@@ -75,7 +48,7 @@ impl GuiDriver {
                 label: Some("GUI Undo".to_string()),
             });
         }
-        self.ensure_p55_scene_installed(project, cad_doc, cad_revision, cache);
+        self.ensure_scene_installed(project, cad_doc, cad_revision, cache);
         match req {
             CamConfigCommandRequest::Undo => unreachable!(),
             CamConfigCommandRequest::ConfigureRelativeCylindricalStock {

@@ -8,12 +8,12 @@ use chip_gui::{WorkspacePane, app::ChipCutterApp};
 use chip_project::ProjectDocument;
 use chip_tools::CutterGeometry;
 
+use super::ui_driver::{collect_text_entries, shapes_texts};
 use super::{GuiDriver, HEADLESS_GUI_TIMEOUT};
 use crate::{
     builders::gui_harness::{
-        assert_modal_stability_and_ascii_glyphs, click_primary, collect_texts,
-        find_exotic_glyph_violations, find_text_rect, find_text_rect_containing, key_press,
-        pump_ui_frame,
+        assert_modal_stability_and_ascii_glyphs, click_primary, find_exotic_glyph_violations,
+        find_text_rect, find_text_rect_containing, key_press, pump_ui_frame,
     },
     driver::{
         in_process::tapered_cutters_ops::build_tapered_ball_candidate,
@@ -31,35 +31,6 @@ const MODAL_SCREEN: egui::Vec2 = egui::vec2(1280.0, 900.0);
 const INSPECTOR_SCREEN: egui::Vec2 = egui::vec2(480.0, 1400.0);
 const WIN_TOOL_LIBRARY: &str = "chipcutter_tool_library_modal";
 const STABILITY_FRAMES: usize = 10;
-
-fn collect_text_entries(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
-    fn visit(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
-        match shape {
-            egui::Shape::Text(ts) => {
-                out.push((ts.galley.text().to_string(), ts.visual_bounding_rect()));
-            }
-            egui::Shape::Vec(v) => {
-                for s in v {
-                    visit(s, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for cs in shapes {
-        visit(&cs.shape, &mut out);
-    }
-    out
-}
-
-fn shapes_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-    let mut out = Vec::new();
-    for cs in shapes {
-        collect_texts(&cs.shape, &mut out);
-    }
-    out
-}
 
 fn find_value_rect_on_row(
     shapes: &[egui::epaint::ClippedShape],

@@ -13,7 +13,6 @@ use chip_sketch::{
 };
 
 use crate::{
-    builders::gui_harness::assert_modal_stability_and_ascii_glyphs,
     driver::{
         GuiR4ImportModalsCapture, GuiR4SketchEditorCapture, GuiR4WorkholdingWizardCapture,
         GuiShellPanelsOutcome,
@@ -23,8 +22,8 @@ use crate::{
 };
 
 use super::{
-    HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label,
-    pump_checked_frame,
+    HEADLESS_GUI_TIMEOUT, check_modal_stability, click_modal_label, click_pane_label,
+    pump_pane_checked,
 };
 
 // ── Interactive Workholding Wizards (Dowel Flip / Soft Jaw / Fixture Plate) ────
@@ -81,28 +80,13 @@ pub(super) fn run_workholding_wizard_apply(
         }
     };
 
-    let report = assert_modal_stability_and_ascii_glyphs(
-        ctx,
-        label,
-        window_id,
-        MODAL_SCREEN,
-        &mut ft,
-        STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-    )?;
+    let report = check_modal_stability(app, ctx, label, window_id, &mut ft)?;
     let preview_banner_rendered = report
         .rendered_texts
         .iter()
         .any(|t| t.contains(expected_preview_substr));
 
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Apply to Project",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
+    let _ = click_modal_label(app, ctx, &mut ft, "Apply to Project", &mut violations);
 
     let setups_after_apply = app.project().setups.len();
     let total_fixtures: usize = app.project().setups.iter().map(|s| s.fixtures.len()).sum();
@@ -314,9 +298,7 @@ pub(super) fn run_sketch_editor_entities_and_controls(
 
     for ei in 0..total_entities {
         app.set_selected_sketch_entity_idx(Some(ei));
-        let (_, texts, v) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::Inspector);
-        });
+        let (_, texts, v) = pump_pane_checked(app, ctx, WorkspacePane::Inspector, &mut ft);
         cap.exotic_glyph_violations.extend(v);
         cap.frames_audited += 1;
         if texts
@@ -331,24 +313,24 @@ pub(super) fn run_sketch_editor_entities_and_controls(
     }
 
     app.set_selected_sketch_entity_idx(Some(0));
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::Inspector,
         &mut ft,
         "5 mm",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
         &mut cap.exotic_glyph_violations,
     );
     cap.snap_grid_toggled = true;
 
     let pre_const = app.project().sketches[sk_idx].entities[0].is_construction;
     for step_idx in 0..2 {
-        let _ = click_rendered_label(
+        let _ = click_pane_label(
+            app,
             ctx,
-            WORKSPACE_SCREEN,
+            WorkspacePane::Inspector,
             &mut ft,
             "Construction",
-            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
             &mut cap.exotic_glyph_violations,
         );
         if step_idx == 0 {
@@ -363,12 +345,12 @@ pub(super) fn run_sketch_editor_entities_and_controls(
         == Some("OUTLINE");
 
     let cam_before = app.camera().basis();
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::Inspector,
         &mut ft,
         "Look At Sketch",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
         &mut cap.exotic_glyph_violations,
     );
     let cam_after = app.camera().basis();
@@ -388,12 +370,12 @@ pub(super) fn run_sketch_editor_quick_primitives_and_ops(
 
     let ents_before_quick = app.project().sketches[sk_idx].entities.len();
     for btn in ["Rect", "Circle", "Slot", "Hex", "Bolt Circle", "Text"] {
-        let _ = click_rendered_label(
+        let _ = click_pane_label(
+            app,
             ctx,
-            WORKSPACE_SCREEN,
+            WorkspacePane::Inspector,
             &mut ft,
             btn,
-            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
             &mut cap.exotic_glyph_violations,
         );
         cap.frames_audited += 1;
@@ -412,12 +394,12 @@ pub(super) fn run_sketch_editor_quick_primitives_and_ops(
         "+ V-Carve",
     ] {
         app.set_inspector_focus(InspectorFocus::Sketch { sketch_idx: sk_idx });
-        let _ = click_rendered_label(
+        let _ = click_pane_label(
+            app,
             ctx,
-            WORKSPACE_SCREEN,
+            WorkspacePane::Inspector,
             &mut ft,
             op_btn,
-            |ui| app.render_headless_single_pane(ui, WorkspacePane::Inspector),
             &mut cap.exotic_glyph_violations,
         );
         cap.frames_audited += 1;
@@ -459,35 +441,25 @@ fn run_vector_import_modal_preview(
     let sketches_before = app.project().sketches.len();
     app.open_vector_import_modal(None);
     for sample_btn in ["Sample Emblem (.svg)", "Sample Panel (.dxf)"] {
-        let _ = click_rendered_label(
-            ctx,
-            MODAL_SCREEN,
-            &mut ft,
-            sample_btn,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
-            &mut violations,
-        );
+        let _ = click_modal_label(app, ctx, &mut ft, sample_btn, &mut violations);
     }
-    let vec_report = assert_modal_stability_and_ascii_glyphs(
+    let vec_report = check_modal_stability(
+        app,
         ctx,
         "Vector Import Modal",
         "chipcutter_vector_import_modal",
-        MODAL_SCREEN,
         &mut ft,
-        STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     cap.vector_layers_previewed = vec_report.rendered_texts.iter().any(|t| {
         t.contains("Layer") || t.contains("entity") || t.contains("entities") || t.contains("Panel")
     });
     cap.vector_modal_stability = Some(vec_report);
 
-    let _ = click_rendered_label(
+    let _ = click_modal_label(
+        app,
         ctx,
-        MODAL_SCREEN,
         &mut ft,
         "Add Sketch to Current Project",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
         &mut violations,
     );
     cap.vector_imported_sketch_count = app.project().sketches.len().saturating_sub(sketches_before);
@@ -504,32 +476,16 @@ fn run_mesh_import_modal_preview(
     let mut violations = Vec::new();
 
     app.open_mesh_import_modal(None);
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Sample Dome (STL)",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
+    let _ = click_modal_label(app, ctx, &mut ft, "Sample Dome (STL)", &mut violations);
     for rot_btn in ["+90° X", "+90° Y", "+90° Z"] {
-        let _ = click_rendered_label(
-            ctx,
-            MODAL_SCREEN,
-            &mut ft,
-            rot_btn,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
-            &mut violations,
-        );
+        let _ = click_modal_label(app, ctx, &mut ft, rot_btn, &mut violations);
     }
-    let mesh_report = assert_modal_stability_and_ascii_glyphs(
+    let mesh_report = check_modal_stability(
+        app,
         ctx,
         "Mesh Import Modal",
         "chipcutter_mesh_import_modal",
-        MODAL_SCREEN,
         &mut ft,
-        STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     cap.mesh_units_and_up_axis_previewed = mesh_report.rendered_texts.iter().any(|t| {
         t.contains("Watertight")
@@ -539,14 +495,7 @@ fn run_mesh_import_modal_preview(
     });
     cap.mesh_modal_stability = Some(mesh_report);
 
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Import 3D Mesh",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
+    let _ = click_modal_label(app, ctx, &mut ft, "Import 3D Mesh", &mut violations);
     let _ = app.wait_for_model_load_settled(ctx, HEADLESS_GUI_TIMEOUT);
     cap.mesh_imported_triangle_count = app
         .effective_cad_doc_and_rev()

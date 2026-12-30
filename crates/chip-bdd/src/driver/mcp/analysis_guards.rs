@@ -56,11 +56,8 @@ impl McpDriver {
         let model_path = TempWorkspacePool::write_file(&dir, name, bytes)?;
 
         let mut session = McpSession::start(None, Some(cfg_dir))?;
-        let mut args = json!({
-            "mode": mode,
-            "path": model_path.display().to_string(),
-            "face_a": face_a.0,
-        });
+        let mut args =
+            json!({ "mode": mode, "path": model_path.display().to_string(), "face_a": face_a.0 });
         if let Some(fb) = face_b
             && let Some(obj) = args.as_object_mut()
         {
@@ -229,10 +226,7 @@ impl McpDriver {
         let mut session = McpSession::start(None, Some(cfg_dir))?;
 
         let run_calc = |sess: &mut McpSession, extra: Value| -> Result<Value, StepError> {
-            let mut body = json!({
-                "diameter_mm": req.diameter_mm,
-                "flutes": req.flutes,
-            });
+            let mut body = json!({ "diameter_mm": req.diameter_mm, "flutes": req.flutes });
             if let (Some(b), Value::Object(e)) = (body.as_object_mut(), extra) {
                 for (k, v) in e {
                     b.insert(k, v);
@@ -261,57 +255,32 @@ impl McpDriver {
 
         let base = run_calc(
             &mut session,
-            json!({
-                "surface_speed_m_min": req.vc_initial_m_min,
-                "chipload_mm": req.fz_initial_mm_tooth,
-                "ae_mm": req.stepover_mm,
-                "max_thinning_mult": 2.5,
-            }),
+            json!({ "surface_speed_m_min": req.vc_initial_m_min, "chipload_mm": req.fz_initial_mm_tooth, "ae_mm": req.stepover_mm, "max_thinning_mult": 2.5 }),
         )?;
         let no_thin = run_calc(
             &mut session,
-            json!({
-                "surface_speed_m_min": req.vc_initial_m_min,
-                "chipload_mm": req.fz_initial_mm_tooth,
-                "ae_mm": req.diameter_mm * 0.55,
-                "max_thinning_mult": 2.5,
-            }),
+            json!({ "surface_speed_m_min": req.vc_initial_m_min, "chipload_mm": req.fz_initial_mm_tooth, "ae_mm": req.diameter_mm * 0.55, "max_thinning_mult": 2.5 }),
         )?;
         let vc_lock = run_calc(
             &mut session,
-            json!({
-                "surface_speed_m_min": req.vc_updated_m_min,
-                "chipload_mm": req.fz_initial_mm_tooth,
-            }),
+            json!({ "surface_speed_m_min": req.vc_updated_m_min, "chipload_mm": req.fz_initial_mm_tooth }),
         )?;
         let base_feed = base["feed_mm_min"].as_f64().unwrap_or(100.0);
         let vc_unlock = run_calc(
             &mut session,
-            json!({
-                "surface_speed_m_min": req.vc_updated_m_min,
-                "feed_mm_min": base_feed,
-            }),
+            json!({ "surface_speed_m_min": req.vc_updated_m_min, "feed_mm_min": base_feed }),
         )?;
         let rpm_upd = run_calc(
             &mut session,
-            json!({
-                "rpm": req.rpm_updated,
-                "chipload_mm": req.fz_initial_mm_tooth,
-            }),
+            json!({ "rpm": req.rpm_updated, "chipload_mm": req.fz_initial_mm_tooth }),
         )?;
         let fz_upd = run_calc(
             &mut session,
-            json!({
-                "surface_speed_m_min": req.vc_initial_m_min,
-                "chipload_mm": req.fz_updated_mm_tooth,
-            }),
+            json!({ "surface_speed_m_min": req.vc_initial_m_min, "chipload_mm": req.fz_updated_mm_tooth }),
         )?;
         let vf_upd = run_calc(
             &mut session,
-            json!({
-                "surface_speed_m_min": req.vc_initial_m_min,
-                "feed_mm_min": req.vf_updated_mm_min,
-            }),
+            json!({ "surface_speed_m_min": req.vc_initial_m_min, "feed_mm_min": req.vf_updated_mm_min }),
         )?;
 
         let to_thinning_hint = |c: &Value| {
@@ -374,39 +343,23 @@ impl McpDriver {
                 target_id,
                 target_name,
             } => (
-                json!({
-                    "action": "clone",
-                    "id": source.id,
-                    "new_id": target_id,
-                    "name": target_name,
-                }),
+                json!({ "action": "clone", "id": source.id, "new_id": target_id, "name": target_name }),
                 target_id,
             ),
             DriverPostProfileAction::EditCoordDecimals {
                 profile,
                 coord_decimals,
             } => (
-                json!({
-                    "action": "edit",
-                    "id": profile.id,
-                    "coord_decimals": coord_decimals,
-                }),
+                json!({ "action": "edit", "id": profile.id, "coord_decimals": coord_decimals }),
                 profile.id.as_str(),
             ),
             DriverPostProfileAction::Delete { id } => (json!({ "action": "delete", "id": id }), id),
             DriverPostProfileAction::Export { id, dest } => (
-                json!({
-                    "action": "export",
-                    "id": id,
-                    "path": dest.to_string_lossy(),
-                }),
+                json!({ "action": "export", "id": id, "path": dest.to_string_lossy() }),
                 id,
             ),
             DriverPostProfileAction::Import { src } => (
-                json!({
-                    "action": "import",
-                    "path": src.to_string_lossy(),
-                }),
+                json!({ "action": "import", "path": src.to_string_lossy() }),
                 "import",
             ),
         };
@@ -445,41 +398,25 @@ impl McpDriver {
                 target_id,
                 target_name,
             } => (
-                json!({
-                    "action": "clone",
-                    "id": source.id,
-                    "new_id": target_id,
-                    "name": target_name,
-                }),
+                json!({ "action": "clone", "id": source.id, "new_id": target_id, "name": target_name }),
                 target_id,
             ),
             DriverMachineProfileAction::EditXTravel {
                 machine,
                 x_travel_mm,
             } => (
-                json!({
-                    "action": "edit",
-                    "id": machine.id,
-                    "travel_x_mm": x_travel_mm,
-                }),
+                json!({ "action": "edit", "id": machine.id, "travel_x_mm": x_travel_mm }),
                 machine.id.as_str(),
             ),
             DriverMachineProfileAction::Delete { id } => {
                 (json!({ "action": "delete", "id": id }), id)
             }
             DriverMachineProfileAction::Export { id, dest } => (
-                json!({
-                    "action": "export",
-                    "id": id,
-                    "path": dest.to_string_lossy(),
-                }),
+                json!({ "action": "export", "id": id, "path": dest.to_string_lossy() }),
                 id,
             ),
             DriverMachineProfileAction::Import { src } => (
-                json!({
-                    "action": "import",
-                    "path": src.to_string_lossy(),
-                }),
+                json!({ "action": "import", "path": src.to_string_lossy() }),
                 "import",
             ),
         };
@@ -531,12 +468,7 @@ impl McpDriver {
         let mut session = McpSession::start(None, Some(cfg_dir))?;
         let _ = session.call_tool_ok(
             "project_new",
-            json!({
-                "output_path": proj_path.display().to_string(),
-                "machine": machine_id,
-                "material": material_id,
-                "pure_2d": true,
-            }),
+            json!({ "output_path": proj_path.display().to_string(), "machine": machine_id, "material": material_id, "pure_2d": true }),
         )?;
         for &kind in op_kinds {
             let strat = op_kind_mcp_strategy(kind)?;
@@ -566,10 +498,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_mat_props", project, None, None)?;
         let resp = session.call_tool_ok(
             "project_set_properties",
-            json!({
-                "material": material_id,
-                "apply_presets": apply_matching_presets,
-            }),
+            json!({ "material": material_id, "apply_presets": apply_matching_presets }),
         )?;
         let updated = resp["updated_preset_ops"].as_u64().unwrap_or(0) as usize;
         let mut reloaded = session.read_project_manifest()?;
@@ -646,11 +575,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_materialize", project, None, None)?;
         let added = session.call_tool_ok(
             "tools_manage",
-            json!({
-                "action": "add_preset",
-                "tool": tool_id,
-                "material_id": material_id,
-            }),
+            json!({ "action": "add_preset", "tool": tool_id, "material_id": material_id }),
         )?;
         let saved_preset_id = added["added_preset_id"]
             .as_str()
@@ -686,18 +611,7 @@ impl McpDriver {
         let mut session = McpSession::start(None, Some(config_dir.to_path_buf()))?;
         let _ = session.call_tool_ok(
             "tools_manage",
-            json!({
-                "action": "add",
-                "scope": "global",
-                "tool": custom_tool.id.0,
-                "tool_number": custom_tool.tool_number,
-                "name": custom_tool.name,
-                "cutter_type": "flat",
-                "diameter_mm": dia,
-                "flutes": flutes,
-                "flute_length_mm": flute_len,
-                "stickout_mm": custom_tool.stickout_length_mm,
-            }),
+            json!({ "action": "add", "scope": "global", "tool": custom_tool.id.0, "tool_number": custom_tool.tool_number, "name": custom_tool.name, "cutter_type": "flat", "diameter_mm": dia, "flutes": flutes, "flute_length_mm": flute_len, "stickout_mm": custom_tool.stickout_length_mm }),
         )?;
 
         let mut views = Vec::with_capacity(machine_ids.len());
@@ -750,11 +664,7 @@ impl McpDriver {
         let strat = op_kind_mcp_strategy(op_kind)?;
         let _ = session.call_tool_ok(
             "op_add",
-            json!({
-                "strategy": strat,
-                "id": op_id,
-                "tool": tool_id,
-            }),
+            json!({ "strategy": strat, "id": op_id, "tool": tool_id }),
         )?;
         *project = session.read_project_manifest()?;
         Ok(project.setups[0]

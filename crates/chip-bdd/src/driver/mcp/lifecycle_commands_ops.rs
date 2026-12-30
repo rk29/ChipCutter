@@ -182,27 +182,18 @@ impl McpDriver {
                     .map(|o| o.id.clone())
                     .ok_or_else(|| StepError::MissingState(format!("rest op #{rest_op_idx}")))?;
                 let args = match change {
-                    OpLifecycleChange::ReorderAfterRest => json!({
-                        "action": "reorder",
-                        "setup": setup_idx.to_string(),
-                        "op": up_op_id,
-                        "to_index": rest_op_idx,
-                    }),
-                    OpLifecycleChange::SuppressOperation => json!({
-                        "action": "suppress",
-                        "setup": setup_idx.to_string(),
-                        "op": up_op_id,
-                    }),
-                    OpLifecycleChange::DuplicateOperation => json!({
-                        "action": "duplicate",
-                        "setup": setup_idx.to_string(),
-                        "op": up_op_id,
-                    }),
-                    OpLifecycleChange::RemoveOperation => json!({
-                        "action": "remove",
-                        "setup": setup_idx.to_string(),
-                        "op": up_op_id,
-                    }),
+                    OpLifecycleChange::ReorderAfterRest => {
+                        json!({ "action": "reorder", "setup": setup_idx.to_string(), "op": up_op_id, "to_index": rest_op_idx })
+                    }
+                    OpLifecycleChange::SuppressOperation => {
+                        json!({ "action": "suppress", "setup": setup_idx.to_string(), "op": up_op_id })
+                    }
+                    OpLifecycleChange::DuplicateOperation => {
+                        json!({ "action": "duplicate", "setup": setup_idx.to_string(), "op": up_op_id })
+                    }
+                    OpLifecycleChange::RemoveOperation => {
+                        json!({ "action": "remove", "setup": setup_idx.to_string(), "op": up_op_id })
+                    }
                 };
                 let _ = self.run_p53_mcp_primed(
                     "bdd_mcp_p53_op",

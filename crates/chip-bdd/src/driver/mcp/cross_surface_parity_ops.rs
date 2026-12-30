@@ -89,11 +89,7 @@ impl McpDriver {
         let m2_path = TempWorkspacePool::write_file(&dir, file_name, step_bytes)?;
         let add_resp = session.call_tool_ok(
             "project_models",
-            json!({
-                "action": "add",
-                "path": m2_path.to_string_lossy(),
-                "role": "part",
-            }),
+            json!({ "action": "add", "path": m2_path.to_string_lossy(), "role": "part" }),
         )?;
         let second_id = add_resp["added"]["id"]
             .as_str()
@@ -148,12 +144,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_p50_tool", project, None, None)?;
         let resp = session.call_tool_ok(
             "tools_manage",
-            json!({
-                "action": "add",
-                "scope": "project",
-                "cutter_type": cutter.cli_mcp_slug(),
-                "diameter_mm": diameter_mm,
-            }),
+            json!({ "action": "add", "scope": "project", "cutter_type": cutter.cli_mcp_slug(), "diameter_mm": diameter_mm }),
         )?;
         let added_id = resp["added_tool_id"]
             .as_str()
@@ -190,11 +181,7 @@ impl McpDriver {
         )?;
         let _ = session.call_tool_ok(
             "op_edit",
-            json!({
-                "setup": setup_idx.to_string(),
-                "op": op_idx.to_string(),
-                "stepover": format!("{stepover_mm:.4}"),
-            }),
+            json!({ "setup": setup_idx.to_string(), "op": op_idx.to_string(), "stepover": format!("{stepover_mm:.4}") }),
         )?;
         let _ = session.call_tool_ok("project_save", json!({}))?;
         *project = ProjectDocument::load_from_path(&proj_path)
@@ -227,36 +214,19 @@ impl McpDriver {
         let res = match kind {
             InvalidCamParamKind::StockAnchor => session.call_tool_ok(
                 "setup_set_wcs",
-                json!({
-                    "setup": "0",
-                    "origin": "stock_box_point",
-                    "anchor": "totally_invalid_anchor",
-                }),
+                json!({ "setup": "0", "origin": "stock_box_point", "anchor": "totally_invalid_anchor" }),
             ),
             InvalidCamParamKind::HeightExpression => session.call_tool_ok(
                 "op_edit",
-                json!({
-                    "setup": "0",
-                    "op": "0",
-                    "bottom": "not_a_valid_height_ref",
-                }),
+                json!({ "setup": "0", "op": "0", "bottom": "not_a_valid_height_ref" }),
             ),
             InvalidCamParamKind::CutterKind => session.call_tool_ok(
                 "tools_manage",
-                json!({
-                    "action": "add",
-                    "scope": "project",
-                    "cutter_type": "bogus_cutter_type",
-                    "diameter_mm": 6.0,
-                }),
+                json!({ "action": "add", "scope": "project", "cutter_type": "bogus_cutter_type", "diameter_mm": 6.0 }),
             ),
             InvalidCamParamKind::NonPositiveRpm => session.call_tool_ok(
                 "op_edit",
-                json!({
-                    "setup": "0",
-                    "op": "0",
-                    "rpm": 0.0,
-                }),
+                json!({ "setup": "0", "op": "0", "rpm": 0.0 }),
             ),
         };
         match res {
@@ -369,17 +339,7 @@ impl McpDriver {
         )?;
         let _ = session.call_tool_ok(
             "workholding_add",
-            json!({
-                "setup": setup_idx.to_string(),
-                "kind": "plate_clamp",
-                "fixture": fixture_id,
-                "grid": [0, 0],
-                "strap_length_mm": strap_length_mm,
-                "strap_width_mm": 16.0,
-                "strap_height_mm": 10.0,
-                "nose_overhang_mm": nose_overhang_mm,
-                "snap": true,
-            }),
+            json!({ "setup": setup_idx.to_string(), "kind": "plate_clamp", "fixture": fixture_id, "grid": [0, 0], "strap_length_mm": strap_length_mm, "strap_width_mm": 16.0, "strap_height_mm": 10.0, "nose_overhang_mm": nose_overhang_mm, "snap": true }),
         )?;
         let _ = session.call_tool_ok("project_save", json!({}))?;
         *project = ProjectDocument::load_from_path(&proj_path)

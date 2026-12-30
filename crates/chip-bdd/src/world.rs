@@ -43,7 +43,9 @@ use crate::{
             ProjectToolsSketchCommandsState,
         },
         surface_command_parity_types::{
-            SurfaceCommandParityOutcome, SurfaceCommandParityRequest, SurfaceCommandParityState,
+            CliCompletenessObs, CliCompletenessRequest, DesktopSafetyDriftRequest, McpParityObs,
+            McpParityRequest, SurfaceCommandParityOutcome, SurfaceCommandParityRequest,
+            SurfaceCommandParityState,
         },
         tapered_cutters_types::{
             TaperedCuttersOutcome, TaperedCuttersRequest, TaperedCuttersState,
@@ -564,6 +566,8 @@ impl BddWorld {
         dispatch_nesting_patterns => nesting_patterns_execute(NestingPatternsRequest) -> NestingPatternsOutcome,
         dispatch_tapered_cutters => tapered_cutters_execute(TaperedCuttersRequest) -> TaperedCuttersOutcome,
         dispatch_cross_surface_parity => cross_surface_parity_execute(CrossSurfaceParityRequest) -> CrossSurfaceParityOutcome,
+        dispatch_cli_completeness => cli_command_completeness_execute(CliCompletenessRequest) -> CliCompletenessObs,
+        dispatch_mcp_parity => mcp_automation_parity_execute(McpParityRequest) -> McpParityObs,
     }
 
     world_dispatch_full! {
@@ -573,6 +577,7 @@ impl BddWorld {
         dispatch_project_tools_sketch_command(false) => project_tools_sketch_command_execute(ProjectToolsSketchCommandRequest) -> ProjectToolsSketchCommandOutcome,
         dispatch_models_persistence_command(true) => models_persistence_command_execute(ModelsPersistenceCommandRequest) -> ModelsPersistenceCommandOutcome,
         dispatch_surface_command_parity(true) => surface_command_parity_execute(SurfaceCommandParityRequest) -> SurfaceCommandParityOutcome,
+        dispatch_desktop_safety_drift(true) => gui_desktop_safety_drift_execute(DesktopSafetyDriftRequest) -> SurfaceCommandParityOutcome,
     }
 
     /// Executes a typed [`ProjectCommand`] against `self.session` via

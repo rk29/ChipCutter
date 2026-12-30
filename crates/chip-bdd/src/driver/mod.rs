@@ -15,6 +15,7 @@ pub mod cam_mcp_edge_coverage_types;
 pub mod cli;
 pub mod cli_command_coverage_types;
 pub mod cross_surface_parity_types;
+pub(crate) mod delegates;
 pub mod gui;
 pub mod gui_inspector_coverage_types;
 pub mod gui_shell_panels_coverage_types;
@@ -87,6 +88,23 @@ pub(crate) use workspace::{
 };
 
 /// Domain-action driver interface separating Gherkin step logic from the UI surface under test.
+/// Generates default `BddDriver` trait methods returning `Err(not_applicable/unsupported(...))`.
+macro_rules! default_driver_methods {
+    (
+        $(
+            $(#[$meta:meta])*
+            fn $name:ident ( &mut self $(, $arg:ident : $arg_ty:ty )* $(,)? ) -> Result<$ret:ty, StepError> = $kind:ident($label:expr);
+        )*
+    ) => {
+        $(
+            $(#[$meta])*
+            fn $name(&mut self $(, $arg: $arg_ty)*) -> Result<$ret, StepError> {
+                Err($kind(self.kind(), $label))
+            }
+        )*
+    };
+}
+
 pub trait BddDriver {
     /// Returns the concrete [`DriverKind`] of this driver.
     fn kind(&self) -> DriverKind;
@@ -94,39 +112,10 @@ pub trait BddDriver {
     /// Verifies this driver supports interactive GUI steps (supported by `InProcess` and `Gui`).
     fn require_gui(&mut self, action: &str) -> Result<(), StepError>;
 
-    /// Opens an isolated headless desktop GUI session (`egui::Context` + `ChipCutterApp`) for
-    /// `@gui` scenarios, returning [`StepError::NotApplicableToDriver`] on non-GUI drivers.
-    fn open_desktop_session(
-        &mut self,
-        _theme: Option<chip_gui::theme::AppTheme>,
-    ) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> {
-        Err(unsupported(self.kind(), "open_desktop_session"))
-    }
-
-    /// Opens an isolated headless desktop GUI session starting in the zero-tab Welcome View
-    /// (`ChipCutterApp::new_headless_welcome`), returning [`StepError::NotApplicableToDriver`] on
-    /// non-GUI drivers.
-    fn open_welcome_desktop_session(
-        &mut self,
-        _theme: Option<chip_gui::theme::AppTheme>,
-    ) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "GUI-only zero-tab Welcome View desktop session",
-        ))
-    }
-
-    /// Materializes a built-in catalog sample project onto disk at `dest` via a headless desktop
-    /// session without leaking secondary `ChipCutterApp` construction into step modules.
-    fn export_catalog_sample_project_file(
-        &mut self,
-        _sample_id: SampleId,
-        _dest: &Path,
-    ) -> Result<(), StepError> {
-        Err(unsupported(
-            self.kind(),
-            "export_catalog_sample_project_file",
-        ))
+    default_driver_methods! {
+        fn open_desktop_session(&mut self, _theme: Option<chip_gui::theme::AppTheme>) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> = unsupported("open_desktop_session");
+        fn open_welcome_desktop_session(&mut self, _theme: Option<chip_gui::theme::AppTheme>) -> Result<(egui::Context, chip_gui::app::ChipCutterApp), StepError> = not_applicable("GUI-only zero-tab Welcome View desktop session");
+        fn export_catalog_sample_project_file(&mut self, _sample_id: SampleId, _dest: &Path) -> Result<(), StepError> = unsupported("export_catalog_sample_project_file");
     }
 
     /// Verifies this driver supports direct in-process-only domain steps (supported by `InProcess`).
@@ -251,12 +240,10 @@ pub trait BddDriver {
         req: DriverPostRequest<'_>,
     ) -> Result<Result<Vec<PostOutputFile>, String>, StepError>;
 
-    /// Executes `chipcutter build <project_path> -o <output_dir>` directly against disk artifacts.
-    fn run_cli_build_on_disk(
-        &mut self,
-        project_path: &Path,
-        output_dir: &Path,
-    ) -> Result<CliRunOutput, StepError>;
+    // CLI-only `chipcutter build` subcommand.
+    default_driver_methods! {
+        fn run_cli_build_on_disk(&mut self, _project_path: &Path, _output_dir: &Path) -> Result<CliRunOutput, StepError> = not_applicable("CLI-only build subcommand");
+    }
 
     /// Packs a saved project directory into a `.chipz` bundle and unpacks it into `extract_dir`.
     fn pack_and_unpack_bundle(
@@ -772,54 +759,12 @@ pub trait BddDriver {
     fn attempt_open_invalid_gcode_file(&mut self, path: &Path)
     -> Result<Option<String>, StepError>;
 
-    /// Snaps a 2D sketch cursor coordinate against `sketch` (`InProcess` and `Gui`; returns
-    /// `NotApplicableToDriver` on `Cli` and `Mcp`).
-    fn snap_sketch_point_2d(
-        &mut self,
-        sketch: &SketchLayer,
-        query_xy: DVec2,
-        stock_xy_bounds: Option<chip_math::Aabb2>,
-        projected_cad_points: &[DVec2],
-        snap_radius_mm: f64,
-        grid_step_mm: Option<f64>,
-    ) -> Result<SketchSnapResult, StepError>;
-
-    /// Picks a 2D sketch entity or closed region at `query_xy` (`InProcess` and `Gui`; returns
-    /// `NotApplicableToDriver` on `Cli` and `Mcp`).
-    fn pick_sketch_entity_2d(
-        &mut self,
-        sketch: &SketchLayer,
-        query_xy: DVec2,
-        edge_tol_mm: f64,
-        prefer_regions: bool,
-    ) -> Result<Option<SketchPickHit>, StepError>;
-
-    /// Performs filtered 3D viewport ray-picking (`CadPicker::pick` + `pick_surface_normal`).
-    /// Applicable to `InProcess` and `Gui`; returns `NotApplicableToDriver` on `Cli` and `Mcp`.
-    fn pick_cad_entity(
-        &mut self,
-        _cad_doc: &CadDocument,
-        _ray: Ray3,
-        _mm_per_pixel: f64,
-        _filter: PickFilter,
-    ) -> Result<DriverCadPickOutcome, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "interactive 3D viewport picking",
-        ))
-    }
-
-    /// Expands a 3D CAD selection along connected edges, coplanar faces, matching-diameter holes,
-    /// or coaxial bores. Applicable to `InProcess` and `Gui`; `NotApplicableToDriver` on `Cli`/`Mcp`.
-    fn expand_cad_topology(
-        &mut self,
-        _cad_doc: &CadDocument,
-        _req: &DriverTopologyExpandRequest,
-    ) -> Result<DriverTopologyExpandOutcome, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "interactive 3D topology selection expansion",
-        ))
+    // Desktop-interactive 2D/3D picking & topology expansion (`InProcess` and `Gui` only).
+    default_driver_methods! {
+        fn snap_sketch_point_2d(&mut self, _sketch: &SketchLayer, _query_xy: DVec2, _stock_xy_bounds: Option<chip_math::Aabb2>, _projected_cad_points: &[DVec2], _snap_radius_mm: f64, _grid_step_mm: Option<f64>) -> Result<SketchSnapResult, StepError> = not_applicable("snap_sketch_point_2d");
+        fn pick_sketch_entity_2d(&mut self, _sketch: &SketchLayer, _query_xy: DVec2, _edge_tol_mm: f64, _prefer_regions: bool) -> Result<Option<SketchPickHit>, StepError> = not_applicable("pick_sketch_entity_2d");
+        fn pick_cad_entity(&mut self, _cad_doc: &CadDocument, _ray: Ray3, _mm_per_pixel: f64, _filter: PickFilter) -> Result<DriverCadPickOutcome, StepError> = not_applicable("interactive 3D viewport picking");
+        fn expand_cad_topology(&mut self, _cad_doc: &CadDocument, _req: &DriverTopologyExpandRequest) -> Result<DriverTopologyExpandOutcome, StepError> = not_applicable("interactive 3D topology selection expansion");
     }
 
     /// Measures vertex-to-vertex, point-to-plane, and coaxial-bore-alignment pairs plus formatted
@@ -838,36 +783,9 @@ pub trait BddDriver {
         coax_bore_2: FaceId,
     ) -> Result<DriverExtendedPairMeasureOutcome, StepError>;
 
-    /// Runs asynchronous background `JobDispatcher` generation for `setup_idx` and observes staged
-    /// progress until completion (`InProcess` and `Gui`; `NotApplicableToDriver` on `Cli`/`Mcp`).
-    fn run_background_generation(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _cad_doc: &CadDocument,
-        _cad_revision: u64,
-        _cache: &mut ToolpathCache,
-        _setup_filter: Option<usize>,
-    ) -> Result<DriverBackgroundGenOutcome, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "asynchronous background JobDispatcher progress polling",
-        ))
-    }
-
-    /// Starts asynchronous background `JobDispatcher` generation for `setup_idx` and cancels it
-    /// mid-flight (`InProcess` and `Gui`; `NotApplicableToDriver` on `Cli`/`Mcp`).
-    fn start_and_cancel_background_generation(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _cad_doc: &CadDocument,
-        _cad_revision: u64,
-        _cache: &mut ToolpathCache,
-        _setup_idx: usize,
-    ) -> Result<DriverBackgroundCancelOutcome, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "asynchronous background JobDispatcher cancellation",
-        ))
+    default_driver_methods! {
+        fn run_background_generation(&mut self, _project: &mut ProjectDocument, _cad_doc: &CadDocument, _cad_revision: u64, _cache: &mut ToolpathCache, _setup_filter: Option<usize>) -> Result<DriverBackgroundGenOutcome, StepError> = not_applicable("asynchronous background JobDispatcher progress polling");
+        fn start_and_cancel_background_generation(&mut self, _project: &mut ProjectDocument, _cad_doc: &CadDocument, _cad_revision: u64, _cache: &mut ToolpathCache, _setup_idx: usize) -> Result<DriverBackgroundCancelOutcome, StepError> = not_applicable("asynchronous background JobDispatcher cancellation");
     }
 
     /// Reorders sketches and operations in `project` and verifies deterministic persistence across
@@ -894,763 +812,81 @@ pub trait BddDriver {
         output_dir: &Path,
     ) -> Result<DriverBatchExportOutcome, StepError>;
 
-    /// Promotes an operation's local keep-out selections into a project-level shared keep-out.
-    fn promote_local_keepout_to_shared(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _setup_idx: usize,
-        _op_idx: usize,
-    ) -> Result<String, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "promote local keep-out to shared region",
-        ))
-    }
-
-    /// Detaches a linked shared keep-out region back into independent local selections on an op.
-    fn detach_shared_keepout_to_local(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _setup_idx: usize,
-        _op_idx: usize,
-        _shared_id: &str,
-    ) -> Result<bool, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "detach shared keep-out back to local selections",
-        ))
-    }
-
-    /// Updates a dowel pin and clamp on a modular fixture plate.
-    fn update_fixture_plate_hardware(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _setup_idx: usize,
-        _fixture_idx: usize,
-        _updated_pin: chip_cam::FixturePlatePin,
-        _updated_clamp: chip_cam::FixturePlateClamp,
-    ) -> Result<(bool, bool), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "update modular fixture plate pin and clamp",
-        ))
-    }
-
-    /// Removes a hardware item (pin or clamp) by ID from a modular fixture plate.
-    fn remove_fixture_plate_hardware(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _setup_idx: usize,
-        _fixture_idx: usize,
-        _remove_hardware_id: &str,
-    ) -> Result<bool, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "remove modular fixture plate hardware",
-        ))
-    }
-
-    // ── CLI-Surface-Scoped Operations (default: NotApplicableToDriver; implemented on CliDriver) ──
-
-    /// Executes a single focused CLI parity action (`<= 5` CLI invocations per action).
-    fn cli_run_parity_action(
-        &mut self,
-        _action: CliParityAction<'_>,
-    ) -> Result<CliParityOutcome, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only subcommand parity action",
-        ))
-    }
-
-    /// Runs one human-readable (non-`--json`) CLI inspection command (`inspect`, `setup-inspect`,
-    /// `op-inspect`, `measure`, or `validate`).
-    fn cli_run_human_inspect_cmd(
-        &mut self,
-        _cmd: crate::steps::params::CliHumanInspectCmd,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<CliHumanOutputRecord, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only human-readable inspection terminal output",
-        ))
-    }
-
-    /// Runs one human-readable (non-`--json`) CLI shop-catalog command (`tools-list`,
-    /// `machines-list`, `posts-list`, `materials-list`, or `samples-list`).
-    fn cli_run_human_catalog_cmd(
-        &mut self,
-        _cmd: crate::steps::params::CliHumanCatalogCmd,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<CliHumanOutputRecord, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only human-readable catalog terminal output",
-        ))
-    }
-
-    /// Runs one human-readable (non-`--json`) CLI execution command (`generate`, `sim`,
-    /// `advisor`, `verify-gcode`, or `post`).
-    fn cli_run_human_pipeline_cmd(
-        &mut self,
-        _cmd: crate::steps::params::CliHumanPipelineCmd,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-        _gcode_text: Option<&str>,
-    ) -> Result<CliHumanOutputRecord, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only human-readable execution terminal output",
-        ))
-    }
-
-    /// Runs one negative CLI error-exit case and returns its non-zero status and stdout/stderr.
-    fn cli_run_error_case(
-        &mut self,
-        _case: crate::steps::params::CliErrorCase,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<CliErrorExitRecord, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only negative error exit verification",
-        ))
-    }
-
-    /// Runs `workholding add-model` + `workholding list` in human-readable mode and updates `project`.
-    fn cli_add_custom_fixture_model(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-        _fixture_path: &Path,
-    ) -> Result<CliCustomFixtureLifecycleCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only workholding add-model command",
-        ))
-    }
-
-    /// Runs `workholding remove` in human-readable mode and updates `project` + `capture`.
-    fn cli_remove_workholding_fixture(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-        _capture: &mut CliCustomFixtureLifecycleCapture,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "CLI-only workholding remove command",
-        ))
-    }
-
-    // ── MCP-Surface-Scoped Operations (default: NotApplicableToDriver; implemented on McpDriver) ──
-
-    /// Executes a single focused MCP tool surface action (`<= 5` tool calls per action).
-    fn mcp_run_surface_action(
-        &mut self,
-        _action: McpSurfaceAction,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<McpSurfaceActionCapture, StepError> {
-        Err(not_applicable(self.kind(), "MCP-only tool surface action"))
-    }
-
-    /// Reads MCP static or parameterized setup/operation resources via `resources/list` + `resources/read`.
-    fn mcp_read_resources(
-        &mut self,
-        _kind: crate::steps::params::McpResourceKind,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _acc: &mut McpResourcesCapture,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only resource catalog surface",
-        ))
-    }
-
-    /// Lists and resolves all 4 guided machining MCP prompts via `prompts/list` + `prompts/get`.
-    fn mcp_get_guided_prompts(
-        &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<McpPromptsCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only guided prompt surface",
-        ))
-    }
-
-    /// Probes workspace path-confinement and path-traversal rejections.
-    fn mcp_probe_workspace_escapes(
-        &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<McpWorkspaceEscapeCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only workspace path-confinement surface",
-        ))
-    }
-
-    /// Sends inspection queries over `serve_stdio_with_io` newline-delimited JSON-RPC.
-    fn mcp_run_stdio_queries(
-        &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<McpStdioTransportCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only stdio JSON-RPC transport surface",
-        ))
-    }
-
-    /// Starts a live loopback HTTP MCP server (`start_http_server_with_hooks`) backed by `project`.
-    fn mcp_http_start_server(
-        &mut self,
-        _project: &ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _idle_ttl_ms: u64,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only loopback HTTP server session lifecycle",
-        ))
-    }
-
-    /// Connects multiple HTTP MCP clients with distinct identities (including `User-Agent` hint)
-    /// and captures the active `McpSessionsSnapshot`.
-    fn mcp_http_connect_clients(
-        &mut self,
-        _identities: &[(&str, Option<&str>, Option<&str>)],
-    ) -> Result<McpHttpMultiSessionCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only HTTP multi-session tracking",
-        ))
-    }
-
-    /// Explicitly terminates `session_id` via `DELETE /mcp` and updates `capture`.
-    fn mcp_http_disconnect_session(
-        &mut self,
-        _session_id: &str,
-        _capture: &mut McpHttpMultiSessionCapture,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only HTTP DELETE session teardown",
-        ))
-    }
-
-    /// Waits past `session_idle_ttl` and captures the post-expiry active session count.
-    fn mcp_http_expire_idle_session(
-        &mut self,
-        _session_id: &str,
-        _original_client_name: &str,
-        _original_client_version: Option<&str>,
-        _wait_ms: u64,
-    ) -> Result<McpHttpIdleExpiryCapture, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only HTTP idle session expiry",
-        ))
-    }
-
-    /// Sends a follow-up request carrying an expired `Mcp-Session-Id` and captures revived identity.
-    fn mcp_http_followup_expired_session(
-        &mut self,
-        _session_id: &str,
-        _capture: &mut McpHttpIdleExpiryCapture,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only HTTP expired session follow-up",
-        ))
-    }
-
-    /// Sends a `Transfer-Encoding: chunked` JSON-RPC request over loopback HTTP.
-    fn mcp_http_send_chunked_message(
-        &mut self,
-        _expected_project_name: &str,
-        _capture: &mut McpHttpChunkedPingCapture,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only HTTP chunked transfer framing",
-        ))
-    }
-
-    /// Sends `GET /health`, stateless JSON-RPC `ping`, `initialize`, and `notifications/initialized`.
-    fn mcp_http_send_health_ping_and_initialized(
-        &mut self,
-        _capture: &mut McpHttpChunkedPingCapture,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only HTTP health ping and initialized notification",
-        ))
-    }
-
-    /// Sends one negative HTTP/protocol rejection probe (`McpHttpRejectCase`) over loopback TCP.
-    fn mcp_http_send_reject_probe(
-        &mut self,
-        _case: crate::steps::params::McpHttpRejectCase,
-    ) -> Result<McpHttpRejectRecord, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only HTTP security/protocol rejection probes",
-        ))
-    }
-
-    /// Verifies the active loopback HTTP server's `chipcutter://project/manifest` is unchanged.
-    fn mcp_http_manifest_unchanged(&mut self) -> Result<bool, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only HTTP manifest integrity check",
-        ))
-    }
-
-    /// Triggers one structured MCP executor/resource/prompt negative error class in read-only mode.
-    fn mcp_trigger_executor_error(
-        &mut self,
-        _case: crate::steps::params::McpExecutorErrorCase,
-    ) -> Result<McpExecutorErrorRecord, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "MCP-only structured executor/resource/prompt negative errors",
-        ))
-    }
-
-    // ── Live Desktop GUI–MCP Bridge & Offscreen Viewport Capture ────────────────────────────────
-
-    /// Prepares the open desktop workspace scene for one [`ViewportCaptureScene`] variant.
-    fn gui_viewport_prepare_scene(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _scene: crate::steps::params::ViewportCaptureScene,
-    ) -> Result<(), StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "GUI-only 3D viewport scene preparation",
-        ))
-    }
-
-    /// Captures real offscreen `wgpu` PNG snapshot(s) for `scene`, decodes the PNG output, and
-    /// computes foreground coverage, color diversity, and pixel delta against a baseline render.
-    fn gui_viewport_capture_scene(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _scene: crate::steps::params::ViewportCaptureScene,
-    ) -> Result<GuiViewportCaptureAudit, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "GUI-only offscreen wgpu 3D viewport capture",
-        ))
-    }
-    fn drive_gui_r3(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _req: GuiInspectorCoverageRequest,
-    ) -> Result<GuiInspectorCoverageOutcome, StepError> {
-        Err(not_applicable(self.kind(), "GUI-only desktop r3"))
-    }
-    fn gui_shell_panels_execute(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _req: GuiShellPanelsRequest,
-    ) -> Result<GuiShellPanelsOutcome, StepError> {
-        Err(not_applicable(self.kind(), "GUI-only desktop r4"))
-    }
-    fn mcp_execute_edge_workflow(
-        &mut self,
-        _req: McpEdgeWorkflowRequest<'_>,
-    ) -> Result<McpEdgeWorkflowOutcome, StepError> {
-        Err(not_applicable(self.kind(), "MCP-only executor workflow"))
-    }
-    fn cli_run_command_coverage_action(
-        &mut self,
-        _action: cli_command_coverage_types::CliCommandCoverageAction,
-        _project: &mut ProjectDocument,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<cli_command_coverage_types::CliCommandCoverageOutcome, StepError> {
-        Err(not_applicable(self.kind(), "CLI-only subcommand workflow"))
-    }
-    fn part_placement_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _req: part_placement_types::PartPlacementRequest,
-    ) -> Result<part_placement_types::PartPlacementOutcome, StepError> {
-        Err(not_applicable(self.kind(), "Phase 46 core workflow"))
-    }
-    fn part_placement_gui_execute(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _req: part_placement_types::PartPlacementGuiRequest,
-    ) -> Result<part_placement_types::PartPlacementGuiOutcome, StepError> {
-        Err(not_applicable(self.kind(), "Phase 46 GUI workflow"))
-    }
-    fn nesting_patterns_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _req: nesting_patterns_types::NestingPatternsRequest,
-    ) -> Result<nesting_patterns_types::NestingPatternsOutcome, StepError> {
-        Err(not_applicable(self.kind(), "Phase 47 core workflow"))
-    }
-    fn nesting_patterns_gui_execute(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _req: nesting_patterns_types::NestingPatternsGuiRequest,
-    ) -> Result<nesting_patterns_types::NestingPatternsGuiOutcome, StepError> {
-        Err(not_applicable(self.kind(), "Phase 47 GUI workflow"))
-    }
-    fn tapered_cutters_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _req: tapered_cutters_types::TaperedCuttersRequest,
-    ) -> Result<tapered_cutters_types::TaperedCuttersOutcome, StepError> {
-        Err(not_applicable(self.kind(), "Phase 49 core workflow"))
-    }
-    fn tapered_cutters_gui_execute(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _req: tapered_cutters_types::TaperedCuttersGuiRequest,
-    ) -> Result<tapered_cutters_types::TaperedCuttersGuiOutcome, StepError> {
-        Err(not_applicable(self.kind(), "Phase 49 GUI workflow"))
-    }
-    fn cross_surface_parity_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _req: cross_surface_parity_types::CrossSurfaceParityRequest,
-    ) -> Result<cross_surface_parity_types::CrossSurfaceParityOutcome, StepError> {
-        Err(not_applicable(self.kind(), "Phase 50 core workflow"))
-    }
-    fn cross_surface_parity_gui_execute(
-        &mut self,
-        _app: &mut chip_gui::app::ChipCutterApp,
-        _ctx: &egui::Context,
-        _req: cross_surface_parity_types::CrossSurfaceParityGuiRequest,
-    ) -> Result<cross_surface_parity_types::CrossSurfaceParityGuiOutcome, StepError> {
-        Err(not_applicable(self.kind(), "Phase 50 GUI workflow"))
-    }
-    fn mesh_features_vcarve_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _req: mesh_features_vcarve_types::MeshFeaturesVcarveRequest,
-    ) -> Result<mesh_features_vcarve_types::MeshFeaturesVcarveOutcome, StepError> {
-        Err(not_applicable(self.kind(), "Phase 52 core workflow"))
-    }
-    fn lifecycle_command_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _cad_doc: Option<&CadDocument>,
-        _cad_revision: u64,
-        _cache: &mut ToolpathCache,
-        _req: lifecycle_commands_types::LifecycleCommandRequest,
-    ) -> Result<lifecycle_commands_types::LifecycleCommandOutcome, StepError> {
-        Err(not_applicable(self.kind(), "Phase 53 lifecycle workflow"))
+    default_driver_methods! {
+        fn promote_local_keepout_to_shared(&mut self, _project: &mut ProjectDocument, _setup_idx: usize, _op_idx: usize) -> Result<String, StepError> = not_applicable("promote local keep-out to shared region");
+        fn detach_shared_keepout_to_local(&mut self, _project: &mut ProjectDocument, _setup_idx: usize, _op_idx: usize, _shared_id: &str) -> Result<bool, StepError> = not_applicable("detach shared keep-out back to local selections");
+        fn update_fixture_plate_hardware(&mut self, _project: &mut ProjectDocument, _setup_idx: usize, _fixture_idx: usize, _updated_pin: chip_cam::FixturePlatePin, _updated_clamp: chip_cam::FixturePlateClamp) -> Result<(bool, bool), StepError> = not_applicable("update modular fixture plate pin and clamp");
+        fn remove_fixture_plate_hardware(&mut self, _project: &mut ProjectDocument, _setup_idx: usize, _fixture_idx: usize, _remove_hardware_id: &str) -> Result<bool, StepError> = not_applicable("remove modular fixture plate hardware");
+        fn cli_run_parity_action(&mut self, _action: CliParityAction<'_>) -> Result<CliParityOutcome, StepError> = not_applicable("CLI-only subcommand parity action");
+        fn cli_run_human_inspect_cmd(&mut self, _cmd: crate::steps::params::CliHumanInspectCmd, _project: &ProjectDocument, _model_bytes: Option<(&str, &[u8])>, _extra_model_files: &BTreeMap<String, Vec<u8>>) -> Result<CliHumanOutputRecord, StepError> = not_applicable("CLI-only human-readable inspection terminal output");
+        fn cli_run_human_catalog_cmd(&mut self, _cmd: crate::steps::params::CliHumanCatalogCmd, _project: &ProjectDocument, _model_bytes: Option<(&str, &[u8])>, _extra_model_files: &BTreeMap<String, Vec<u8>>) -> Result<CliHumanOutputRecord, StepError> = not_applicable("CLI-only human-readable catalog terminal output");
+        fn cli_run_human_pipeline_cmd(&mut self, _cmd: crate::steps::params::CliHumanPipelineCmd, _project: &ProjectDocument, _model_bytes: Option<(&str, &[u8])>, _extra_model_files: &BTreeMap<String, Vec<u8>>, _gcode_text: Option<&str>) -> Result<CliHumanOutputRecord, StepError> = not_applicable("CLI-only human-readable execution terminal output");
+        fn cli_run_error_case(&mut self, _case: crate::steps::params::CliErrorCase, _project: &ProjectDocument, _model_bytes: Option<(&str, &[u8])>, _extra_model_files: &BTreeMap<String, Vec<u8>>) -> Result<CliErrorExitRecord, StepError> = not_applicable("CLI-only negative error exit verification");
+        fn cli_add_custom_fixture_model(&mut self, _project: &mut ProjectDocument, _model_bytes: Option<(&str, &[u8])>, _extra_model_files: &BTreeMap<String, Vec<u8>>, _fixture_path: &Path) -> Result<CliCustomFixtureLifecycleCapture, StepError> = not_applicable("CLI-only workholding add-model command");
+        fn cli_remove_workholding_fixture(&mut self, _project: &mut ProjectDocument, _model_bytes: Option<(&str, &[u8])>, _extra_model_files: &BTreeMap<String, Vec<u8>>, _capture: &mut CliCustomFixtureLifecycleCapture) -> Result<(), StepError> = not_applicable("CLI-only workholding remove command");
+        fn mcp_run_surface_action(&mut self, _action: McpSurfaceAction, _project: &ProjectDocument, _model_bytes: Option<(&str, &[u8])>) -> Result<McpSurfaceActionCapture, StepError> = not_applicable("MCP-only tool surface action");
+        fn mcp_read_resources(&mut self, _kind: crate::steps::params::McpResourceKind, _project: &ProjectDocument, _model_bytes: Option<(&str, &[u8])>, _acc: &mut McpResourcesCapture) -> Result<(), StepError> = not_applicable("MCP-only resource catalog surface");
+        fn mcp_get_guided_prompts(&mut self, _project: &ProjectDocument, _model_bytes: Option<(&str, &[u8])>) -> Result<McpPromptsCapture, StepError> = not_applicable("MCP-only guided prompt surface");
+        fn mcp_probe_workspace_escapes(&mut self, _project: &ProjectDocument, _model_bytes: Option<(&str, &[u8])>) -> Result<McpWorkspaceEscapeCapture, StepError> = not_applicable("MCP-only workspace path-confinement surface");
+        fn mcp_run_stdio_queries(&mut self, _project: &ProjectDocument, _model_bytes: Option<(&str, &[u8])>) -> Result<McpStdioTransportCapture, StepError> = not_applicable("MCP-only stdio JSON-RPC transport surface");
+        fn mcp_http_start_server(&mut self, _project: &ProjectDocument, _model_bytes: Option<(&str, &[u8])>, _idle_ttl_ms: u64) -> Result<(), StepError> = not_applicable("MCP-only loopback HTTP server session lifecycle");
+        fn mcp_http_connect_clients(&mut self, _identities: &[(&str, Option<&str>, Option<&str>)]) -> Result<McpHttpMultiSessionCapture, StepError> = not_applicable("MCP-only HTTP multi-session tracking");
+        fn mcp_http_disconnect_session(&mut self, _session_id: &str, _capture: &mut McpHttpMultiSessionCapture) -> Result<(), StepError> = not_applicable("MCP-only HTTP DELETE session teardown");
+        fn mcp_http_expire_idle_session(&mut self, _session_id: &str, _original_client_name: &str, _original_client_version: Option<&str>, _wait_ms: u64) -> Result<McpHttpIdleExpiryCapture, StepError> = not_applicable("MCP-only HTTP idle session expiry");
+        fn mcp_http_followup_expired_session(&mut self, _session_id: &str, _capture: &mut McpHttpIdleExpiryCapture) -> Result<(), StepError> = not_applicable("MCP-only HTTP expired session follow-up");
+        fn mcp_http_send_chunked_message(&mut self, _expected_project_name: &str, _capture: &mut McpHttpChunkedPingCapture) -> Result<(), StepError> = not_applicable("MCP-only HTTP chunked transfer framing");
+        fn mcp_http_send_health_ping_and_initialized(&mut self, _capture: &mut McpHttpChunkedPingCapture) -> Result<(), StepError> = not_applicable("MCP-only HTTP health ping and initialized notification");
+        fn mcp_http_send_reject_probe(&mut self, _case: crate::steps::params::McpHttpRejectCase) -> Result<McpHttpRejectRecord, StepError> = not_applicable("MCP-only HTTP security/protocol rejection probes");
+        fn mcp_http_manifest_unchanged(&mut self) -> Result<bool, StepError> = not_applicable("MCP-only HTTP manifest integrity check");
+        fn mcp_trigger_executor_error(&mut self, _case: crate::steps::params::McpExecutorErrorCase) -> Result<McpExecutorErrorRecord, StepError> = not_applicable("MCP-only structured executor/resource/prompt negative errors");
+        fn gui_viewport_prepare_scene(&mut self, _app: &mut chip_gui::app::ChipCutterApp, _ctx: &egui::Context, _scene: crate::steps::params::ViewportCaptureScene) -> Result<(), StepError> = not_applicable("GUI-only 3D viewport scene preparation");
+        fn gui_viewport_capture_scene(&mut self, _app: &mut chip_gui::app::ChipCutterApp, _ctx: &egui::Context, _scene: crate::steps::params::ViewportCaptureScene) -> Result<GuiViewportCaptureAudit, StepError> = not_applicable("GUI-only offscreen wgpu 3D viewport capture");
+        fn drive_gui_r3(&mut self, _app: &mut chip_gui::app::ChipCutterApp, _ctx: &egui::Context, _req: GuiInspectorCoverageRequest) -> Result<GuiInspectorCoverageOutcome, StepError> = not_applicable("GUI-only desktop r3");
+        fn gui_shell_panels_execute(&mut self, _app: &mut chip_gui::app::ChipCutterApp, _ctx: &egui::Context, _req: GuiShellPanelsRequest) -> Result<GuiShellPanelsOutcome, StepError> = not_applicable("GUI-only desktop r4");
+        fn mcp_execute_edge_workflow(&mut self, _req: McpEdgeWorkflowRequest<'_>) -> Result<McpEdgeWorkflowOutcome, StepError> = not_applicable("MCP-only executor workflow");
+        fn cli_run_command_coverage_action(&mut self, _action: cli_command_coverage_types::CliCommandCoverageAction, _project: &mut ProjectDocument, _model_bytes: Option<(&str, &[u8])>, _extra_model_files: &BTreeMap<String, Vec<u8>>) -> Result<cli_command_coverage_types::CliCommandCoverageOutcome, StepError> = not_applicable("CLI-only subcommand workflow");
+        fn part_placement_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _req: part_placement_types::PartPlacementRequest) -> Result<part_placement_types::PartPlacementOutcome, StepError> = not_applicable("Phase 46 core workflow");
+        fn part_placement_gui_execute(&mut self, _app: &mut chip_gui::app::ChipCutterApp, _ctx: &egui::Context, _req: part_placement_types::PartPlacementGuiRequest) -> Result<part_placement_types::PartPlacementGuiOutcome, StepError> = not_applicable("Phase 46 GUI workflow");
+        fn nesting_patterns_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _req: nesting_patterns_types::NestingPatternsRequest) -> Result<nesting_patterns_types::NestingPatternsOutcome, StepError> = not_applicable("Phase 47 core workflow");
+        fn nesting_patterns_gui_execute(&mut self, _app: &mut chip_gui::app::ChipCutterApp, _ctx: &egui::Context, _req: nesting_patterns_types::NestingPatternsGuiRequest) -> Result<nesting_patterns_types::NestingPatternsGuiOutcome, StepError> = not_applicable("Phase 47 GUI workflow");
+        fn tapered_cutters_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _req: tapered_cutters_types::TaperedCuttersRequest) -> Result<tapered_cutters_types::TaperedCuttersOutcome, StepError> = not_applicable("Phase 49 core workflow");
+        fn tapered_cutters_gui_execute(&mut self, _app: &mut chip_gui::app::ChipCutterApp, _ctx: &egui::Context, _req: tapered_cutters_types::TaperedCuttersGuiRequest) -> Result<tapered_cutters_types::TaperedCuttersGuiOutcome, StepError> = not_applicable("Phase 49 GUI workflow");
+        fn cross_surface_parity_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _req: cross_surface_parity_types::CrossSurfaceParityRequest) -> Result<cross_surface_parity_types::CrossSurfaceParityOutcome, StepError> = not_applicable("Phase 50 core workflow");
+        fn cross_surface_parity_gui_execute(&mut self, _app: &mut chip_gui::app::ChipCutterApp, _ctx: &egui::Context, _req: cross_surface_parity_types::CrossSurfaceParityGuiRequest) -> Result<cross_surface_parity_types::CrossSurfaceParityGuiOutcome, StepError> = not_applicable("Phase 50 GUI workflow");
+        fn mesh_features_vcarve_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _req: mesh_features_vcarve_types::MeshFeaturesVcarveRequest) -> Result<mesh_features_vcarve_types::MeshFeaturesVcarveOutcome, StepError> = not_applicable("Phase 52 core workflow");
+        fn lifecycle_command_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _cad_doc: Option<&CadDocument>, _cad_revision: u64, _cache: &mut ToolpathCache, _req: lifecycle_commands_types::LifecycleCommandRequest) -> Result<lifecycle_commands_types::LifecycleCommandOutcome, StepError> = not_applicable("Phase 53 lifecycle workflow");
     }
 
     // ── Phase 54 Unified Read-Only Query & Measured Bottom-Height Command Surface ──────────────
 
-    fn query_cad_inspection(
-        &mut self,
-        _env: &measurement_queries_types::DriverQueryEnv<'_>,
-        _model_key: Option<&str>,
-        _include_topology: bool,
-        _expansion_seed_face: Option<u32>,
-    ) -> Result<
-        Result<
-            measurement_queries_types::CadModelInspectionReport,
-            measurement_queries_types::QueryError,
-        >,
-        StepError,
-    > {
-        Err(unsupported(self.kind(), "query_cad_inspection"))
-    }
-
-    fn query_cad_measure(
-        &mut self,
-        _env: &measurement_queries_types::DriverQueryEnv<'_>,
-        _setup_idx: Option<usize>,
-        _target_a: measurement_queries_types::CadMeasureTargetSpec,
-        _target_b: Option<measurement_queries_types::CadMeasureTargetSpec>,
-    ) -> Result<
-        Result<
-            measurement_queries_types::CadMeasurementReport,
-            measurement_queries_types::QueryError,
-        >,
-        StepError,
-    > {
-        Err(unsupported(self.kind(), "query_cad_measure"))
-    }
-
-    fn query_setup_inspection(
-        &mut self,
-        _env: &measurement_queries_types::DriverQueryEnv<'_>,
-        _setup_idx: usize,
-    ) -> Result<
-        Result<
-            measurement_queries_types::SetupInspectionReport,
-            measurement_queries_types::QueryError,
-        >,
-        StepError,
-    > {
-        Err(unsupported(self.kind(), "query_setup_inspection"))
-    }
-
-    fn query_toolpath_summary(
-        &mut self,
-        _env: &measurement_queries_types::DriverQueryEnv<'_>,
-        _setup_idx: usize,
-        _op_idx: Option<usize>,
-    ) -> Result<
-        Result<
-            measurement_queries_types::SetupToolpathSummaryReport,
-            measurement_queries_types::QueryError,
-        >,
-        StepError,
-    > {
-        Err(unsupported(self.kind(), "query_toolpath_summary"))
-    }
-
-    fn query_toolpath_inspection(
-        &mut self,
-        _env: &measurement_queries_types::DriverQueryEnv<'_>,
-        _setup_idx: usize,
-        _op_idx: usize,
-        _include_clearances: bool,
-    ) -> Result<
-        Result<
-            measurement_queries_types::ToolpathInspectionReport,
-            measurement_queries_types::QueryError,
-        >,
-        StepError,
-    > {
-        Err(unsupported(self.kind(), "query_toolpath_inspection"))
-    }
-
-    fn query_simulation_metrics(
-        &mut self,
-        _env: &measurement_queries_types::DriverQueryEnv<'_>,
-        _setup_idx: Option<usize>,
-        _include_multi_setup: bool,
-        _include_surface_finish: bool,
-    ) -> Result<
-        Result<
-            measurement_queries_types::SimulationMetricsReport,
-            measurement_queries_types::QueryError,
-        >,
-        StepError,
-    > {
-        Err(unsupported(self.kind(), "query_simulation_metrics"))
-    }
-
-    fn probe_simulated_stock(
-        &mut self,
-        _env: &measurement_queries_types::DriverQueryEnv<'_>,
-        _setup_idx: usize,
-        _probe: measurement_queries_types::StockCaliperProbe,
-    ) -> Result<
-        Result<
-            measurement_queries_types::StockCaliperReport,
-            measurement_queries_types::QueryError,
-        >,
-        StepError,
-    > {
-        Err(unsupported(self.kind(), "probe_simulated_stock"))
-    }
-
-    fn query_setup_clearances(
-        &mut self,
-        _env: &measurement_queries_types::DriverQueryEnv<'_>,
-        _setup_idx: usize,
-    ) -> Result<
-        Result<
-            measurement_queries_types::SetupClearanceReport,
-            measurement_queries_types::QueryError,
-        >,
-        StepError,
-    > {
-        Err(unsupported(self.kind(), "query_setup_clearances"))
-    }
-
-    fn query_sketch_inspection(
-        &mut self,
-        _env: &measurement_queries_types::DriverQueryEnv<'_>,
-        _sketch_id: &str,
-        _measure_pair: Option<(usize, usize)>,
-        _setup_idx: Option<usize>,
-    ) -> Result<
-        Result<
-            measurement_queries_types::SketchInspectionReport,
-            measurement_queries_types::QueryError,
-        >,
-        StepError,
-    > {
-        Err(unsupported(self.kind(), "query_sketch_inspection"))
-    }
-
-    fn query_tool_profile(
-        &mut self,
-        _env: &measurement_queries_types::DriverQueryEnv<'_>,
-        _tool_id: &str,
-        _probe_dz_mm: &[f64],
-    ) -> Result<
-        Result<measurement_queries_types::ToolProfileReport, measurement_queries_types::QueryError>,
-        StepError,
-    > {
-        Err(unsupported(self.kind(), "query_tool_profile"))
-    }
-
-    fn apply_measured_operation_bottom_height(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _cad_doc: Option<&CadDocument>,
-        _cad_revision: u64,
-        _cache: &ToolpathCache,
-        _req: measurement_queries_types::SetOperationBottomHeightRequest,
-    ) -> Result<
-        Result<measurement_queries_types::CommandOutcome, measurement_queries_types::CommandError>,
-        StepError,
-    > {
-        Err(unsupported(
-            self.kind(),
-            "apply_measured_operation_bottom_height",
-        ))
-    }
-
-    fn undo_measured_operation_bottom_height(
-        &mut self,
-        _project: &mut ProjectDocument,
-    ) -> Result<Option<String>, StepError> {
-        Err(not_applicable(
-            self.kind(),
-            "undo_measured_operation_bottom_height",
-        ))
-    }
-
-    /// Executes a Phase 55 Core CAM Editing command (`D1` Setup Config, `D3` Keep-Out,
-    /// `D2` Operation Config/Advisor, or Undo) through this driver's native user interface.
-    #[allow(clippy::too_many_arguments)]
-    fn cam_config_command_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _cad_doc: Option<&CadDocument>,
-        _cad_revision: u64,
-        _cache: &mut ToolpathCache,
-        _req: cam_config_commands_types::CamConfigCommandRequest,
-    ) -> Result<cam_config_commands_types::CamConfigCommandOutcome, StepError> {
-        Err(unsupported(self.kind(), "cam_config_command_execute"))
-    }
-
-    /// Executes a Phase 56 Workholding / Placement command (`D4` Workholding Fixtures, Plate
-    /// Hardware, & Wizards; `D5` Part Placements, Model Pose, Arrange/Align, Patterns, & Sheet
-    /// Nesting; or Undo) through this driver's native user interface.
-    #[allow(clippy::too_many_arguments)]
-    fn workholding_placement_command_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _cad_doc: Option<&CadDocument>,
-        _cad_revision: u64,
-        _cache: &mut ToolpathCache,
-        _req: workholding_placement_commands_types::WorkholdingPlacementCommandRequest,
-    ) -> Result<workholding_placement_commands_types::WorkholdingPlacementCommandOutcome, StepError>
-    {
-        Err(unsupported(
-            self.kind(),
-            "workholding_placement_command_execute",
-        ))
-    }
-
-    /// Executes a typed Project Properties, Tool Library, Material Presets, Machine Swap, or
-    /// 2D Sketch command parity request (or Undo) through this driver's native user interface.
-    #[allow(clippy::too_many_arguments)]
-    fn project_tools_sketch_command_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _cad_doc: Option<&CadDocument>,
-        _cad_revision: u64,
-        _cache: &mut ToolpathCache,
-        _req: project_tools_sketch_commands_types::ProjectToolsSketchCommandRequest,
-    ) -> Result<project_tools_sketch_commands_types::ProjectToolsSketchCommandOutcome, StepError>
-    {
-        Err(unsupported(
-            self.kind(),
-            "project_tools_sketch_command_execute",
-        ))
-    }
-
-    /// Executes a typed CAD Model Management, Associative Reload, Persistence (`D8`), or Read-Only
-    /// Filtered Generation (`D9`) command parity request (or Undo) through this driver's native
-    /// user interface.
-    #[allow(clippy::too_many_arguments)]
-    fn models_persistence_command_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _cad_doc: Option<&CadDocument>,
-        _cad_revision: u64,
-        _cache: &mut ToolpathCache,
-        _req: models_persistence_commands_types::ModelsPersistenceCommandRequest,
-    ) -> Result<models_persistence_commands_types::ModelsPersistenceCommandOutcome, StepError> {
-        Err(unsupported(
-            self.kind(),
-            "models_persistence_command_execute",
-        ))
-    }
-
-    /// Executes a typed command-completeness, automation parity, canonical DTO, desktop safety
-    /// gate, or machine setup library / load-time drift request through this driver's native UI.
-    #[allow(clippy::too_many_arguments)]
-    fn surface_command_parity_execute(
-        &mut self,
-        _project: &mut ProjectDocument,
-        _model_files: &BTreeMap<String, Vec<u8>>,
-        _cad_doc: Option<&CadDocument>,
-        _cad_revision: u64,
-        _cache: &mut ToolpathCache,
-        _req: surface_command_parity_types::SurfaceCommandParityRequest,
-    ) -> Result<surface_command_parity_types::SurfaceCommandParityOutcome, StepError> {
-        Err(unsupported(self.kind(), "surface_command_parity_execute"))
-    }
-
-    /// Attempts to apply an invalid stock simulation configuration (`engine`, `backend`, or
-    /// `resolution`) through the active surface (`InProcess`, `CLI`, `GUI`, `MCP`), returning
-    /// `Ok(Err((code, message)))` when rejected cleanly or `Ok(Ok(()))` if erroneously accepted.
-    fn apply_invalid_sim_config(
-        &mut self,
-        _project: &ProjectDocument,
-        _setup_idx: usize,
-        _model_bytes: Option<(&str, &[u8])>,
-        _extra_model_files: Option<&BTreeMap<String, Vec<u8>>>,
-        _fault: crate::steps::params::InvalidSimConfigFault,
-    ) -> Result<Result<(), (String, String)>, StepError> {
-        Err(unsupported(self.kind(), "apply_invalid_sim_config"))
+    default_driver_methods! {
+        fn query_cad_inspection(&mut self, _env: &measurement_queries_types::DriverQueryEnv<'_>, _model_key: Option<&str>, _include_topology: bool, _expansion_seed_face: Option<u32>) -> Result<Result<measurement_queries_types::CadModelInspectionReport, measurement_queries_types::QueryError>, StepError> = unsupported("query_cad_inspection");
+        fn query_cad_measure(&mut self, _env: &measurement_queries_types::DriverQueryEnv<'_>, _setup_idx: Option<usize>, _target_a: measurement_queries_types::CadMeasureTargetSpec, _target_b: Option<measurement_queries_types::CadMeasureTargetSpec>) -> Result<Result<measurement_queries_types::CadMeasurementReport, measurement_queries_types::QueryError>, StepError> = unsupported("query_cad_measure");
+        fn query_setup_inspection(&mut self, _env: &measurement_queries_types::DriverQueryEnv<'_>, _setup_idx: usize) -> Result<Result<measurement_queries_types::SetupInspectionReport, measurement_queries_types::QueryError>, StepError> = unsupported("query_setup_inspection");
+        fn query_toolpath_summary(&mut self, _env: &measurement_queries_types::DriverQueryEnv<'_>, _setup_idx: usize, _op_idx: Option<usize>) -> Result<Result<measurement_queries_types::SetupToolpathSummaryReport, measurement_queries_types::QueryError>, StepError> = unsupported("query_toolpath_summary");
+        fn query_toolpath_inspection(&mut self, _env: &measurement_queries_types::DriverQueryEnv<'_>, _setup_idx: usize, _op_idx: usize, _include_clearances: bool) -> Result<Result<measurement_queries_types::ToolpathInspectionReport, measurement_queries_types::QueryError>, StepError> = unsupported("query_toolpath_inspection");
+        fn query_simulation_metrics(&mut self, _env: &measurement_queries_types::DriverQueryEnv<'_>, _setup_idx: Option<usize>, _include_multi_setup: bool, _include_surface_finish: bool) -> Result<Result<measurement_queries_types::SimulationMetricsReport, measurement_queries_types::QueryError>, StepError> = unsupported("query_simulation_metrics");
+        fn probe_simulated_stock(&mut self, _env: &measurement_queries_types::DriverQueryEnv<'_>, _setup_idx: usize, _probe: measurement_queries_types::StockCaliperProbe) -> Result<Result<measurement_queries_types::StockCaliperReport, measurement_queries_types::QueryError>, StepError> = unsupported("probe_simulated_stock");
+        fn query_setup_clearances(&mut self, _env: &measurement_queries_types::DriverQueryEnv<'_>, _setup_idx: usize) -> Result<Result<measurement_queries_types::SetupClearanceReport, measurement_queries_types::QueryError>, StepError> = unsupported("query_setup_clearances");
+        fn query_sketch_inspection(&mut self, _env: &measurement_queries_types::DriverQueryEnv<'_>, _sketch_id: &str, _measure_pair: Option<(usize, usize)>, _setup_idx: Option<usize>) -> Result<Result<measurement_queries_types::SketchInspectionReport, measurement_queries_types::QueryError>, StepError> = unsupported("query_sketch_inspection");
+        fn query_tool_profile(&mut self, _env: &measurement_queries_types::DriverQueryEnv<'_>, _tool_id: &str, _probe_dz_mm: &[f64]) -> Result<Result<measurement_queries_types::ToolProfileReport, measurement_queries_types::QueryError>, StepError> = unsupported("query_tool_profile");
+        fn apply_measured_operation_bottom_height(&mut self, _project: &mut ProjectDocument, _cad_doc: Option<&CadDocument>, _cad_revision: u64, _cache: &ToolpathCache, _req: measurement_queries_types::SetOperationBottomHeightRequest) -> Result<Result<measurement_queries_types::CommandOutcome, measurement_queries_types::CommandError>, StepError> = unsupported("apply_measured_operation_bottom_height");
+        fn undo_measured_operation_bottom_height(&mut self, _project: &mut ProjectDocument) -> Result<Option<String>, StepError> = not_applicable("undo_measured_operation_bottom_height");
+        #[allow(clippy::too_many_arguments)]
+        fn cam_config_command_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _cad_doc: Option<&CadDocument>, _cad_revision: u64, _cache: &mut ToolpathCache, _req: cam_config_commands_types::CamConfigCommandRequest) -> Result<cam_config_commands_types::CamConfigCommandOutcome, StepError> = unsupported("cam_config_command_execute");
+        #[allow(clippy::too_many_arguments)]
+        fn workholding_placement_command_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _cad_doc: Option<&CadDocument>, _cad_revision: u64, _cache: &mut ToolpathCache, _req: workholding_placement_commands_types::WorkholdingPlacementCommandRequest) -> Result<workholding_placement_commands_types::WorkholdingPlacementCommandOutcome, StepError> = unsupported("workholding_placement_command_execute");
+        #[allow(clippy::too_many_arguments)]
+        fn project_tools_sketch_command_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _cad_doc: Option<&CadDocument>, _cad_revision: u64, _cache: &mut ToolpathCache, _req: project_tools_sketch_commands_types::ProjectToolsSketchCommandRequest) -> Result<project_tools_sketch_commands_types::ProjectToolsSketchCommandOutcome, StepError> = unsupported("project_tools_sketch_command_execute");
+        #[allow(clippy::too_many_arguments)]
+        fn models_persistence_command_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _cad_doc: Option<&CadDocument>, _cad_revision: u64, _cache: &mut ToolpathCache, _req: models_persistence_commands_types::ModelsPersistenceCommandRequest) -> Result<models_persistence_commands_types::ModelsPersistenceCommandOutcome, StepError> = unsupported("models_persistence_command_execute");
+        fn cli_command_completeness_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _req: surface_command_parity_types::CliCompletenessRequest) -> Result<surface_command_parity_types::CliCompletenessObs, StepError> = not_applicable("cli_command_completeness");
+        fn mcp_automation_parity_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _req: surface_command_parity_types::McpParityRequest) -> Result<surface_command_parity_types::McpParityObs, StepError> = not_applicable("mcp_automation_parity");
+        #[allow(clippy::too_many_arguments)]
+        fn gui_desktop_safety_drift_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _cad_doc: Option<&CadDocument>, _cad_revision: u64, _cache: &mut ToolpathCache, _req: surface_command_parity_types::DesktopSafetyDriftRequest) -> Result<surface_command_parity_types::SurfaceCommandParityOutcome, StepError> = not_applicable("desktop_gui_only");
+        #[allow(clippy::too_many_arguments)]
+        fn surface_command_parity_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _cad_doc: Option<&CadDocument>, _cad_revision: u64, _cache: &mut ToolpathCache, _req: surface_command_parity_types::SurfaceCommandParityRequest) -> Result<surface_command_parity_types::SurfaceCommandParityOutcome, StepError> = unsupported("surface_command_parity_execute");
+        fn apply_invalid_sim_config(&mut self, _project: &ProjectDocument, _setup_idx: usize, _model_bytes: Option<(&str, &[u8])>, _extra_model_files: Option<&BTreeMap<String, Vec<u8>>>, _fault: crate::steps::params::InvalidSimConfigFault) -> Result<Result<(), (String, String)>, StepError> = unsupported("apply_invalid_sim_config");
     }
 
     /// Returns `true` iff this driver's state is eligible for pure-data `PrefixSnapshot` caching

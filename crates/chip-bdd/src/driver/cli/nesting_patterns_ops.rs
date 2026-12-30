@@ -259,8 +259,7 @@ impl CliDriver {
         )?;
         let proj_arg = proj_path.to_string_lossy().to_string();
         let owned = build_pattern_cli_args(&proj_arg, setup_id, spec);
-        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let out = run_cli_ok(&refs, "setup pattern-parts")?;
+        let out = run_cli_ok(&owned, "setup pattern-parts")?;
         let parsed: CliPatternResp = parse_cli_json(&out, "setup pattern-parts --json")?;
         *project = ProjectDocument::load_from_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
@@ -308,8 +307,7 @@ impl CliDriver {
             owned.push("--pattern-id".into());
             owned.push(pid);
         }
-        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let out = run_cli_ok(&refs, "setup pattern-parts --clear")?;
+        let out = run_cli_ok(&owned, "setup pattern-parts --clear")?;
         let parsed: CliClearPatternResp =
             parse_cli_json(&out, "setup pattern-parts --clear --json")?;
         *project = ProjectDocument::load_from_path(&proj_path)
@@ -340,8 +338,7 @@ impl CliDriver {
         )?;
         let proj_arg = proj_path.to_string_lossy().to_string();
         let owned = build_pattern_cli_args(&proj_arg, setup_id, spec);
-        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let out = run_cli(&refs);
+        let out = run_cli(&owned);
         let reloaded = ProjectDocument::load_from_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
         let after = reloaded.setups[setup_idx].part_placements.clone();
@@ -369,8 +366,7 @@ impl CliDriver {
         )?;
         let proj_arg = proj_path.to_string_lossy().to_string();
         let owned = build_nest_cli_args(&proj_arg, setup_id, spec);
-        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let out = run_cli_ok(&refs, "setup nest-sheet")?;
+        let out = run_cli_ok(&owned, "setup nest-sheet")?;
         let report: SheetNestReport = parse_cli_json(&out, "setup nest-sheet --json")?;
         *project = ProjectDocument::load_from_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
@@ -398,8 +394,7 @@ impl CliDriver {
         )?;
         let proj_arg = proj_path.to_string_lossy().to_string();
         let owned = build_nest_cli_args(&proj_arg, setup_id, spec);
-        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let out = run_cli(&refs);
+        let out = run_cli(&owned);
         let reloaded = ProjectDocument::load_from_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
         let after = reloaded.setups[setup_idx].part_placements.clone();
@@ -445,14 +440,8 @@ impl CliDriver {
             .unwrap_or_else(|_| builtin_generic_machine());
         let machine_arg = machine_cli_arg(&dir, &machine, "p47_sample_audit")?;
         let proj_arg = proj_path.to_string_lossy().to_string();
-        let out = run_cli(&[
-            "validate",
-            &proj_arg,
-            "--machine",
-            &machine_arg,
-            "--physics",
-            "--json",
-        ]);
+        let out =
+            run_cli(&cli_args!("validate" proj_arg "--machine" machine_arg "--physics" "--json"));
         let parsed: ValidateReportCliJson =
             parse_cli_json(&out, "validate --physics --json (sample audit)")?;
         let val_report = chip_project::ProjectValidationReport {

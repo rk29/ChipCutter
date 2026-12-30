@@ -75,13 +75,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "workholding_add",
-                    json!({
-                        "setup": sid,
-                        "kind": "rotary",
-                        "rotary_preset": "custom",
-                        "chuck_diameter_mm": chuck_diameter_mm,
-                        "chuck_length_mm": chuck_length_mm,
-                    }),
+                    json!({ "setup": sid, "kind": "rotary", "rotary_preset": "custom", "chuck_diameter_mm": chuck_diameter_mm, "chuck_length_mm": chuck_length_mm }),
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
@@ -215,15 +209,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "workholding_add",
-                    json!({
-                        "setup": sid,
-                        "kind": "plate_clamp",
-                        "fixture": fid,
-                        "grid": [0, 0],
-                        "snap": true,
-                        "bolt_diameter_mm": bolt_diameter_mm,
-                        "strap_height_mm": strap_height_mm,
-                    }),
+                    json!({ "setup": sid, "kind": "plate_clamp", "fixture": fid, "grid": [0, 0], "snap": true, "bolt_diameter_mm": bolt_diameter_mm, "strap_height_mm": strap_height_mm }),
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
@@ -241,14 +227,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "workholding_add",
-                    json!({
-                        "setup": sid,
-                        "action": "update_pin",
-                        "fixture": fid,
-                        "pin_idx": pin_idx,
-                        "grid": [col, row],
-                        "snap": false,
-                    }),
+                    json!({ "setup": sid, "action": "update_pin", "fixture": fid, "pin_idx": pin_idx, "grid": [col, row], "snap": false }),
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
@@ -357,13 +336,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "setup_set_part_pose",
-                    json!({
-                        "setup": sid,
-                        "part": model_id,
-                        "mirror_x": true,
-                        "translate_mm": [shift_x_mm, shift_y_mm, 0.0],
-                        "included": true,
-                    }),
+                    json!({ "setup": sid, "part": model_id, "mirror_x": true, "translate_mm": [shift_x_mm, shift_y_mm, 0.0], "included": true }),
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::MirroredPartPlaced {
                     posed_aabb_min_mm: parse_vec3_json(&resp, "posed_aabb_min_mm"),
@@ -396,13 +369,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "setup_arrange_parts",
-                    json!({
-                        "setup": sid,
-                        "mode": "grid_xy",
-                        "gap_mm": gap_mm,
-                        "max_row_width_mm": max_row_width_mm,
-                        "ground_z": "zero",
-                    }),
+                    json!({ "setup": sid, "mode": "grid_xy", "gap_mm": gap_mm, "max_row_width_mm": max_row_width_mm, "ground_z": "zero" }),
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
@@ -428,14 +395,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "setup_pattern_parts",
-                    json!({
-                        "setup": sid,
-                        "action": "apply",
-                        "mode": "mirror_xy",
-                        "source_part": model_id,
-                        "offset_mm": -0.5 * mirror_gap_mm,
-                        "keep_original": true,
-                    }),
+                    json!({ "setup": sid, "action": "apply", "mode": "mirror_xy", "source_part": model_id, "offset_mm": -0.5 * mirror_gap_mm, "keep_original": true }),
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
@@ -464,17 +424,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "setup_nest_sheet",
-                    json!({
-                        "setup": sid,
-                        "sheet_width_mm": sheet_width_mm,
-                        "sheet_height_mm": sheet_height_mm,
-                        "border_margin_mm": 5.0,
-                        "part_spacing_mm": gap_mm,
-                        "grain_rule": "locked",
-                        "allow_mirror": false,
-                        "sync_stock": true,
-                        "quantities": [{ "part": model_id, "quantity": copy_count }],
-                    }),
+                    json!({ "setup": sid, "sheet_width_mm": sheet_width_mm, "sheet_height_mm": sheet_height_mm, "border_margin_mm": 5.0, "part_spacing_mm": gap_mm, "grain_rule": "locked", "allow_mirror": false, "sync_stock": true, "quantities": [{ "part": model_id, "quantity": copy_count }] }),
                 )?;
                 Ok(WorkholdingPlacementCommandOutcome::Done)
             }
@@ -500,14 +450,7 @@ impl McpDriver {
                     ),
                     PlacementFault::OversizedSheetNestPart => (
                         "setup_nest_sheet",
-                        json!({
-                            "setup": sid,
-                            "sheet_width_mm": 10.0,
-                            "sheet_height_mm": 10.0,
-                            "border_margin_mm": 2.0,
-                            "part_spacing_mm": 2.0,
-                            "quantities": [{ "part": model_id, "quantity": 1 }],
-                        }),
+                        json!({ "setup": sid, "sheet_width_mm": 10.0, "sheet_height_mm": 10.0, "border_margin_mm": 2.0, "part_spacing_mm": 2.0, "quantities": [{ "part": model_id, "quantity": 1 }] }),
                     ),
                 };
                 let (rejected, error_message) = self.call_mcp_project_fault_probe(

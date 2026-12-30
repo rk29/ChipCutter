@@ -2,7 +2,7 @@
 //! Wizards, D5 Part Placements / Model Pose / Arrange / Align / Patterns / Sheet Nesting, and
 //! interactive Undo through live `ChipCutterApp` UI-panel & wizard modal headless hooks.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 use chip_cad::CadDocument;
 use chip_cam::{
@@ -22,7 +22,6 @@ use crate::{
         in_process::workholding_placement_commands_ops::{
             build_p56_mirror_xy_specs, collect_plate_wizard_op_ids,
         },
-        load_part_cads_from_files,
         workholding_placement_commands_types::{
             P56FixtureFaultObs, P56PlacementFaultObs, P56PlateFaultObs, PlateHardwareSnapshot,
             WorkholdingPlacementCommandOutcome, WorkholdingPlacementCommandRequest,
@@ -36,53 +35,6 @@ use crate::{
 };
 
 impl GuiDriver {
-    fn ensure_p56_scene_installed(
-        &mut self,
-        project: &ProjectDocument,
-        model_files: &BTreeMap<String, Vec<u8>>,
-        cad_doc: Option<&CadDocument>,
-        cad_revision: u64,
-        cache: &ToolpathCache,
-    ) {
-        if self.dirty_live_gui_state {
-            return;
-        }
-        let part_cads = if !model_files.is_empty() {
-            load_part_cads_from_files(project, model_files).unwrap_or_default()
-        } else {
-            BTreeMap::new()
-        };
-        if part_cads.len() > 1 {
-            self.app.install_headless_multimodel_scene(
-                project.clone(),
-                part_cads,
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else if let Some(cad) = cad_doc {
-            self.app.install_headless_scene(
-                project.clone(),
-                Arc::new(cad.clone()),
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else if !part_cads.is_empty() {
-            self.app.install_headless_multimodel_scene(
-                project.clone(),
-                part_cads,
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else {
-            self.app
-                .install_headless_project_only(project.clone(), None, 0);
-        }
-        self.dirty_live_gui_state = true;
-    }
-
     pub(super) fn p56_execute_impl(
         &mut self,
         project: &mut ProjectDocument,
@@ -95,7 +47,7 @@ impl GuiDriver {
         if matches!(req, WorkholdingPlacementCommandRequest::Undo) {
             return self.p56_gui_undo(project);
         }
-        self.ensure_p56_scene_installed(project, model_files, cad_doc, cad_revision, cache);
+        self.ensure_multimodel_scene_installed(project, model_files, cad_doc, cad_revision, cache);
         match req {
             WorkholdingPlacementCommandRequest::Undo => unreachable!(),
             WorkholdingPlacementCommandRequest::AddRotaryChuckFixture {

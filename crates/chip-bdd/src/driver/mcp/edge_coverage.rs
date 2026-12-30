@@ -4,10 +4,7 @@
 //! Every helper function executes a single cohesive MCP workflow (`<= 5` tool calls per function
 //! body, satisfying `driver_call_fanout_ceiling`).
 
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeSet, path::Path};
 
 use chip_project::ProjectDocument;
 use serde_json::{Value, json};
@@ -17,236 +14,111 @@ use crate::{
         McpBackplotStockCapture, McpEdgeWorkflowOutcome, McpEdgeWorkflowRequest,
         McpExtendedSimProbesCapture, McpFixtureCatalogEntry, McpProfilesLifecycleCapture,
         McpRotarySetupPoseCapture, McpSketchAuthoringCapture, McpWizardOutcomeEntry,
-        TempWorkspacePool,
         mcp::{McpDriver, McpSession},
     },
     registry::StepError,
     steps::params::{McpBackplotStockKind, WorkholdingFixturePreset, WorkholdingWizardKind},
 };
 
+struct ProfileSpec {
+    is_machine: bool,
+    tool: &'static str,
+    list_key: &'static str,
+    builtin_id: &'static str,
+    custom_id: &'static str,
+    custom_name: &'static str,
+    export_file: &'static str,
+    updated_key: &'static str,
+    imported_key: &'static str,
+    reimport_new_id: Option<&'static str>,
+}
+
+const MACHINE_SPEC: ProfileSpec = ProfileSpec {
+    is_machine: true,
+    tool: "machines_manage",
+    list_key: "machines",
+    builtin_id: "carvera-air",
+    custom_id: "r1-shop-mill",
+    custom_name: "R1 Shop Mill",
+    export_file: "r1_shop_mill.toml",
+    updated_key: "updated_machine_id",
+    imported_key: "imported_machine_id",
+    reimport_new_id: Some("r1-shop-mill-reimported"),
+};
+
+const POST_SPEC: ProfileSpec = ProfileSpec {
+    is_machine: false,
+    tool: "posts_manage",
+    list_key: "posts",
+    builtin_id: "grbl",
+    custom_id: "r1-custom-post",
+    custom_name: "R1 Custom Post",
+    export_file: "r1_custom_post.toml",
+    updated_key: "updated_post_id",
+    imported_key: "imported_post_id",
+    reimport_new_id: None,
+};
+
 impl McpDriver {
-    fn prepare_r1_workspace(
-        &mut self,
-        prefix: &str,
-        project: &ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-    ) -> Result<(PathBuf, PathBuf, PathBuf), StepError> {
-        let dir = self.alloc_workspace(prefix)?;
-        let cfg_dir = dir.join("_cfg");
-        std::fs::create_dir_all(&cfg_dir)
-            .map_err(|e| StepError::Execution(format!("create MCP cfg_dir: {e}")))?;
-
-        let mut proj_copy = project.clone();
-        let step_rel = proj_copy
-            .primary_part_model()
-            .map(|m| m.path.clone())
-            .filter(|p| !p.trim().is_empty())
-            .unwrap_or_else(|| "part.step".to_string());
-        let step_bytes = match model_bytes {
-            Some((_, b)) => b.to_vec(),
-            None => chip_fixtures::sample_machined_plate_step()
-                .map_err(|e| StepError::Execution(format!("generate fallback STEP: {e}")))?
-                .into_bytes(),
-        };
-        let _ = TempWorkspacePool::write_file(&dir, &step_rel, &step_bytes)?;
-        if let Some(m) = proj_copy.models.iter_mut().find(|m| m.role.is_part()) {
-            m.path = step_rel;
-            m.sha256 = chip_project::compute_sha256_hex(&step_bytes);
-        }
-        let proj_toml = proj_copy
-            .to_toml_string()
-            .map_err(|e| StepError::Execution(format!("serialize project: {e}")))?;
-        let proj_path = TempWorkspacePool::write_file(&dir, "project.chip", proj_toml.as_bytes())?;
-        Ok((dir, cfg_dir, proj_path))
-    }
-
     pub(super) fn mcp_execute_edge_workflow_impl(
         &mut self,
         req: McpEdgeWorkflowRequest<'_>,
     ) -> Result<McpEdgeWorkflowOutcome, StepError> {
-        match req {
-            McpEdgeWorkflowRequest::ConfigureRotaryAndCylinderStock {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::RotaryStockWcsPoses(
-                self.r1_configure_rotary_and_cylinder(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::ConfigureWcsDatums {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::RotaryStockWcsPoses(
-                self.r1_configure_wcs_datums(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::ConfigureRigidPoses {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::RotaryStockWcsPoses(
-                self.r1_configure_rigid_poses(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::RejectInvalidRotaryAxis {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::RotaryStockWcsPoses(
-                self.r1_reject_invalid_rotary_axis(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::PlaceFixtureCatalog {
-                project,
-                model_bytes,
-                fixture_kind,
-            } => Ok(McpEdgeWorkflowOutcome::FixturePlaced(
-                self.r1_place_fixture_catalog(project, model_bytes, fixture_kind)?,
-            )),
-            McpEdgeWorkflowRequest::RejectInvalidFixture {
-                project,
-                model_bytes,
-            } => self.r1_reject_invalid_fixture(project, model_bytes),
-            McpEdgeWorkflowRequest::RunWorkholdingWizard {
-                project,
-                model_bytes,
-                wizard_kind,
-            } => Ok(McpEdgeWorkflowOutcome::WizardRan(
-                self.r1_run_workholding_wizard(project, model_bytes, wizard_kind)?,
-            )),
-            McpEdgeWorkflowRequest::RejectUnknownWizard {
-                project,
-                model_bytes,
-            } => self.r1_reject_unknown_wizard(project, model_bytes),
-            McpEdgeWorkflowRequest::AuthorSketchPrimitives {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ParametricSketches(
-                self.r1_author_sketch_primitives(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::MoveSketchCircle {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ParametricSketches(
-                self.r1_move_sketch_circle(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::ToggleSketchCircleConstruction {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ParametricSketches(
-                self.r1_toggle_sketch_circle_construction(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::ExtractSketchFeatures {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ParametricSketches(
-                self.r1_extract_sketch_features(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::RemoveSketchCircle {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ParametricSketches(
-                self.r1_remove_sketch_circle(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::RemoveParametricSketch {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ParametricSketches(
-                self.r1_remove_parametric_sketch(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::AddSpecialtyCutters {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ToolsMachinesPosts(
-                self.r1_add_specialty_cutters(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::EditProjectCutterAndPreset {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ToolsMachinesPosts(
-                self.r1_edit_project_cutter_and_preset(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::SeedCustomMachineProfile => {
-                self.r1_seed_custom_machine_profile(false)?;
-                Ok(McpEdgeWorkflowOutcome::Seeded)
-            }
-            McpEdgeWorkflowRequest::SeedExportedMachineProfile => {
-                self.r1_seed_custom_machine_profile(true)?;
-                Ok(McpEdgeWorkflowOutcome::Seeded)
-            }
-            McpEdgeWorkflowRequest::CloneCustomMachineProfile => Ok(
-                McpEdgeWorkflowOutcome::ToolsMachinesPosts(self.r1_clone_custom_machine_profile()?),
-            ),
-            McpEdgeWorkflowRequest::EditCustomMachineProfile => Ok(
-                McpEdgeWorkflowOutcome::ToolsMachinesPosts(self.r1_edit_custom_machine_profile()?),
-            ),
-            McpEdgeWorkflowRequest::ExportCustomMachineProfile => {
-                Ok(McpEdgeWorkflowOutcome::ToolsMachinesPosts(
-                    self.r1_export_custom_machine_profile()?,
-                ))
-            }
-            McpEdgeWorkflowRequest::DeleteCustomMachineProfile => {
-                Ok(McpEdgeWorkflowOutcome::ToolsMachinesPosts(
-                    self.r1_delete_custom_machine_profile()?,
-                ))
-            }
-            McpEdgeWorkflowRequest::ImportCustomMachineProfile => {
-                Ok(McpEdgeWorkflowOutcome::ToolsMachinesPosts(
-                    self.r1_import_custom_machine_profile()?,
-                ))
-            }
-            McpEdgeWorkflowRequest::SeedCustomPostProfile => {
-                self.r1_seed_custom_post_profile(false)?;
-                Ok(McpEdgeWorkflowOutcome::Seeded)
-            }
-            McpEdgeWorkflowRequest::SeedExportedPostProfile => {
-                self.r1_seed_custom_post_profile(true)?;
-                Ok(McpEdgeWorkflowOutcome::Seeded)
-            }
-            McpEdgeWorkflowRequest::CloneCustomPostProfile => Ok(
-                McpEdgeWorkflowOutcome::ToolsMachinesPosts(self.r1_clone_custom_post_profile()?),
-            ),
-            McpEdgeWorkflowRequest::EditCustomPostProfile => Ok(
-                McpEdgeWorkflowOutcome::ToolsMachinesPosts(self.r1_edit_custom_post_profile()?),
-            ),
-            McpEdgeWorkflowRequest::ExportCustomPostProfile => Ok(
-                McpEdgeWorkflowOutcome::ToolsMachinesPosts(self.r1_export_custom_post_profile()?),
-            ),
-            McpEdgeWorkflowRequest::DeleteCustomPostProfile => Ok(
-                McpEdgeWorkflowOutcome::ToolsMachinesPosts(self.r1_delete_custom_post_profile()?),
-            ),
-            McpEdgeWorkflowRequest::ImportCustomPostProfile => Ok(
-                McpEdgeWorkflowOutcome::ToolsMachinesPosts(self.r1_import_custom_post_profile()?),
-            ),
-            McpEdgeWorkflowRequest::RejectBuiltinMachineEdit => Ok(
-                McpEdgeWorkflowOutcome::ToolsMachinesPosts(self.r1_reject_builtin_machine_edit()?),
-            ),
-            McpEdgeWorkflowRequest::RejectBuiltinPostEdit => Ok(
-                McpEdgeWorkflowOutcome::ToolsMachinesPosts(self.r1_reject_builtin_post_edit()?),
-            ),
-            McpEdgeWorkflowRequest::VerifyBackplotStockKind {
-                project,
-                model_bytes,
-                stock_kind,
-            } => Ok(McpEdgeWorkflowOutcome::BackplotVerified(
-                self.r1_verify_backplot_stock_kind(project, model_bytes, stock_kind)?,
-            )),
-            McpEdgeWorkflowRequest::RejectInvalidBackplotInput {
-                project,
-                model_bytes,
-            } => self.r1_reject_invalid_backplot(project, model_bytes),
-            McpEdgeWorkflowRequest::SimRayProbesAndSmoothPreview {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ExtendedSimProbes(
-                self.r1_sim_ray_probes_smooth(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::SimHoldingTabVerification {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ExtendedSimProbes(
-                self.r1_sim_holding_tabs(project, model_bytes)?,
-            )),
-            McpEdgeWorkflowRequest::SimExportMachinedStockStl {
-                project,
-                model_bytes,
-            } => Ok(McpEdgeWorkflowOutcome::ExtendedSimProbes(
-                self.r1_sim_export_stock_stl(project, model_bytes)?,
-            )),
+        use McpEdgeWorkflowOutcome as O;
+        use McpEdgeWorkflowRequest as R;
+        macro_rules! dispatch {
+            ($($pat:pat => $body:expr),* $(,)?) => { match req { $($pat => $body,)* } };
         }
+        dispatch! {
+            R::ConfigureRotaryAndCylinderStock { project, model_bytes } => Ok(O::RotaryStockWcsPoses(self.r1_configure_rotary_and_cylinder(project, model_bytes)?)),
+            R::ConfigureWcsDatums { project, model_bytes } => Ok(O::RotaryStockWcsPoses(self.r1_configure_wcs_datums(project, model_bytes)?)),
+            R::ConfigureRigidPoses { project, model_bytes } => Ok(O::RotaryStockWcsPoses(self.r1_configure_rigid_poses(project, model_bytes)?)),
+            R::RejectInvalidRotaryAxis { project, model_bytes } => Ok(O::RotaryStockWcsPoses(self.r1_reject_invalid_rotary_axis(project, model_bytes)?)),
+            R::PlaceFixtureCatalog { project, model_bytes, fixture_kind } => Ok(O::FixturePlaced(self.r1_place_fixture_catalog(project, model_bytes, fixture_kind)?)),
+            R::RejectInvalidFixture { project, model_bytes } => self.r1_reject_invalid_fixture(project, model_bytes),
+            R::RunWorkholdingWizard { project, model_bytes, wizard_kind } => Ok(O::WizardRan(self.r1_run_workholding_wizard(project, model_bytes, wizard_kind)?)),
+            R::RejectUnknownWizard { project, model_bytes } => self.r1_reject_unknown_wizard(project, model_bytes),
+            R::AuthorSketchPrimitives { project, model_bytes } => Ok(O::ParametricSketches(self.r1_author_sketch_primitives(project, model_bytes)?)),
+            R::MoveSketchCircle { project, model_bytes } => Ok(O::ParametricSketches(self.r1_move_sketch_circle(project, model_bytes)?)),
+            R::ToggleSketchCircleConstruction { project, model_bytes } => Ok(O::ParametricSketches(self.r1_toggle_sketch_circle_construction(project, model_bytes)?)),
+            R::ExtractSketchFeatures { project, model_bytes } => Ok(O::ParametricSketches(self.r1_extract_sketch_features(project, model_bytes)?)),
+            R::RemoveSketchCircle { project, model_bytes } => Ok(O::ParametricSketches(self.r1_remove_sketch_circle(project, model_bytes)?)),
+            R::RemoveParametricSketch { project, model_bytes } => Ok(O::ParametricSketches(self.r1_remove_parametric_sketch(project, model_bytes)?)),
+            R::AddSpecialtyCutters { project, model_bytes } => Ok(O::ToolsMachinesPosts(self.r1_add_specialty_cutters(project, model_bytes)?)),
+            R::EditProjectCutterAndPreset { project, model_bytes } => Ok(O::ToolsMachinesPosts(self.r1_edit_project_cutter_and_preset(project, model_bytes)?)),
+            R::SeedCustomMachineProfile => { self.r1_seed_profile(&MACHINE_SPEC, false)?; Ok(O::Seeded) },
+            R::SeedExportedMachineProfile => { self.r1_seed_profile(&MACHINE_SPEC, true)?; Ok(O::Seeded) },
+            R::CloneCustomMachineProfile => Ok(O::ToolsMachinesPosts(self.r1_clone_profile(&MACHINE_SPEC)?)),
+            R::EditCustomMachineProfile => Ok(O::ToolsMachinesPosts(self.r1_edit_profile(&MACHINE_SPEC)?)),
+            R::ExportCustomMachineProfile => Ok(O::ToolsMachinesPosts(self.r1_export_profile(&MACHINE_SPEC)?)),
+            R::DeleteCustomMachineProfile => Ok(O::ToolsMachinesPosts(self.r1_delete_profile(&MACHINE_SPEC)?)),
+            R::ImportCustomMachineProfile => Ok(O::ToolsMachinesPosts(self.r1_import_profile(&MACHINE_SPEC)?)),
+            R::SeedCustomPostProfile => { self.r1_seed_profile(&POST_SPEC, false)?; Ok(O::Seeded) },
+            R::SeedExportedPostProfile => { self.r1_seed_profile(&POST_SPEC, true)?; Ok(O::Seeded) },
+            R::CloneCustomPostProfile => Ok(O::ToolsMachinesPosts(self.r1_clone_profile(&POST_SPEC)?)),
+            R::EditCustomPostProfile => Ok(O::ToolsMachinesPosts(self.r1_edit_profile(&POST_SPEC)?)),
+            R::ExportCustomPostProfile => Ok(O::ToolsMachinesPosts(self.r1_export_profile(&POST_SPEC)?)),
+            R::DeleteCustomPostProfile => Ok(O::ToolsMachinesPosts(self.r1_delete_profile(&POST_SPEC)?)),
+            R::ImportCustomPostProfile => Ok(O::ToolsMachinesPosts(self.r1_import_profile(&POST_SPEC)?)),
+            R::RejectBuiltinMachineEdit => Ok(O::ToolsMachinesPosts(self.r1_reject_builtin_profile(&MACHINE_SPEC)?)),
+            R::RejectBuiltinPostEdit => Ok(O::ToolsMachinesPosts(self.r1_reject_builtin_profile(&POST_SPEC)?)),
+            R::VerifyBackplotStockKind { project, model_bytes, stock_kind } => Ok(O::BackplotVerified(self.r1_verify_backplot_stock_kind(project, model_bytes, stock_kind)?)),
+            R::RejectInvalidBackplotInput { project, model_bytes } => self.r1_reject_invalid_backplot(project, model_bytes),
+            R::SimRayProbesAndSmoothPreview { project, model_bytes } => Ok(O::ExtendedSimProbes(self.r1_sim_ray_probes_smooth(project, model_bytes)?)),
+            R::SimHoldingTabVerification { project, model_bytes } => Ok(O::ExtendedSimProbes(self.r1_sim_holding_tabs(project, model_bytes)?)),
+            R::SimExportMachinedStockStl { project, model_bytes } => Ok(O::ExtendedSimProbes(self.r1_sim_export_stock_stl(project, model_bytes)?)),
+        }
+    }
+
+    fn open_edge_setup_session(
+        &mut self,
+        prefix: &str,
+        project: &ProjectDocument,
+        model_bytes: Option<(&str, &[u8])>,
+    ) -> Result<(std::path::PathBuf, McpSession, String), StepError> {
+        let (dir, _proj_path, mut sess) = self.open_edge_session(prefix, project, model_bytes)?;
+        let setup_id = Self::first_setup_id(&mut sess)?;
+        Ok((dir, sess, setup_id))
     }
 
     fn first_setup_id(sess: &mut McpSession) -> Result<String, StepError> {
@@ -276,21 +148,12 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpRotarySetupPoseCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_rotary", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (_dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_rotary", project, model_bytes)?;
 
         let rot_res = sess.call_tool_ok(
             "setup_set_rotary",
-            json!({
-                "setup": setup_id,
-                "enabled": true,
-                "axis": "b",
-                "chuck_diameter_mm": 64.0,
-                "chuck_length_mm": 40.0,
-                "clearance_radius_mm": 12.0,
-            }),
+            json!({ "setup": setup_id, "enabled": true, "axis": "b", "chuck_diameter_mm": 64.0, "chuck_length_mm": 40.0, "clearance_radius_mm": 12.0 }),
         )?;
         let rotary_enabled = rot_res["rotary"]["mode"]
             .as_str()
@@ -301,15 +164,7 @@ impl McpDriver {
 
         let _ = sess.call_tool_ok(
             "setup_set_stock",
-            json!({
-                "setup": setup_id,
-                "mode": "cylinder",
-                "axis": "y",
-                "diameter_mm": 52.0,
-                "length_mm": 110.0,
-                "stock_rot_xyz_deg": [0.0, 0.0, 0.0],
-                "stock_translate_mm": [0.0, 0.0, 0.0],
-            }),
+            json!({ "setup": setup_id, "mode": "cylinder", "axis": "y", "diameter_mm": 52.0, "length_mm": 110.0, "stock_rot_xyz_deg": [0.0, 0.0, 0.0], "stock_translate_mm": [0.0, 0.0, 0.0] }),
         )?;
         let insp = sess.call_tool_ok("setup_inspect", json!({ "setup": setup_id }))?;
         let cylinder_stock_reported = insp.get("stock_cylinder").is_some_and(|v| !v.is_null());
@@ -318,7 +173,7 @@ impl McpDriver {
             rotary_enabled,
             rotary_axis_updated,
             cylinder_stock_reported,
-            ..McpRotarySetupPoseCapture::default()
+            ..Default::default()
         })
     }
 
@@ -327,38 +182,20 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpRotarySetupPoseCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_wcs", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (_dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_wcs", project, model_bytes)?;
 
         let _ = sess.call_tool_ok(
             "setup_set_wcs",
-            json!({
-                "setup": setup_id,
-                "wcs_slot": "g55",
-                "origin_mode": "stock_box_point",
-                "anchor": "top_front_left",
-                "offset_mm": [1.5, 2.0, 0.0],
-                "flip_z": false,
-                "clock_deg": 90.0,
-                "clearance_z_mm": 14.0,
-                "retract_z_mm": 6.0,
-            }),
+            json!({ "setup": setup_id, "wcs_slot": "g55", "origin_mode": "stock_box_point", "anchor": "top_front_left", "offset_mm": [1.5, 2.0, 0.0], "flip_z": false, "clock_deg": 90.0, "clearance_z_mm": 14.0, "retract_z_mm": 6.0 }),
         )?;
         let _ = sess.call_tool_ok(
             "setup_set_wcs",
-            json!({
-                "setup": setup_id,
-                "wcs_slot": "g56",
-                "origin_mode": "model_box_point",
-                "anchor": "bottom_center",
-                "emit_probe_datum_macro": true,
-            }),
+            json!({ "setup": setup_id, "wcs_slot": "g56", "origin_mode": "model_box_point", "anchor": "bottom_center", "emit_probe_datum_macro": true }),
         )?;
         Ok(McpRotarySetupPoseCapture {
             wcs_modes_applied: 2,
-            ..McpRotarySetupPoseCapture::default()
+            ..Default::default()
         })
     }
 
@@ -367,20 +204,13 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpRotarySetupPoseCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_poses", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (_dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_poses", project, model_bytes)?;
         let model_id = Self::first_part_model_id(&mut sess)?;
 
         let mp = sess.call_tool_ok(
             "setup_set_model_pose",
-            json!({
-                "setup": setup_id,
-                "rot_axis": [0.0, 0.0, 1.0],
-                "rot_angle_deg": 30.0,
-                "translate_mm": [3.0, -2.0, 0.0],
-            }),
+            json!({ "setup": setup_id, "rot_axis": [0.0, 0.0, 1.0], "rot_angle_deg": 30.0, "translate_mm": [3.0, -2.0, 0.0] }),
         )?;
         let model_pose_applied = mp.get("model_transform").is_some();
 
@@ -400,7 +230,7 @@ impl McpDriver {
         Ok(McpRotarySetupPoseCapture {
             model_pose_applied,
             part_pose_applied,
-            ..McpRotarySetupPoseCapture::default()
+            ..Default::default()
         })
     }
 
@@ -409,17 +239,15 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpRotarySetupPoseCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_bad_rot", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (_dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_bad_rot", project, model_bytes)?;
         let (bad_rot_err, _) = sess.call_tool(
             "setup_set_rotary",
             json!({ "setup": setup_id, "axis": "invalid_axis" }),
         )?;
         Ok(McpRotarySetupPoseCapture {
             invalid_rotary_axis_rejected: bad_rot_err,
-            ..McpRotarySetupPoseCapture::default()
+            ..Default::default()
         })
     }
 
@@ -431,10 +259,8 @@ impl McpDriver {
         model_bytes: Option<(&str, &[u8])>,
         fixture_kind: WorkholdingFixturePreset,
     ) -> Result<McpFixtureCatalogEntry, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_fixtures", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (_dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_fixtures", project, model_bytes)?;
 
         let resp = match fixture_kind {
             WorkholdingFixturePreset::FixturePlateWithPinsAndClamps => {
@@ -483,10 +309,8 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpEdgeWorkflowOutcome, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_bad_fix", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (_dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_bad_fix", project, model_bytes)?;
         let (rejected, payload) = sess.call_tool(
             "workholding_add",
             json!({ "setup": setup_id, "kind": "vblock", "v_angle_deg": 10.0 }),
@@ -505,10 +329,8 @@ impl McpDriver {
         model_bytes: Option<(&str, &[u8])>,
         wizard_kind: WorkholdingWizardKind,
     ) -> Result<McpWizardOutcomeEntry, StepError> {
-        let (dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_wizards", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_wizards", project, model_bytes)?;
         let stl_dir = dir.join("soft_jaws_out");
 
         let args = wizard_args(&setup_id, wizard_kind, &stl_dir);
@@ -556,10 +378,8 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpEdgeWorkflowOutcome, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_bad_wiz", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (_dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_bad_wiz", project, model_bytes)?;
         let (rejected, payload) = sess.call_tool(
             "workholding_wizard",
             json!({ "wizard": "nonexistent_wizard", "setup": setup_id }),
@@ -577,20 +397,12 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSketchAuthoringCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_sk_add", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (_dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_sk_add", project, model_bytes)?;
 
         let sk = sess.call_tool_ok(
             "sketch_manage",
-            json!({
-                "action": "create",
-                "setup": setup_id,
-                "name": "Full Parametric Layout",
-                "cut_depth_mm": 5.0,
-                "z_offset_mm": 0.0,
-            }),
+            json!({ "action": "create", "setup": setup_id, "name": "Full Parametric Layout", "cut_depth_mm": 5.0, "z_offset_mm": 0.0 }),
         )?;
         let sk_id = sk["created_sketch_id"]
             .as_str()
@@ -619,7 +431,7 @@ impl McpDriver {
             authored_entity_kinds,
             inspected_entity_count,
             region_count_after_rebuild,
-            ..McpSketchAuthoringCapture::default()
+            ..Default::default()
         })
     }
 
@@ -645,10 +457,8 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSketchAuthoringCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_sk_mv", project, model_bytes)?;
+        let (_, _, mut sess) = self.open_edge_session("bdd_mcp_r1_sk_mv", project, model_bytes)?;
         let (sk_id, circle_id) = Self::seeded_sketch_and_circle_ids(project)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let mv = sess.call_tool_ok(
             "sketch_manage",
@@ -657,7 +467,7 @@ impl McpDriver {
         let moved_entity_count = usize::from(mv["moved"].as_bool() == Some(true));
         Ok(McpSketchAuthoringCapture {
             moved_entity_count,
-            ..McpSketchAuthoringCapture::default()
+            ..Default::default()
         })
     }
 
@@ -666,24 +476,17 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSketchAuthoringCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_sk_con", project, model_bytes)?;
+        let (_, _, mut sess) = self.open_edge_session("bdd_mcp_r1_sk_con", project, model_bytes)?;
         let (sk_id, circle_id) = Self::seeded_sketch_and_circle_ids(project)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let constr = sess.call_tool_ok(
             "sketch_manage",
-            json!({
-                "action": "set_construction",
-                "sketch": sk_id,
-                "entity": circle_id,
-                "is_construction": true,
-            }),
+            json!({ "action": "set_construction", "sketch": sk_id, "entity": circle_id, "is_construction": true }),
         )?;
         let construction_toggled = constr["is_construction"].as_bool() == Some(true);
         Ok(McpSketchAuthoringCapture {
             construction_toggled,
-            ..McpSketchAuthoringCapture::default()
+            ..Default::default()
         })
     }
 
@@ -692,10 +495,8 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSketchAuthoringCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_sk_ext", project, model_bytes)?;
+        let (_, _, mut sess) = self.open_edge_session("bdd_mcp_r1_sk_ext", project, model_bytes)?;
         let (sk_id, _) = Self::seeded_sketch_and_circle_ids(project)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
         let setup_id = Self::first_setup_id(&mut sess)?;
 
         let extracted = sess.call_tool_ok(
@@ -705,7 +506,7 @@ impl McpDriver {
         let extracted_feature_count = extracted["feature_count"].as_u64().unwrap_or(0) as usize;
         Ok(McpSketchAuthoringCapture {
             extracted_feature_count,
-            ..McpSketchAuthoringCapture::default()
+            ..Default::default()
         })
     }
 
@@ -714,10 +515,9 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSketchAuthoringCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_sk_reme", project, model_bytes)?;
+        let (_, _, mut sess) =
+            self.open_edge_session("bdd_mcp_r1_sk_reme", project, model_bytes)?;
         let (sk_id, circle_id) = Self::seeded_sketch_and_circle_ids(project)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let rem_ent = sess.call_tool_ok(
             "sketch_manage",
@@ -734,7 +534,7 @@ impl McpDriver {
         let entity_removed = rem_ent["removed"].as_bool() == Some(true) && absent;
         Ok(McpSketchAuthoringCapture {
             entity_removed,
-            ..McpSketchAuthoringCapture::default()
+            ..Default::default()
         })
     }
 
@@ -743,10 +543,9 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpSketchAuthoringCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_sk_rems", project, model_bytes)?;
+        let (_, _, mut sess) =
+            self.open_edge_session("bdd_mcp_r1_sk_rems", project, model_bytes)?;
         let (sk_id, _) = Self::seeded_sketch_and_circle_ids(project)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
 
         let rem_sk = sess.call_tool_ok(
             "sketch_manage",
@@ -759,7 +558,7 @@ impl McpDriver {
         let sketch_removed = rem_sk["removed_sketch_id"].as_str() == Some(sk_id.as_str()) && absent;
         Ok(McpSketchAuthoringCapture {
             sketch_removed,
-            ..McpSketchAuthoringCapture::default()
+            ..Default::default()
         })
     }
 
@@ -770,9 +569,8 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_cutters", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
+        let (_dir, _proj_path, mut sess) =
+            self.open_edge_session("bdd_mcp_r1_cutters", project, model_bytes)?;
 
         let (added_cutter_kinds, _last_tool_id) = add_specialty_project_cutters(&mut sess)?;
         let global_tool_added_and_inspected = add_and_inspect_global_cutter(&mut sess)?;
@@ -780,7 +578,7 @@ impl McpDriver {
         Ok(McpProfilesLifecycleCapture {
             added_cutter_kinds,
             global_tool_added_and_inspected,
-            ..McpProfilesLifecycleCapture::default()
+            ..Default::default()
         })
     }
 
@@ -789,9 +587,8 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_cut_edit", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
+        let (_dir, _proj_path, mut sess) =
+            self.open_edge_session("bdd_mcp_r1_cut_edit", project, model_bytes)?;
 
         let tool_id = project
             .tools
@@ -801,12 +598,7 @@ impl McpDriver {
 
         let edited = sess.call_tool_ok(
             "tools_manage",
-            json!({
-                "action": "edit",
-                "tool": tool_id,
-                "name": "Edited Face Mill",
-                "stickout_mm": 35.0,
-            }),
+            json!({ "action": "edit", "tool": tool_id, "name": "Edited Face Mill", "stickout_mm": 35.0 }),
         )?;
         let dup = sess.call_tool_ok(
             "tools_manage",
@@ -824,297 +616,173 @@ impl McpDriver {
 
         Ok(McpProfilesLifecycleCapture {
             tool_edited_duplicated_and_preset_added,
-            ..McpProfilesLifecycleCapture::default()
+            ..Default::default()
         })
     }
 
-    fn r1_seed_custom_machine_profile(&mut self, export_and_delete: bool) -> Result<(), StepError> {
-        let dir = self.alloc_workspace("bdd_mcp_r1_mseed")?;
-        let cfg_dir = dir.join("_cfg");
-        std::fs::create_dir_all(&cfg_dir)
-            .map_err(|e| StepError::Execution(format!("create MCP cfg_dir: {e}")))?;
-        let mut sess = McpSession::start(None, Some(cfg_dir))?;
-        let _ = sess.call_tool_ok(
-            "machines_manage",
-            json!({ "action": "clone", "id": "carvera-air", "new_id": "r1-shop-mill", "name": "R1 Shop Mill" }),
-        )?;
-        if export_and_delete {
-            let export_path = dir.join("r1_shop_mill.toml");
-            let _ = sess.call_tool_ok(
-                "machines_manage",
-                json!({ "action": "export", "id": "r1-shop-mill", "path": export_path.display().to_string() }),
-            )?;
-            let _ = sess.call_tool_ok(
-                "machines_manage",
-                json!({ "action": "delete", "id": "r1-shop-mill" }),
-            )?;
-        }
-        self.seed_dir = Some(dir);
-        Ok(())
-    }
-
-    fn r1_clone_custom_machine_profile(
+    fn r1_seed_profile(
         &mut self,
-    ) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let cfg_dir = self.alloc_config_dir("bdd_mcp_r1_mclone")?;
-        let mut sess = McpSession::start(None, Some(cfg_dir))?;
-        let _ = sess.call_tool_ok(
-            "machines_manage",
-            json!({ "action": "clone", "id": "carvera-air", "new_id": "r1-shop-mill", "name": "R1 Shop Mill" }),
-        )?;
-        let list = sess.call_tool_ok("machines_manage", json!({ "action": "list" }))?;
-        let machine_listed = list["machines"]
-            .as_array()
-            .is_some_and(|arr| arr.iter().any(|m| m["id"].as_str() == Some("r1-shop-mill")));
-        Ok(McpProfilesLifecycleCapture {
-            machine_listed,
-            ..McpProfilesLifecycleCapture::default()
-        })
-    }
-
-    fn r1_edit_custom_machine_profile(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let dir = self.seed_dir.clone().ok_or_else(|| {
-            StepError::MissingState("seeded custom machine config dir".to_string())
-        })?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
-        let m_edit = sess.call_tool_ok(
-            "machines_manage",
-            json!({
-                "action": "edit",
-                "id": "r1-shop-mill",
-                "name": "R1 Shop Mill Tuned",
-                "min_rpm": 2000.0,
-                "max_rpm": 18000.0,
-                "power_watts": 800.0,
-                "travel_x_mm": 320.0,
-                "travel_y_mm": 220.0,
-                "travel_z_mm": 110.0,
-            }),
-        )?;
-        let machine_updated = m_edit["updated_machine_id"].as_str() == Some("r1-shop-mill");
-        Ok(McpProfilesLifecycleCapture {
-            machine_updated,
-            ..McpProfilesLifecycleCapture::default()
-        })
-    }
-
-    fn r1_export_custom_machine_profile(
-        &mut self,
-    ) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let dir = self.seed_dir.clone().ok_or_else(|| {
-            StepError::MissingState("seeded custom machine config dir".to_string())
-        })?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
-        let m_export_path = dir.join("r1_shop_mill.toml");
-        let _ = sess.call_tool_ok(
-            "machines_manage",
-            json!({ "action": "export", "id": "r1-shop-mill", "path": m_export_path.display().to_string() }),
-        )?;
-        Ok(McpProfilesLifecycleCapture {
-            machine_exported_exists: m_export_path.is_file(),
-            ..McpProfilesLifecycleCapture::default()
-        })
-    }
-
-    fn r1_delete_custom_machine_profile(
-        &mut self,
-    ) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let dir = self.seed_dir.clone().ok_or_else(|| {
-            StepError::MissingState("seeded custom machine config dir".to_string())
-        })?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
-        let _ = sess.call_tool_ok(
-            "machines_manage",
-            json!({ "action": "delete", "id": "r1-shop-mill" }),
-        )?;
-        let list = sess.call_tool_ok("machines_manage", json!({ "action": "list" }))?;
-        let machine_absent = list["machines"]
-            .as_array()
-            .is_some_and(|arr| arr.iter().all(|m| m["id"].as_str() != Some("r1-shop-mill")));
-        Ok(McpProfilesLifecycleCapture {
-            machine_absent,
-            ..McpProfilesLifecycleCapture::default()
-        })
-    }
-
-    fn r1_import_custom_machine_profile(
-        &mut self,
-    ) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let dir = self
-            .seed_dir
-            .clone()
-            .ok_or_else(|| StepError::MissingState("seeded exported machine dir".to_string()))?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
-        let m_export_path = dir.join("r1_shop_mill.toml");
-        let m_imp = sess.call_tool_ok(
-            "machines_manage",
-            json!({ "action": "import", "path": m_export_path.display().to_string(), "new_id": "r1-shop-mill-reimported" }),
-        )?;
-        let list = sess.call_tool_ok("machines_manage", json!({ "action": "list" }))?;
-        let listed = list["machines"].as_array().is_some_and(|arr| {
-            arr.iter()
-                .any(|m| m["id"].as_str() == Some("r1-shop-mill-reimported"))
-        });
-        let machine_listed =
-            m_imp["imported_machine_id"].as_str() == Some("r1-shop-mill-reimported") && listed;
-        Ok(McpProfilesLifecycleCapture {
-            machine_listed,
-            ..McpProfilesLifecycleCapture::default()
-        })
-    }
-
-    fn r1_seed_custom_post_profile(&mut self, export_and_delete: bool) -> Result<(), StepError> {
+        spec: &ProfileSpec,
+        export_and_delete: bool,
+    ) -> Result<(), StepError> {
         let dir = self.alloc_workspace("bdd_mcp_r1_pseed")?;
         let cfg_dir = dir.join("_cfg");
         std::fs::create_dir_all(&cfg_dir)
             .map_err(|e| StepError::Execution(format!("create MCP cfg_dir: {e}")))?;
         let mut sess = McpSession::start(None, Some(cfg_dir))?;
         let _ = sess.call_tool_ok(
-            "posts_manage",
-            json!({ "action": "clone", "id": "grbl", "new_id": "r1-custom-post", "name": "R1 Custom Post" }),
+            spec.tool,
+            json!({ "action": "clone", "id": spec.builtin_id, "new_id": spec.custom_id, "name": spec.custom_name }),
         )?;
         if export_and_delete {
-            let export_path = dir.join("r1_custom_post.toml");
+            let export_path = dir.join(spec.export_file);
             let _ = sess.call_tool_ok(
-                "posts_manage",
-                json!({ "action": "export", "id": "r1-custom-post", "path": export_path.display().to_string() }),
+                spec.tool,
+                json!({ "action": "export", "id": spec.custom_id, "path": export_path.display().to_string() }),
             )?;
             let _ = sess.call_tool_ok(
-                "posts_manage",
-                json!({ "action": "delete", "id": "r1-custom-post" }),
+                spec.tool,
+                json!({ "action": "delete", "id": spec.custom_id }),
             )?;
         }
         self.seed_dir = Some(dir);
         Ok(())
     }
 
-    fn r1_clone_custom_post_profile(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
+    fn r1_clone_profile(
+        &mut self,
+        spec: &ProfileSpec,
+    ) -> Result<McpProfilesLifecycleCapture, StepError> {
         let cfg_dir = self.alloc_config_dir("bdd_mcp_r1_pclone")?;
         let mut sess = McpSession::start(None, Some(cfg_dir))?;
         let _ = sess.call_tool_ok(
-            "posts_manage",
-            json!({ "action": "clone", "id": "grbl", "new_id": "r1-custom-post", "name": "R1 Custom Post" }),
+            spec.tool,
+            json!({ "action": "clone", "id": spec.builtin_id, "new_id": spec.custom_id, "name": spec.custom_name }),
         )?;
-        let list = sess.call_tool_ok("posts_manage", json!({ "action": "list" }))?;
-        let post_listed = list["posts"].as_array().is_some_and(|arr| {
-            arr.iter()
-                .any(|p| p["id"].as_str() == Some("r1-custom-post"))
-        });
-        Ok(McpProfilesLifecycleCapture {
-            post_listed,
-            ..McpProfilesLifecycleCapture::default()
-        })
+        let list = sess.call_tool_ok(spec.tool, json!({ "action": "list" }))?;
+        let listed = list[spec.list_key]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|x| x["id"].as_str() == Some(spec.custom_id)));
+        let mut cap = McpProfilesLifecycleCapture::default();
+        if spec.is_machine {
+            cap.machine_listed = listed;
+        } else {
+            cap.post_listed = listed;
+        }
+        Ok(cap)
     }
 
-    fn r1_edit_custom_post_profile(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let dir = self
-            .seed_dir
-            .clone()
-            .ok_or_else(|| StepError::MissingState("seeded custom post config dir".to_string()))?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
-        let p_edit = sess.call_tool_ok(
-            "posts_manage",
-            json!({
-                "action": "edit",
-                "id": "r1-custom-post",
-                "name": "R1 Custom Post Inch",
-                "extension": "tap",
-                "units": "in",
-                "coord_decimals": 4,
-            }),
-        )?;
-        let post_updated = p_edit["updated_post_id"].as_str() == Some("r1-custom-post");
-        Ok(McpProfilesLifecycleCapture {
-            post_updated,
-            ..McpProfilesLifecycleCapture::default()
-        })
+    fn r1_edit_profile(
+        &mut self,
+        spec: &ProfileSpec,
+    ) -> Result<McpProfilesLifecycleCapture, StepError> {
+        let (_dir, mut sess) =
+            self.open_seeded_config_session("seeded custom profile config dir")?;
+        let edit_args = if spec.is_machine {
+            json!({ "action": "edit", "id": spec.custom_id, "name": "R1 Shop Mill Tuned", "min_rpm": 2000.0, "max_rpm": 18000.0, "power_watts": 800.0, "travel_x_mm": 320.0, "travel_y_mm": 220.0, "travel_z_mm": 110.0 })
+        } else {
+            json!({ "action": "edit", "id": spec.custom_id, "name": "R1 Custom Post Inch", "extension": "tap", "units": "in", "coord_decimals": 4 })
+        };
+        let resp = sess.call_tool_ok(spec.tool, edit_args)?;
+        let updated = resp[spec.updated_key].as_str() == Some(spec.custom_id);
+        let mut cap = McpProfilesLifecycleCapture::default();
+        if spec.is_machine {
+            cap.machine_updated = updated;
+        } else {
+            cap.post_updated = updated;
+        }
+        Ok(cap)
     }
 
-    fn r1_export_custom_post_profile(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let dir = self
-            .seed_dir
-            .clone()
-            .ok_or_else(|| StepError::MissingState("seeded custom post config dir".to_string()))?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
-        let p_export_path = dir.join("r1_custom_post.toml");
+    fn r1_export_profile(
+        &mut self,
+        spec: &ProfileSpec,
+    ) -> Result<McpProfilesLifecycleCapture, StepError> {
+        let (dir, mut sess) =
+            self.open_seeded_config_session("seeded custom profile config dir")?;
+        let export_path = dir.join(spec.export_file);
         let _ = sess.call_tool_ok(
-            "posts_manage",
-            json!({ "action": "export", "id": "r1-custom-post", "path": p_export_path.display().to_string() }),
+            spec.tool,
+            json!({ "action": "export", "id": spec.custom_id, "path": export_path.display().to_string() }),
         )?;
-        Ok(McpProfilesLifecycleCapture {
-            post_exported_exists: p_export_path.is_file(),
-            ..McpProfilesLifecycleCapture::default()
-        })
+        let mut cap = McpProfilesLifecycleCapture::default();
+        if spec.is_machine {
+            cap.machine_exported_exists = export_path.is_file();
+        } else {
+            cap.post_exported_exists = export_path.is_file();
+        }
+        Ok(cap)
     }
 
-    fn r1_delete_custom_post_profile(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let dir = self
-            .seed_dir
-            .clone()
-            .ok_or_else(|| StepError::MissingState("seeded custom post config dir".to_string()))?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
+    fn r1_delete_profile(
+        &mut self,
+        spec: &ProfileSpec,
+    ) -> Result<McpProfilesLifecycleCapture, StepError> {
+        let (_dir, mut sess) =
+            self.open_seeded_config_session("seeded custom profile config dir")?;
         let _ = sess.call_tool_ok(
-            "posts_manage",
-            json!({ "action": "delete", "id": "r1-custom-post" }),
+            spec.tool,
+            json!({ "action": "delete", "id": spec.custom_id }),
         )?;
-        let list = sess.call_tool_ok("posts_manage", json!({ "action": "list" }))?;
-        let post_absent = list["posts"].as_array().is_some_and(|arr| {
-            arr.iter()
-                .all(|p| p["id"].as_str() != Some("r1-custom-post"))
-        });
-        Ok(McpProfilesLifecycleCapture {
-            post_absent,
-            ..McpProfilesLifecycleCapture::default()
-        })
+        let list = sess.call_tool_ok(spec.tool, json!({ "action": "list" }))?;
+        let absent = list[spec.list_key]
+            .as_array()
+            .is_some_and(|arr| arr.iter().all(|x| x["id"].as_str() != Some(spec.custom_id)));
+        let mut cap = McpProfilesLifecycleCapture::default();
+        if spec.is_machine {
+            cap.machine_absent = absent;
+        } else {
+            cap.post_absent = absent;
+        }
+        Ok(cap)
     }
 
-    fn r1_import_custom_post_profile(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let dir = self
-            .seed_dir
-            .clone()
-            .ok_or_else(|| StepError::MissingState("seeded exported post dir".to_string()))?;
-        let mut sess = McpSession::start(None, Some(dir.join("_cfg")))?;
-        let p_export_path = dir.join("r1_custom_post.toml");
-        let p_imp = sess.call_tool_ok(
-            "posts_manage",
-            json!({ "action": "import", "path": p_export_path.display().to_string() }),
-        )?;
-        let imported_id = p_imp["imported_post_id"].as_str().unwrap_or("");
-        let list = sess.call_tool_ok("posts_manage", json!({ "action": "list" }))?;
-        let listed = !imported_id.is_empty()
-            && list["posts"]
+    fn r1_import_profile(
+        &mut self,
+        spec: &ProfileSpec,
+    ) -> Result<McpProfilesLifecycleCapture, StepError> {
+        let (dir, mut sess) = self.open_seeded_config_session("seeded exported profile dir")?;
+        let export_path = dir.join(spec.export_file);
+        let args = match spec.reimport_new_id {
+            Some(new_id) => {
+                json!({ "action": "import", "path": export_path.display().to_string(), "new_id": new_id })
+            }
+            None => json!({ "action": "import", "path": export_path.display().to_string() }),
+        };
+        let imp = sess.call_tool_ok(spec.tool, args)?;
+        let imported_id = imp[spec.imported_key].as_str().unwrap_or("");
+        let list = sess.call_tool_ok(spec.tool, json!({ "action": "list" }))?;
+        let ok = !imported_id.is_empty()
+            && spec.reimport_new_id.is_none_or(|exp| imported_id == exp)
+            && list[spec.list_key]
                 .as_array()
-                .is_some_and(|arr| arr.iter().any(|p| p["id"].as_str() == Some(imported_id)));
-        Ok(McpProfilesLifecycleCapture {
-            post_listed: listed,
-            ..McpProfilesLifecycleCapture::default()
-        })
+                .is_some_and(|arr| arr.iter().any(|x| x["id"].as_str() == Some(imported_id)));
+        let mut cap = McpProfilesLifecycleCapture::default();
+        if spec.is_machine {
+            cap.machine_listed = ok;
+        } else {
+            cap.post_listed = ok;
+        }
+        Ok(cap)
     }
 
-    fn r1_reject_builtin_machine_edit(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let cfg_dir = self.alloc_config_dir("bdd_mcp_r1_ro_m")?;
+    fn r1_reject_builtin_profile(
+        &mut self,
+        spec: &ProfileSpec,
+    ) -> Result<McpProfilesLifecycleCapture, StepError> {
+        let cfg_dir = self.alloc_config_dir("bdd_mcp_r1_ro_prof")?;
         let mut sess = McpSession::start(None, Some(cfg_dir))?;
-        let (builtin_m_err, _) = sess.call_tool(
-            "machines_manage",
-            json!({ "action": "edit", "id": "carvera-air", "name": "Illegal Edit" }),
+        let (is_err, _) = sess.call_tool(
+            spec.tool,
+            json!({ "action": "edit", "id": spec.builtin_id, "name": "Illegal Edit" }),
         )?;
-        Ok(McpProfilesLifecycleCapture {
-            builtin_machine_edit_rejected: builtin_m_err,
-            ..McpProfilesLifecycleCapture::default()
-        })
-    }
-
-    fn r1_reject_builtin_post_edit(&mut self) -> Result<McpProfilesLifecycleCapture, StepError> {
-        let cfg_dir = self.alloc_config_dir("bdd_mcp_r1_ro_p")?;
-        let mut sess = McpSession::start(None, Some(cfg_dir))?;
-        let (builtin_p_err, _) = sess.call_tool(
-            "posts_manage",
-            json!({ "action": "edit", "id": "grbl", "name": "Illegal Post Edit" }),
-        )?;
-        Ok(McpProfilesLifecycleCapture {
-            builtin_post_edit_rejected: builtin_p_err,
-            ..McpProfilesLifecycleCapture::default()
-        })
+        let mut cap = McpProfilesLifecycleCapture::default();
+        if spec.is_machine {
+            cap.builtin_machine_edit_rejected = is_err;
+        } else {
+            cap.builtin_post_edit_rejected = is_err;
+        }
+        Ok(cap)
     }
 
     // ── External G-Code Backplot ─────────────────────────────────────────────────────────────────
@@ -1125,9 +793,8 @@ impl McpDriver {
         model_bytes: Option<(&str, &[u8])>,
         stock_kind: McpBackplotStockKind,
     ) -> Result<McpBackplotStockCapture, StepError> {
-        let (dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_backplot", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
+        let (dir, _proj_path, mut sess) =
+            self.open_edge_session("bdd_mcp_r1_backplot", project, model_bytes)?;
 
         let (gcode, tools_val, stock_val, stl_name, rep_name) = backplot_case_inputs(stock_kind);
         let stl_path = dir.join(stl_name);
@@ -1171,15 +838,11 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpEdgeWorkflowOutcome, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_bad_bp", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
+        let (_dir, _proj_path, mut sess) =
+            self.open_edge_session("bdd_mcp_r1_bad_bp", project, model_bytes)?;
         let (rejected, payload) = sess.call_tool(
             "verify_gcode",
-            json!({
-                "gcode_text": "G90 G21\nG0 X0 Y0 Z10\nM30\n",
-                "stock": { "mode": "pyramid" }
-            }),
+            json!({ "gcode_text": "G90 G21\nG0 X0 Y0 Z10\nM30\n", "stock": { "mode": "pyramid" } }),
         )?;
         Ok(McpEdgeWorkflowOutcome::RejectionObserved {
             rejected,
@@ -1194,10 +857,8 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpExtendedSimProbesCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_sim_rays", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (_dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_sim_rays", project, model_bytes)?;
         let rays = json!([
             { "origin": [0.0, 0.0, 20.0], "dir": [0.0, 0.0, -1.0] },
             { "origin": [-40.0, 0.0, -2.0], "dir": [1.0, 0.0, 0.0] }
@@ -1205,15 +866,7 @@ impl McpDriver {
 
         let td_sim = sess.call_tool_ok(
             "simulate",
-            json!({
-                "setup": setup_id,
-                "engine": "tri-dexel",
-                "backend": "cpu",
-                "resolution": "standard",
-                "tolerance_mm": 0.08,
-                "probe_rays": rays,
-                "smooth_preview": true,
-            }),
+            json!({ "setup": setup_id, "engine": "tri-dexel", "backend": "cpu", "resolution": "standard", "tolerance_mm": 0.08, "probe_rays": rays, "smooth_preview": true }),
         )?;
         let s0 = &td_sim["setups"][0];
         let tridexel_ray_probe_non_empty = s0["ray_probes"].as_array().is_some_and(|arr| {
@@ -1226,13 +879,7 @@ impl McpDriver {
 
         let hf_sim = sess.call_tool_ok(
             "simulate",
-            json!({
-                "setup": setup_id,
-                "engine": "heightmap",
-                "backend": "cpu",
-                "resolution": "standard",
-                "probe_rays": [{ "origin": [0.0, 0.0, 20.0], "dir": [0.0, 0.0, -1.0] }],
-            }),
+            json!({ "setup": setup_id, "engine": "heightmap", "backend": "cpu", "resolution": "standard", "probe_rays": [{ "origin": [0.0, 0.0, 20.0], "dir": [0.0, 0.0, -1.0] }] }),
         )?;
         let hf0 = &hf_sim["setups"][0];
         let heightmap_ray_probe_non_empty = hf0["ray_probes"].as_array().is_some_and(|arr| {
@@ -1244,7 +891,7 @@ impl McpDriver {
             tridexel_ray_probe_non_empty,
             heightmap_ray_probe_non_empty,
             smooth_preview_reported,
-            ..McpExtendedSimProbesCapture::default()
+            ..Default::default()
         })
     }
 
@@ -1253,20 +900,12 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpExtendedSimProbesCapture, StepError> {
-        let (_dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_sim_tabs", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (_dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_sim_tabs", project, model_bytes)?;
 
         let hf_sim = sess.call_tool_ok(
             "simulate",
-            json!({
-                "setup": setup_id,
-                "engine": "heightmap",
-                "backend": "cpu",
-                "resolution": "standard",
-                "verify_tabs": true,
-            }),
+            json!({ "setup": setup_id, "engine": "heightmap", "backend": "cpu", "resolution": "standard", "verify_tabs": true }),
         )?;
         let hf0 = &hf_sim["setups"][0];
         let verified_tab_count =
@@ -1276,7 +915,7 @@ impl McpDriver {
         Ok(McpExtendedSimProbesCapture {
             verified_tab_count,
             tabs_passed,
-            ..McpExtendedSimProbesCapture::default()
+            ..Default::default()
         })
     }
 
@@ -1285,24 +924,14 @@ impl McpDriver {
         project: &ProjectDocument,
         model_bytes: Option<(&str, &[u8])>,
     ) -> Result<McpExtendedSimProbesCapture, StepError> {
-        let (dir, cfg_dir, proj_path) =
-            self.prepare_r1_workspace("bdd_mcp_r1_sim_stl", project, model_bytes)?;
-        let mut sess = McpSession::start(Some(proj_path), Some(cfg_dir))?;
-        let setup_id = Self::first_setup_id(&mut sess)?;
+        let (dir, mut sess, setup_id) =
+            self.open_edge_setup_session("bdd_mcp_r1_sim_stl", project, model_bytes)?;
 
         let stl_path = dir.join("sim_final_stock.stl");
         let rep_path = dir.join("sim_report.json");
         let td_sim = sess.call_tool_ok(
             "simulate",
-            json!({
-                "setup": setup_id,
-                "engine": "tri-dexel",
-                "backend": "cpu",
-                "resolution": "standard",
-                "tolerance_mm": 0.08,
-                "export_stock_stl": stl_path.display().to_string(),
-                "report_path": rep_path.display().to_string(),
-            }),
+            json!({ "setup": setup_id, "engine": "tri-dexel", "backend": "cpu", "resolution": "standard", "tolerance_mm": 0.08, "export_stock_stl": stl_path.display().to_string(), "report_path": rep_path.display().to_string() }),
         )?;
         let s0 = &td_sim["setups"][0];
         let exported_stl_triangles =
@@ -1312,7 +941,7 @@ impl McpDriver {
             exported_stl_triangles,
             exported_stl_exists: stl_path.is_file(),
             report_file_exists: rep_path.is_file(),
-            ..McpExtendedSimProbesCapture::default()
+            ..Default::default()
         })
     }
 }
@@ -1325,12 +954,7 @@ fn place_fixture_plate_with_hardware(
 ) -> Result<Value, StepError> {
     let plate = sess.call_tool_ok(
         "workholding_add",
-        json!({
-            "setup": setup_id,
-            "kind": "plate",
-            "name": "Shop Modular Plate",
-            "plate_preset": "smw_metric",
-        }),
+        json!({ "setup": setup_id, "kind": "plate", "name": "Shop Modular Plate", "plate_preset": "smw_metric" }),
     )?;
     let plate_id = plate["fixture_id"]
         .as_str()
@@ -1338,43 +962,16 @@ fn place_fixture_plate_with_hardware(
         .to_string();
     let pin_res = sess.call_tool_ok(
         "workholding_add",
-        json!({
-            "setup": setup_id,
-            "kind": "pin",
-            "fixture_id": plate_id,
-            "name": "Datum Pin A",
-            "grid": [1, 0],
-            "protrusion_mm": 6.0,
-            "is_reference_datum": true,
-            "snap_to_nearest_valid": true,
-        }),
+        json!({ "setup": setup_id, "kind": "pin", "fixture_id": plate_id, "name": "Datum Pin A", "grid": [1, 0], "protrusion_mm": 6.0, "is_reference_datum": true, "snap_to_nearest_valid": true }),
     )?;
     let pin_id = pin_res["pin_id"].as_str().unwrap_or("").to_string();
     let _ = sess.call_tool_ok(
         "setup_set_wcs",
-        json!({
-            "setup": setup_id,
-            "origin_mode": "fixture_pin",
-            "fixture_id": plate_id,
-            "pin_id": pin_id,
-            "z_datum": "plate_top",
-        }),
+        json!({ "setup": setup_id, "origin_mode": "fixture_pin", "fixture_id": plate_id, "pin_id": pin_id, "z_datum": "plate_top" }),
     )?;
     sess.call_tool_ok(
         "workholding_add",
-        json!({
-            "setup": setup_id,
-            "kind": "plate_clamp",
-            "fixture_id": plate_id,
-            "name": "Strap Clamp",
-            "grid": [-2, 0],
-            "yaw_deg": 0.0,
-            "strap_mm": [38.0, 14.0, 8.0],
-            "nose_overhang_mm": 8.0,
-            "z_ref": "stock_top",
-            "z_offset_mm": 0.0,
-            "snap_to_nearest_valid": true,
-        }),
+        json!({ "setup": setup_id, "kind": "plate_clamp", "fixture_id": plate_id, "name": "Strap Clamp", "grid": [-2, 0], "yaw_deg": 0.0, "strap_mm": [38.0, 14.0, 8.0], "nose_overhang_mm": 8.0, "z_ref": "stock_top", "z_offset_mm": 0.0, "snap_to_nearest_valid": true }),
     )
 }
 
@@ -1385,41 +982,20 @@ fn place_four_jaw_rotary_chuck(sess: &mut McpSession, setup_id: &str) -> Result<
     )?;
     let _ = sess.call_tool_ok(
         "setup_set_stock",
-        json!({
-            "setup": setup_id,
-            "mode": "cylinder",
-            "axis": "x",
-            "diameter_mm": 50.0,
-            "length_mm": 90.0
-        }),
+        json!({ "setup": setup_id, "mode": "cylinder", "axis": "x", "diameter_mm": 50.0, "length_mm": 90.0 }),
     )?;
     sess.call_tool_ok(
         "workholding_add",
-        json!({
-            "setup": setup_id,
-            "kind": "rotary",
-            "name": "4-Jaw Rotary Module",
-            "rotary_preset": "makera_z1",
-            "chuck_kind": "four_jaw",
-            "jaw_orientation": "reverse",
-            "include_tailstock": true,
-        }),
+        json!({ "setup": setup_id, "kind": "rotary", "name": "4-Jaw Rotary Module", "rotary_preset": "makera_z1", "chuck_kind": "four_jaw", "jaw_orientation": "reverse", "include_tailstock": true }),
     )
 }
 
 fn standard_fixture_args(setup_id: &str, kind: WorkholdingFixturePreset) -> Value {
     match kind {
         WorkholdingFixturePreset::LowProfileVise
-        | WorkholdingFixturePreset::LowProfileViseStepJaws => json!({
-            "setup": setup_id,
-            "kind": "vise",
-            "name": "Inception Vise",
-            "vise_preset": "inception_low_profile",
-            "jaw_mode": "step_smooth_3mm",
-            "clamp_axis": "x",
-            "include_vise_body": true,
-            "margin_mm": 2.5,
-        }),
+        | WorkholdingFixturePreset::LowProfileViseStepJaws => {
+            json!({ "setup": setup_id, "kind": "vise", "name": "Inception Vise", "vise_preset": "inception_low_profile", "jaw_mode": "step_smooth_3mm", "clamp_axis": "x", "include_vise_body": true, "margin_mm": 2.5 })
+        }
         WorkholdingFixturePreset::VBlockPair
         | WorkholdingFixturePreset::VBlockWithOverheadClamp => json!({
             "setup": setup_id,
@@ -1458,37 +1034,17 @@ fn standard_fixture_args(setup_id: &str, kind: WorkholdingFixturePreset) -> Valu
         WorkholdingFixturePreset::SetupBlocks123
         | WorkholdingFixturePreset::DefaultMetricFixturePlate
         | WorkholdingFixturePreset::FixturePlateWithPinsAndClamps
-        | WorkholdingFixturePreset::RotaryModuleWithChuckAndTailstock => json!({
-            "setup": setup_id,
-            "kind": "block_123",
-            "name": "Metric 25-50-75 Risers",
-            "standard": "metric_255075",
-            "orientation": "on_edge_2_up",
-            "layout": "riser_pair",
-            "x_mm": 0.0,
-            "y_mm": 0.0,
-            "yaw_deg": 15.0,
-            "pair_spacing_mm": 50.0,
-            "z_ref": "wcs_origin",
-            "z_offset_mm": -10.0,
-        }),
+        | WorkholdingFixturePreset::RotaryModuleWithChuckAndTailstock => {
+            json!({ "setup": setup_id, "kind": "block_123", "name": "Metric 25-50-75 Risers", "standard": "metric_255075", "orientation": "on_edge_2_up", "layout": "riser_pair", "x_mm": 0.0, "y_mm": 0.0, "yaw_deg": 15.0, "pair_spacing_mm": 50.0, "z_ref": "wcs_origin", "z_offset_mm": -10.0 })
+        }
     }
 }
 
 fn wizard_args(setup_id: &str, wizard: WorkholdingWizardKind, stl_dir: &Path) -> Value {
     match wizard {
-        WorkholdingWizardKind::FlipJig => json!({
-            "wizard": "flip_jig",
-            "setup": setup_id,
-            "flip_axis": "y",
-            "pin_diameter_mm": 6.0,
-            "pin_count": 4,
-            "pin_fit_clearance_mm": 0.05,
-            "poka_yoke_offset_mm": 4.0,
-            "edge_margin_mm": 8.0,
-            "pin_depth_mm": 6.0,
-            "include_spoilboard_setup": true,
-        }),
+        WorkholdingWizardKind::FlipJig => {
+            json!({ "wizard": "flip_jig", "setup": setup_id, "flip_axis": "y", "pin_diameter_mm": 6.0, "pin_count": 4, "pin_fit_clearance_mm": 0.05, "poka_yoke_offset_mm": 4.0, "edge_margin_mm": 8.0, "pin_depth_mm": 6.0, "include_spoilboard_setup": true })
+        }
         WorkholdingWizardKind::FixturePlate => json!({
             "wizard": "plate_flip_wizard",
             "setup": setup_id,
@@ -1528,102 +1084,35 @@ fn parametric_sketch_primitive_specs(sk_id: &str) -> Vec<(&'static str, Value)> 
     vec![
         (
             "rectangle",
-            json!({
-                "action": "add_rect",
-                "sketch": sk_id,
-                "anchor": "front_left",
-                "x": -20.0,
-                "y": -12.0,
-                "width": 40.0,
-                "height": 24.0,
-                "corner_radius": 2.0,
-            }),
+            json!({ "action": "add_rect", "sketch": sk_id, "anchor": "front_left", "x": -20.0, "y": -12.0, "width": 40.0, "height": 24.0, "corner_radius": 2.0 }),
         ),
         (
             "circle",
-            json!({
-                "action": "add_circle",
-                "sketch": sk_id,
-                "x": 0.0,
-                "y": 0.0,
-                "diameter": 10.0,
-            }),
+            json!({ "action": "add_circle", "sketch": sk_id, "x": 0.0, "y": 0.0, "diameter": 10.0 }),
         ),
         (
             "slot",
-            json!({
-                "action": "add_slot",
-                "sketch": sk_id,
-                "x": 0.0,
-                "y": 18.0,
-                "length": 20.0,
-                "width": 6.0,
-            }),
+            json!({ "action": "add_slot", "sketch": sk_id, "x": 0.0, "y": 18.0, "length": 20.0, "width": 6.0 }),
         ),
         (
             "polygon",
-            json!({
-                "action": "add_polygon",
-                "sketch": sk_id,
-                "x": 25.0,
-                "y": 0.0,
-                "sides": 6,
-                "diameter": 14.0,
-                "corner_radius": 1.0,
-            }),
+            json!({ "action": "add_polygon", "sketch": sk_id, "x": 25.0, "y": 0.0, "sides": 6, "diameter": 14.0, "corner_radius": 1.0 }),
         ),
         (
             "polyline",
-            json!({
-                "action": "add_polyline",
-                "sketch": sk_id,
-                "points": [[-30.0, -5.0], [-25.0, 5.0], [-20.0, -5.0]],
-                "closed": true,
-            }),
+            json!({ "action": "add_polyline", "sketch": sk_id, "points": [[-30.0, -5.0], [-25.0, 5.0], [-20.0, -5.0]], "closed": true }),
         ),
         (
             "linear_grid",
-            json!({
-                "action": "add_linear_grid",
-                "sketch": sk_id,
-                "x": -10.0,
-                "y": -20.0,
-                "count_x": 2,
-                "count_y": 2,
-                "spacing_x": 10.0,
-                "spacing_y": 8.0,
-                "hole_diameter": 4.0,
-            }),
+            json!({ "action": "add_linear_grid", "sketch": sk_id, "x": -10.0, "y": -20.0, "count_x": 2, "count_y": 2, "spacing_x": 10.0, "spacing_y": 8.0, "hole_diameter": 4.0 }),
         ),
         (
             "bolt_circle",
-            json!({
-                "action": "add_bolt_circle",
-                "sketch": sk_id,
-                "x": 0.0,
-                "y": 0.0,
-                "bcd": 30.0,
-                "hole_diameter": 4.5,
-                "count": 4,
-                "start_angle_deg": 45.0,
-            }),
+            json!({ "action": "add_bolt_circle", "sketch": sk_id, "x": 0.0, "y": 0.0, "bcd": 30.0, "hole_diameter": 4.5, "count": 4, "start_angle_deg": 45.0 }),
         ),
         (
             "text",
-            json!({
-                "action": "add_text",
-                "sketch": sk_id,
-                "text": "OP1",
-                "height": 6.0,
-                "font": "hershey_simplex",
-                "h_align": "center",
-                "v_align": "middle",
-                "x": 0.0,
-                "y": -18.0,
-                "rotation_deg": 0.0,
-                "letter_spacing": 0.5,
-                "mirror_x": false,
-            }),
+            json!({ "action": "add_text", "sketch": sk_id, "text": "OP1", "height": 6.0, "font": "hershey_simplex", "h_align": "center", "v_align": "middle", "x": 0.0, "y": -18.0, "rotation_deg": 0.0, "letter_spacing": 0.5, "mirror_x": false }),
         ),
     ]
 }
@@ -1642,15 +1131,7 @@ fn add_specialty_project_cutters(
     ] {
         let added = sess.call_tool_ok(
             "tools_manage",
-            json!({
-                "action": "add",
-                "scope": "project",
-                "cutter_type": kind,
-                "diameter_mm": dia,
-                "corner_radius_mm": 0.5,
-                "included_angle_deg": 90.0,
-                "flutes": 3,
-            }),
+            json!({ "action": "add", "scope": "project", "cutter_type": kind, "diameter_mm": dia, "corner_radius_mm": 0.5, "included_angle_deg": 90.0, "flutes": 3 }),
         )?;
         let tid = added["added_tool_id"].as_str().unwrap_or("").to_string();
         if !tid.is_empty() {
@@ -1664,13 +1145,7 @@ fn add_specialty_project_cutters(
 fn add_and_inspect_global_cutter(sess: &mut McpSession) -> Result<bool, StepError> {
     let g_add = sess.call_tool_ok(
         "tools_manage",
-        json!({
-            "action": "add",
-            "scope": "global",
-            "cutter_type": "ball",
-            "name": "Global Ball 4mm",
-            "diameter_mm": 4.0,
-        }),
+        json!({ "action": "add", "scope": "global", "cutter_type": "ball", "name": "Global Ball 4mm", "diameter_mm": 4.0 }),
     )?;
     let g_tid = g_add["added_tool_id"].as_str().unwrap_or("").to_string();
     let g_insp = sess.call_tool_ok(
@@ -1724,11 +1199,7 @@ M30
         ),
         McpBackplotStockKind::CenteredBox => (
             GCODE_MULTI,
-            json!({
-                "T1": { "type": "bull", "diameter_mm": 6.0, "corner_radius_mm": 0.5, "flute_length_mm": 18.0 },
-                "T2": { "type": "chamfer", "diameter_mm": 8.0, "flute_length_mm": 10.0 },
-                "T3": { "type": "drill", "diameter_mm": 5.0, "flute_length_mm": 24.0 }
-            }),
+            json!({ "T1": { "type": "bull", "diameter_mm": 6.0, "corner_radius_mm": 0.5, "flute_length_mm": 18.0 }, "T2": { "type": "chamfer", "diameter_mm": 8.0, "flute_length_mm": 10.0 }, "T3": { "type": "drill", "diameter_mm": 5.0, "flute_length_mm": 24.0 } }),
             json!({ "mode": "box_centered", "size_mm": [50.0, 40.0, 12.0], "z_top_mm": 0.0 }),
             "backplot_centered.stl",
             "backplot_centered_report.json",

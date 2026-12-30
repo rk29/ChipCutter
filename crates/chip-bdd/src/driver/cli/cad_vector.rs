@@ -108,14 +108,8 @@ impl CliDriver {
         let v2_proj_arg = proj_v2_path.to_string_lossy();
 
         // 1. Always execute strict `chipcutter reload-step` (without `--allow-needs-repick`) first.
-        let strict_out = run_cli(&[
-            "reload-step",
-            &v1_arg,
-            "--step",
-            &v2_step_arg,
-            "-o",
-            &v2_proj_arg,
-        ]);
+        let strict_out =
+            run_cli(&cli_args!("reload-step" v1_arg "--step" v2_step_arg "-o" v2_proj_arg));
 
         let effective_stdout = if expect_needs_repick {
             if strict_out.success() {
@@ -126,15 +120,7 @@ impl CliDriver {
             }
             // 2. Re-run with `--allow-needs-repick` and verify exit 0 + `[REPICK! ]` output.
             run_cli_ok(
-                &[
-                    "reload-step",
-                    &v1_arg,
-                    "--step",
-                    &v2_step_arg,
-                    "-o",
-                    &v2_proj_arg,
-                    "--allow-needs-repick",
-                ],
+                &cli_args!("reload-step" v1_arg "--step" v2_step_arg "-o" v2_proj_arg "--allow-needs-repick"),
                 "reload-step --allow-needs-repick",
             )?
             .stdout
@@ -236,14 +222,8 @@ impl CliDriver {
         let proj_arg = proj_path.to_string_lossy();
         let unit_arg = mesh_unit_cli_arg(unit_override);
 
-        let imp_out = run_cli(&[
-            "import-mesh",
-            &mesh_arg,
-            "-o",
-            &proj_arg,
-            "--mesh-units",
-            unit_arg,
-        ]);
+        let imp_out =
+            run_cli(&cli_args!("import-mesh" mesh_arg "-o" proj_arg "--mesh-units" unit_arg));
 
         if !imp_out.success() {
             let msg = cli_error_text(&imp_out);
@@ -431,16 +411,9 @@ impl CliDriver {
         let units_arg = vector_units_cli_arg(units);
         let tol_arg = join_tol_mm.to_string();
 
-        let imp_out = run_cli(&[
-            "import-2d",
-            &dxf_arg,
-            "-o",
-            &proj_arg,
-            "--units",
-            units_arg,
-            "--join-tol",
-            &tol_arg,
-        ]);
+        let imp_out = run_cli(
+            &cli_args!("import-2d" dxf_arg "-o" proj_arg "--units" units_arg "--join-tol" tol_arg),
+        );
         if !imp_out.success() {
             return Ok(Err(cli_error_text(&imp_out)));
         }
@@ -484,14 +457,7 @@ impl CliDriver {
         let proj_arg = proj_path.to_string_lossy();
         let dpi_arg = dpi.to_string();
 
-        let imp_out = run_cli(&[
-            "import-2d",
-            &svg_arg,
-            "-o",
-            &proj_arg,
-            "--svg-dpi",
-            &dpi_arg,
-        ]);
+        let imp_out = run_cli(&cli_args!("import-2d" svg_arg "-o" proj_arg "--svg-dpi" dpi_arg));
         if !imp_out.success() {
             return Ok(Err(cli_error_text(&imp_out)));
         }

@@ -138,8 +138,7 @@ impl CliDriver {
             shank_diameter_mm,
             overall_length_mm,
         );
-        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let out = run_cli_ok(&refs, "tools add --type tapered-ball")?;
+        let out = run_cli_ok(&owned, "tools add --type tapered-ball")?;
         let resp: CliToolAddResp = parse_cli_json(&out, "tools add --type tapered-ball --json")?;
         *project = ProjectDocument::load_from_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
@@ -167,8 +166,7 @@ impl CliDriver {
             shank_diameter_mm,
             overall_length_mm,
         );
-        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let out = run_cli(&refs);
+        let out = run_cli(&owned);
         let reloaded = ProjectDocument::load_from_path(&proj_path)
             .map_err(|e| StepError::Execution(format!("reload CLI project: {e}")))?;
         Ok(TaperedCuttersOutcome::ToolRejected(P49ToolRejectOutcome {
@@ -185,16 +183,7 @@ impl CliDriver {
         let cfg_dir = self.workspaces.alloc_dir("bdd_cli_p49_pref")?;
         let cfg_arg = cfg_dir.to_string_lossy().to_string();
         let list_out = run_cli_ok(
-            &[
-                "tools",
-                "list",
-                "--machine",
-                machine_id,
-                "--preferred-only",
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
+            &cli_args!("tools" "list" "--machine" machine_id "--preferred-only" "--config-dir" cfg_arg "--json"),
             "tools list --preferred-only",
         )?;
         let list: CliToolListResp =

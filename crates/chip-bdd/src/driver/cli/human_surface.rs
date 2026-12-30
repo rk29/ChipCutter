@@ -25,13 +25,12 @@ impl CliDriver {
         model_bytes: Option<(&str, &[u8])>,
         extra_model_files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<CliHumanOutputRecord, StepError> {
-        let (dir, proj_path) = self.write_project_and_models(
+        let (dir, _proj_path, proj_arg) = self.stage_project(
             "bdd_cli_human_inspect",
             project,
             model_bytes,
-            Some(extra_model_files),
+            extra_model_files,
         )?;
-        let proj_arg = proj_path.to_string_lossy().into_owned();
 
         let step_rel = project
             .primary_part_model()
@@ -128,13 +127,12 @@ impl CliDriver {
         extra_model_files: &BTreeMap<String, Vec<u8>>,
         gcode_text: Option<&str>,
     ) -> Result<CliHumanOutputRecord, StepError> {
-        let (dir, proj_path) = self.write_project_and_models(
+        let (dir, _proj_path, proj_arg) = self.stage_project(
             "bdd_cli_human_pipeline",
             project,
             model_bytes,
-            Some(extra_model_files),
+            extra_model_files,
         )?;
-        let proj_arg = proj_path.to_string_lossy().into_owned();
 
         let (label, out) = match cmd {
             CliHumanPipelineCmd::Generate => (
@@ -269,30 +267,16 @@ impl CliDriver {
         extra_model_files: &BTreeMap<String, Vec<u8>>,
         fixture_path: &Path,
     ) -> Result<CliCustomFixtureLifecycleCapture, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
+        let (_dir, proj_path, proj_arg) = self.stage_project(
             "bdd_cli_custom_fixture_add",
             project,
             model_bytes,
-            Some(extra_model_files),
+            extra_model_files,
         )?;
-        let proj_arg = proj_path.to_string_lossy().into_owned();
         let fix_arg = fixture_path.to_string_lossy().into_owned();
 
         let add_out = run_cli_ok(
-            &[
-                "workholding",
-                "add-model",
-                &proj_arg,
-                &fix_arg,
-                "--setup",
-                "0",
-                "--name",
-                "Custom Fixture Mesh",
-                "--offset",
-                "0,0,-8",
-                "--clearance",
-                "1.5",
-            ],
+            &cli_args!("workholding" "add-model" proj_arg fix_arg "--setup" "0" "--name" "Custom Fixture Mesh" "--offset" "0,0,-8" "--clearance" "1.5"),
             "workholding add-model (human)",
         )?;
         let after_add = reload_project(&proj_path, "after CLI workholding add-model")?;
@@ -337,25 +321,16 @@ impl CliDriver {
         extra_model_files: &BTreeMap<String, Vec<u8>>,
         capture: &mut CliCustomFixtureLifecycleCapture,
     ) -> Result<(), StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
+        let (_dir, proj_path, proj_arg) = self.stage_project(
             "bdd_cli_custom_fixture_rm",
             project,
             model_bytes,
-            Some(extra_model_files),
+            extra_model_files,
         )?;
-        let proj_arg = proj_path.to_string_lossy().into_owned();
         let fix_id = capture.added_fixture_id.clone();
 
         let rm_out = run_cli_ok(
-            &[
-                "workholding",
-                "remove",
-                &proj_arg,
-                "--setup",
-                "0",
-                "--id",
-                &fix_id,
-            ],
+            &cli_args!("workholding" "remove" proj_arg "--setup" "0" "--id" fix_id),
             "workholding remove (human)",
         )?;
         let after_rm = reload_project(&proj_path, "after CLI workholding remove")?;
@@ -475,14 +450,7 @@ fn run_human_catalog_samples(dir: &Path) -> Result<CliHumanOutputRecord, StepErr
     let sample_arg = sample_out_path.to_string_lossy().into_owned();
     let sample_proj_arg = sample_proj_path.to_string_lossy().into_owned();
     let gen_out = run_cli_ok(
-        &[
-            "generate-sample-step",
-            &sample_arg,
-            "--tutorial",
-            "01-facing",
-            "--project-out",
-            &sample_proj_arg,
-        ],
+        &cli_args!("generate-sample-step" sample_arg "--tutorial" "01-facing" "--project-out" sample_proj_arg),
         "generate-sample-step --tutorial 01-facing",
     )?;
     Ok(CliHumanOutputRecord {

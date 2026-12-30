@@ -14,7 +14,7 @@ use chip_project::{
     SelectionEditMode, SelectionTarget, analyze_project_machinability,
 };
 
-use super::InProcessDriver;
+use super::{InProcessDriver, SessionSlot};
 use crate::{
     builders::tools::first_builtin_drill,
     driver::cam_config_commands_types::{
@@ -35,17 +35,11 @@ use crate::{
 
 impl InProcessDriver {
     fn open_p55_session(&mut self, project: &ProjectDocument) -> ProjectSession {
-        if let Some(existing) = self.p55_session.take()
-            && existing.doc() == project
-        {
-            return existing;
-        }
-        ProjectSession::new(project.clone())
+        self.open_slot_session(SessionSlot::P55, project)
     }
 
     fn finish_p55_session(&mut self, project: &mut ProjectDocument, session: ProjectSession) {
-        *project = session.doc().clone();
-        self.p55_session = Some(session);
+        self.finish_slot_session(SessionSlot::P55, project, session);
     }
 
     fn exec_p55_cmd(
@@ -54,12 +48,7 @@ impl InProcessDriver {
         label: &str,
         cmd: ProjectCommand,
     ) -> Result<CommandOutcome, StepError> {
-        let mut session = self.open_p55_session(project);
-        let out = session
-            .execute(cmd)
-            .map_err(|e| StepError::Execution(format!("{label} failed: {e}")))?;
-        self.finish_p55_session(project, session);
-        Ok(out)
+        self.exec_session_cmd(SessionSlot::P55, project, label, cmd)
     }
 
     pub(super) fn p55_execute_impl(
@@ -68,21 +57,9 @@ impl InProcessDriver {
         req: CamConfigCommandRequest,
     ) -> Result<CamConfigCommandOutcome, StepError> {
         match req {
-            CamConfigCommandRequest::Undo => {
-                let mut session = self
-                    .p55_session
-                    .take()
-                    .ok_or_else(|| StepError::MissingState("p55_session for Undo".to_string()))?;
-                let label = session.undo();
-                if label.is_none() {
-                    self.p55_session = Some(session);
-                    return Err(StepError::Assertion(
-                        "InProcess ProjectSession::undo() returned None".to_string(),
-                    ));
-                }
-                self.finish_p55_session(project, session);
-                Ok(CamConfigCommandOutcome::Undone { label })
-            }
+            CamConfigCommandRequest::Undo => Ok(CamConfigCommandOutcome::Undone {
+                label: self.undo_slot_session(SessionSlot::P55, project, "p55_session")?,
+            }),
             CamConfigCommandRequest::ConfigureRelativeCylindricalStock {
                 setup_idx,
                 radial_allowance_mm,

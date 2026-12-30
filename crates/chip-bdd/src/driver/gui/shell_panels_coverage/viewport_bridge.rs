@@ -44,7 +44,7 @@ use crate::{
 };
 
 use super::{
-    GuiWorkerPermit, HEADLESS_GUI_TIMEOUT, WORKSPACE_SCREEN, make_temp_dir, pump_checked_frame,
+    GuiWorkerPermit, HEADLESS_GUI_TIMEOUT, make_temp_dir, pump_checked_frame, pump_pane_checked,
 };
 
 const OFFSCREEN_W: u32 = 320;
@@ -206,10 +206,7 @@ pub(super) fn run_m8_viewport_gpu_heightfield_cutters_measure(
     ];
     for meas in measurements {
         app.set_measure_result_headless(Some(t_a.clone()), Some(t_b.clone()), Some(meas));
-        let (_, m_texts, v_m) =
-            pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-                app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
-            });
+        let (_, m_texts, v_m) = pump_pane_checked(app, ctx, WorkspacePane::Viewport3D, &mut ft);
         cap.exotic_glyph_violations.extend(v_m);
         if m_texts
             .iter()
@@ -456,12 +453,7 @@ pub(super) fn run_m8_bridge_focus_and_jobs(
             ctx,
             addr,
             sid,
-            &json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "tools/call",
-                "params": { "name": name, "arguments": args }
-            }),
+            &json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": args } }),
         )
     };
 
@@ -508,13 +500,7 @@ pub(super) fn run_m8_bridge_focus_and_jobs(
         app,
         101,
         "simulate",
-        json!({
-            "engine": "heightmap",
-            "resolution": "standard",
-            "surface_finish": true,
-            "export_stock_stl": stl_path.to_string_lossy(),
-            "report_path": rep_path.to_string_lossy(),
-        }),
+        json!({ "engine": "heightmap", "resolution": "standard", "surface_finish": true, "export_stock_stl": stl_path.to_string_lossy(), "report_path": rep_path.to_string_lossy() }),
     )?;
     cap.bridge_simulate_ok = tool_succeeded(&sim_resp) && stl_path.exists() && rep_path.exists();
 
@@ -523,20 +509,13 @@ pub(super) fn run_m8_bridge_focus_and_jobs(
         app,
         102,
         "simulate",
-        json!({
-            "all_setups": true,
-            "engine": "heightmap",
-            "resolution": "standard",
-        }),
+        json!({ "all_setups": true, "engine": "heightmap", "resolution": "standard" }),
     )?;
     let post_resp = call_tool(
         app,
         103,
         "build_gcode",
-        json!({
-            "output_dir": out_dir.to_string_lossy(),
-            "allow_warnings": true,
-        }),
+        json!({ "output_dir": out_dir.to_string_lossy(), "allow_warnings": true }),
     )?;
     cap.bridge_export_gcode_ok =
         tool_succeeded(&sim_all_resp) && tool_succeeded(&post_resp) && out_dir.exists();

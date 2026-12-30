@@ -50,12 +50,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "setup_set_stock",
-                    json!({
-                        "setup": sid,
-                        "mode": "relative_cylinder",
-                        "radial_offset_mm": radial_allowance_mm,
-                        "top_offset_mm": axial_allowance_mm,
-                    }),
+                    json!({ "setup": sid, "mode": "relative_cylinder", "radial_offset_mm": radial_allowance_mm, "top_offset_mm": axial_allowance_mm }),
                 )?;
                 Ok(CamConfigCommandOutcome::SetupUpdated)
             }
@@ -84,13 +79,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "setup_set_rotary",
-                    json!({
-                        "setup": sid,
-                        "mode": "simultaneous",
-                        "chuck_diameter_mm": chuck_diameter_mm,
-                        "chuck_length_mm": 25.0,
-                        "clearance_radius_mm": clearance_offset_mm,
-                    }),
+                    json!({ "setup": sid, "mode": "simultaneous", "chuck_diameter_mm": chuck_diameter_mm, "chuck_length_mm": 25.0, "clearance_radius_mm": clearance_offset_mm }),
                 )?;
                 Ok(CamConfigCommandOutcome::SetupUpdated)
             }
@@ -102,12 +91,7 @@ impl McpDriver {
                     }
                     SetupConfigChange::WorkOrigin => (
                         "setup_set_wcs",
-                        json!({
-                            "setup": sid,
-                            "origin_mode": "stock_box_point",
-                            "anchor": "top_front_left",
-                            "offset_mm": [2.0, 0.0, 0.0],
-                        }),
+                        json!({ "setup": sid, "origin_mode": "stock_box_point", "anchor": "top_front_left", "offset_mm": [2.0, 0.0, 0.0] }),
                     ),
                     SetupConfigChange::RotaryConfiguration => (
                         "setup_set_rotary",
@@ -159,12 +143,7 @@ impl McpDriver {
                     ),
                     SetupConfigFault::MissingFixturePinOrigin => (
                         "setup_set_wcs",
-                        json!({
-                            "setup": s0,
-                            "origin_mode": "fixture_pin",
-                            "fixture_id": "missing_plate",
-                            "pin_id": "missing_pin",
-                        }),
+                        json!({ "setup": s0, "origin_mode": "fixture_pin", "fixture_id": "missing_plate", "pin_id": "missing_pin" }),
                     ),
                     SetupConfigFault::BlankPostProfile => (
                         "setup_manage",
@@ -202,13 +181,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "keepout_manage",
-                    json!({
-                        "action": "add",
-                        "name": name,
-                        "sketch_entities": [sketch_id],
-                        "radial_clearance_mm": radial_clearance_mm,
-                        "axial_clearance_mm": axial_clearance_mm,
-                    }),
+                    json!({ "action": "add", "name": name, "sketch_entities": [sketch_id], "radial_clearance_mm": radial_clearance_mm, "axial_clearance_mm": axial_clearance_mm }),
                 )?;
                 Ok(CamConfigCommandOutcome::KeepOutCreated {
                     region_id: resp["id"].as_str().unwrap_or("").to_string(),
@@ -311,21 +284,15 @@ impl McpDriver {
             } => {
                 let before = snapshot_keepout_list(project);
                 let args = match fault {
-                    KeepOutFault::DuplicateKeepOutId => json!({
-                        "action": "add",
-                        "id": existing_region_id,
-                        "name": "Dup Keep-Out",
-                    }),
-                    KeepOutFault::UnknownKeepOutId => json!({
-                        "action": "edit",
-                        "id": "nonexistent_keepout_id",
-                        "clearance_mm": 2.0,
-                    }),
-                    KeepOutFault::NegativeKeepOutClearance => json!({
-                        "action": "edit",
-                        "id": existing_region_id,
-                        "clearance_mm": -2.5,
-                    }),
+                    KeepOutFault::DuplicateKeepOutId => {
+                        json!({ "action": "add", "id": existing_region_id, "name": "Dup Keep-Out" })
+                    }
+                    KeepOutFault::UnknownKeepOutId => {
+                        json!({ "action": "edit", "id": "nonexistent_keepout_id", "clearance_mm": 2.0 })
+                    }
+                    KeepOutFault::NegativeKeepOutClearance => {
+                        json!({ "action": "edit", "id": existing_region_id, "clearance_mm": -2.5 })
+                    }
                 };
                 let (rejected, error_message) = self.call_mcp_project_fault_probe(
                     "bdd_mcp_p55_kflt",
@@ -429,16 +396,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "op_edit",
-                    json!({
-                        "setup": sid,
-                        "op": oid,
-                        "tabs_enabled": true,
-                        "manual_tabs": [{
-                            "contour_index": 0,
-                            "s_norm": s_norm,
-                            "world_point_mm": world_point_mm,
-                        }],
-                    }),
+                    json!({ "setup": sid, "op": oid, "tabs_enabled": true, "manual_tabs": [{ "contour_index": 0, "s_norm": s_norm, "world_point_mm": world_point_mm }] }),
                 )?;
                 Ok(CamConfigCommandOutcome::ManualTabPlaced)
             }
@@ -461,11 +419,8 @@ impl McpDriver {
             } => {
                 let sid = project.setups[setup_idx].id.clone();
                 let oid = project.setups[setup_idx].operations[op_idx].id.clone();
-                let mut args = json!({
-                    "action": "materialize_derived_preset",
-                    "setup": sid,
-                    "op": oid,
-                });
+                let mut args =
+                    json!({ "action": "materialize_derived_preset", "setup": sid, "op": oid });
                 if let Some(rpm) = max_spindle_rpm {
                     args["max_spindle_rpm"] = json!(rpm);
                 }

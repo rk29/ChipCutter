@@ -146,13 +146,7 @@ impl CliDriver {
         let proj_arg = proj_path.to_string_lossy();
 
         // 1. Exercise human-readable `--physics` (must exit 0 when project structure is valid).
-        let phys_out = run_cli(&[
-            "validate",
-            &proj_arg,
-            "--machine",
-            &machine_arg,
-            "--physics",
-        ]);
+        let phys_out = run_cli(&cli_args!("validate" proj_arg "--machine" machine_arg "--physics"));
         if !phys_out.success() || !phys_out.stdout.contains("Machinability & Cutting Physics") {
             return Err(StepError::Assertion(format!(
                 "`chipcutter validate --physics` failed or omitted physics header (exit {}):\nstdout:\n{}\nstderr:\n{}",
@@ -161,14 +155,9 @@ impl CliDriver {
         }
 
         // 2. Exercise `--strict-physics --json` and verify exit code matches critical findings.
-        let strict_out = run_cli(&[
-            "validate",
-            &proj_arg,
-            "--machine",
-            &machine_arg,
-            "--strict-physics",
-            "--json",
-        ]);
+        let strict_out = run_cli(
+            &cli_args!("validate" proj_arg "--machine" machine_arg "--strict-physics" "--json"),
+        );
         let parsed: ValidateReportCliJson =
             parse_cli_json(&strict_out, "validate --strict-physics --json")?;
         if strict_out.success() != parsed.passed {
@@ -209,14 +198,7 @@ impl CliDriver {
 
         // 1. Run `chipcutter advisor check --json`
         let before: ProjectMachinabilityReport = run_cli_json(
-            &[
-                "advisor",
-                "check",
-                &proj_arg,
-                "--machine",
-                &machine_arg,
-                "--json",
-            ],
+            &cli_args!("advisor" "check" proj_arg "--machine" machine_arg "--json"),
             "advisor check --json",
         )?;
 
@@ -435,28 +417,15 @@ impl CliDriver {
             }
             DriverPostProfileAction::Export { id, dest } => {
                 let dest_arg = dest.to_string_lossy();
-                let out = run_cli(&[
-                    "posts",
-                    "export",
-                    id,
-                    "--output",
-                    &dest_arg,
-                    "--config-dir",
-                    &cfg_arg,
-                    "--json",
-                ]);
+                let out = run_cli(
+                    &cli_args!("posts" "export" id "--output" dest_arg "--config-dir" cfg_arg "--json"),
+                );
                 classify_ro(&out, id)
             }
             DriverPostProfileAction::Import { src } => {
                 let src_arg = src.to_string_lossy();
-                let out = run_cli(&[
-                    "posts",
-                    "import",
-                    &src_arg,
-                    "--config-dir",
-                    &cfg_arg,
-                    "--json",
-                ]);
+                let out =
+                    run_cli(&cli_args!("posts" "import" src_arg "--config-dir" cfg_arg "--json"));
                 classify_ro(&out, &src_arg)
             }
         };
@@ -541,28 +510,16 @@ impl CliDriver {
             }
             DriverMachineProfileAction::Export { id, dest } => {
                 let dest_arg = dest.to_string_lossy();
-                let out = run_cli(&[
-                    "machines",
-                    "export",
-                    id,
-                    "--output",
-                    &dest_arg,
-                    "--config-dir",
-                    &cfg_arg,
-                    "--json",
-                ]);
+                let out = run_cli(
+                    &cli_args!("machines" "export" id "--output" dest_arg "--config-dir" cfg_arg "--json"),
+                );
                 classify_ro(&out, id)
             }
             DriverMachineProfileAction::Import { src } => {
                 let src_arg = src.to_string_lossy();
-                let out = run_cli(&[
-                    "machines",
-                    "import",
-                    &src_arg,
-                    "--config-dir",
-                    &cfg_arg,
-                    "--json",
-                ]);
+                let out = run_cli(
+                    &cli_args!("machines" "import" src_arg "--config-dir" cfg_arg "--json"),
+                );
                 classify_ro(&out, &src_arg)
             }
         };
@@ -598,17 +555,7 @@ impl CliDriver {
         let proj_arg = proj_path.to_string_lossy();
 
         run_cli_ok(
-            &[
-                "project",
-                "new",
-                &proj_arg,
-                "--machine",
-                machine_id,
-                "--material",
-                material_id,
-                "--pure-2d",
-                "--json",
-            ],
+            &cli_args!("project" "new" proj_arg "--machine" machine_id "--material" material_id "--pure-2d" "--json"),
             "project new",
         )?;
         for &kind in op_kinds {
@@ -703,14 +650,7 @@ impl CliDriver {
         let machine_arg = machine_cli_arg(&dir, machine, "advisor check")?;
         let proj_arg = proj_path.to_string_lossy();
         run_cli_json(
-            &[
-                "advisor",
-                "check",
-                &proj_arg,
-                "--machine",
-                &machine_arg,
-                "--json",
-            ],
+            &cli_args!("advisor" "check" proj_arg "--machine" machine_arg "--json"),
             "advisor check --json",
         )
     }
@@ -740,32 +680,12 @@ impl CliDriver {
         let material_id = project.effective_workpiece_material().id.clone();
 
         let added: ToolsAddPresetCliJson = run_cli_json(
-            &[
-                "tools",
-                "add-preset",
-                "--project",
-                &proj_arg,
-                "--tool",
-                &tool_id,
-                "--material-id",
-                &material_id,
-                "--derive",
-                "--json",
-            ],
+            &cli_args!("tools" "add-preset" "--project" proj_arg "--tool" tool_id "--material-id" material_id "--derive" "--json"),
             "tools add-preset --material-id --derive",
         )?;
         let saved_preset_id = added.preset.id;
         run_cli_ok(
-            &[
-                "op",
-                "set",
-                &proj_arg,
-                "--op",
-                &op_id,
-                "--preset",
-                &saved_preset_id,
-                "--json",
-            ],
+            &cli_args!("op" "set" proj_arg "--op" op_id "--preset" saved_preset_id "--json"),
             "op set --preset",
         )?;
         *project = reload_project(&proj_path, "after materialize preset")?;
@@ -828,15 +748,7 @@ impl CliDriver {
         let mut views = Vec::with_capacity(machine_ids.len());
         for &machine_id in machine_ids {
             let list: ToolsListCliJson = run_cli_json(
-                &[
-                    "tools",
-                    "list",
-                    "--machine",
-                    machine_id,
-                    "--config-dir",
-                    &cfg_arg,
-                    "--json",
-                ],
+                &cli_args!("tools" "list" "--machine" machine_id "--config-dir" cfg_arg "--json"),
                 &format!("tools list --machine {machine_id}"),
             )?;
             let entries = list
@@ -875,36 +787,14 @@ impl CliDriver {
 
         if let Some(target_id) = switch_machine_id {
             run_cli_ok(
-                &[
-                    "project",
-                    "set-properties",
-                    &proj_arg,
-                    "--machine",
-                    target_id,
-                    "--config-dir",
-                    &cfg_arg,
-                    "--json",
-                ],
+                &cli_args!("project" "set-properties" proj_arg "--machine" target_id "--config-dir" cfg_arg "--json"),
                 "project set-properties --machine",
             )?;
         }
 
         let strat = op_kind_cli_strategy(op_kind)?;
         run_cli_ok(
-            &[
-                "op",
-                "add",
-                &proj_arg,
-                "--strategy",
-                strat,
-                "--id",
-                op_id,
-                "--tool",
-                tool_id,
-                "--config-dir",
-                &cfg_arg,
-                "--json",
-            ],
+            &cli_args!("op" "add" proj_arg "--strategy" strat "--id" op_id "--tool" tool_id "--config-dir" cfg_arg "--json"),
             "op add global tool",
         )?;
         *project = reload_project(&proj_path, "after global tool op add")?;

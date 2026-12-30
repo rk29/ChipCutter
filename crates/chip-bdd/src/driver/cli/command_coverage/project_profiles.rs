@@ -1,16 +1,13 @@
 //! Focused single-action CLI driver helpers for `project`, `keepout`, `posts`, and `machines`
 //! subcommands (`cli_project_pipeline_and_profiles.feature`).
 
-use std::collections::BTreeMap;
-
-use chip_project::ProjectDocument;
 use serde_json::Value;
 
 use crate::{
     driver::{
         cli::{
             CliDriver,
-            command_coverage::{expect_cli_err, is_human_text},
+            command_coverage::{R2Proj, expect_cli_err, is_human_text},
             reload_project, run_cli_json, run_cli_ok,
         },
         cli_command_coverage_types::{
@@ -70,21 +67,7 @@ impl CliDriver {
         let dir = self.alloc_workspace("bdd_r2_proj_new")?;
         let new_2d = dir.join("new_2d.chip.toml").to_string_lossy().into_owned();
         let j_new: Value = run_cli_json(
-            &[
-                "project",
-                "new",
-                &new_2d,
-                "--pure-2d",
-                "--units",
-                "in",
-                "--stock-x",
-                "200",
-                "--stock-y",
-                "150",
-                "--stock-z",
-                "12",
-                "--json",
-            ],
+            &cli_args!("project" "new" new_2d "--pure-2d" "--units" "in" "--stock-x" "200" "--stock-y" "150" "--stock-z" "12" "--json"),
             "project new pure-2d (json)",
         )?;
         Ok(CliR2ProjectLifecycleOutcome {
@@ -95,33 +78,14 @@ impl CliDriver {
 
     pub(super) fn r2_project_set_properties_material(
         &mut self,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2ProjectLifecycleOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_proj_props",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, proj_path, p) = self.stage_r2("bdd_r2_proj_props", ctx)?;
         let j_props: Value = run_cli_json(
-            &[
-                "project",
-                "set-properties",
-                &p,
-                "--name",
-                "Renamed Job",
-                "--units",
-                "mm",
-                "--material",
-                "aluminum-6061-t6",
-                "--json",
-            ],
+            &cli_args!("project" "set-properties" p "--name" "Renamed Job" "--units" "mm" "--material" "aluminum-6061-t6" "--json"),
             "project set-properties (json)",
         )?;
-        *project = reload_project(&proj_path, "after r2 project set-properties")?;
+        *ctx.project = reload_project(&proj_path, "after r2 project set-properties")?;
         Ok(CliR2ProjectLifecycleOutcome {
             material_id: j_props["info"]["workpiece_material_id"]
                 .as_str()
@@ -133,20 +97,12 @@ impl CliDriver {
 
     pub(super) fn r2_project_canonical_save(
         &mut self,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2ProjectLifecycleOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_proj_save",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, proj_path, p) = self.stage_r2("bdd_r2_proj_save", ctx)?;
         let j_save: Value =
             run_cli_json(&["project", "save", &p, "--json"], "project save (json)")?;
-        *project = reload_project(&proj_path, "after r2 project save")?;
+        *ctx.project = reload_project(&proj_path, "after r2 project save")?;
         Ok(CliR2ProjectLifecycleOutcome {
             schema_version: j_save["schema_version"].as_u64().unwrap_or(0),
             ..Default::default()
@@ -155,26 +111,11 @@ impl CliDriver {
 
     pub(super) fn r2_project_machine_swap_dry_run(
         &mut self,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2MachineSwapOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_proj_swap_dry",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, _proj_path, p) = self.stage_r2("bdd_r2_proj_swap_dry", ctx)?;
         let h_dry = run_cli_ok(
-            &[
-                "project",
-                "swap-machine",
-                &p,
-                "--machine",
-                "carvera-air",
-                "--dry-run",
-            ],
+            &cli_args!("project" "swap-machine" p "--machine" "carvera-air" "--dry-run"),
             "project swap-machine dry-run",
         )?;
         Ok(CliR2MachineSwapOutcome {
@@ -185,29 +126,14 @@ impl CliDriver {
 
     pub(super) fn r2_project_machine_swap_apply(
         &mut self,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2MachineSwapOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_proj_swap_apply",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, proj_path, p) = self.stage_r2("bdd_r2_proj_swap_apply", ctx)?;
         let j_apply: Value = run_cli_json(
-            &[
-                "project",
-                "swap-machine",
-                &p,
-                "--machine",
-                "generic",
-                "--json",
-            ],
+            &cli_args!("project" "swap-machine" p "--machine" "generic" "--json"),
             "project swap-machine apply (json)",
         )?;
-        *project = reload_project(&proj_path, "after r2 machine swap")?;
+        *ctx.project = reload_project(&proj_path, "after r2 machine swap")?;
         Ok(CliR2MachineSwapOutcome {
             target_machine_id: j_apply["target_machine_id"]
                 .as_str()
@@ -219,39 +145,16 @@ impl CliDriver {
 
     pub(super) fn r2_keepout_add_box(
         &mut self,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2KeepoutLifecycleOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_ko_add",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, proj_path, p) = self.stage_r2("bdd_r2_ko_add", ctx)?;
         let j_add: Value = run_cli_json(
-            &[
-                "keepout",
-                "add",
-                &p,
-                "--id",
-                "ko_box_1",
-                "--name",
-                "Clamp Zone",
-                "--box",
-                "10,10,5,12,12,8",
-                "--setup",
-                "0",
-                "--radial-clearance",
-                "2.0",
-                "--json",
-            ],
+            &cli_args!("keepout" "add" p "--id" "ko_box_1" "--name" "Clamp Zone" "--box" "10,10,5,12,12,8" "--setup" "0" "--radial-clearance" "2.0" "--json"),
             "keepout add (json)",
         )?;
         let after = reload_project(&proj_path, "after r2 keepout add")?;
         let keepout_present = after.avoid_regions.iter().any(|r| r.id == "ko_box_1");
-        *project = after;
+        *ctx.project = after;
         Ok(CliR2KeepoutLifecycleOutcome {
             created_keepout_id: j_add["keepout"]["id"]
                 .as_str()
@@ -265,29 +168,12 @@ impl CliDriver {
     pub(super) fn r2_keepout_edit_clearance(
         &mut self,
         radial_clearance_mm: f64,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2KeepoutLifecycleOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_ko_edit",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, proj_path, p) = self.stage_r2("bdd_r2_ko_edit", ctx)?;
         let clr_s = format!("{radial_clearance_mm:.3}");
         let _j_ed: Value = run_cli_json(
-            &[
-                "keepout",
-                "edit",
-                &p,
-                "--id",
-                "ko_box_1",
-                "--radial-clearance",
-                &clr_s,
-                "--json",
-            ],
+            &cli_args!("keepout" "edit" p "--id" "ko_box_1" "--radial-clearance" clr_s "--json"),
             "keepout edit (json)",
         )?;
         let after = reload_project(&proj_path, "after r2 keepout edit")?;
@@ -297,7 +183,7 @@ impl CliDriver {
             .find(|r| r.id == "ko_box_1")
             .and_then(|r| r.radial_clearance.as_ref())
             .map_or(0.0, |c| c.value_mm);
-        *project = after;
+        *ctx.project = after;
         Ok(CliR2KeepoutLifecycleOutcome {
             radial_clearance_mm,
             ..Default::default()
@@ -306,33 +192,14 @@ impl CliDriver {
 
     pub(super) fn r2_keepout_apply_to_setup(
         &mut self,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2KeepoutLifecycleOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_ko_apply",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, proj_path, p) = self.stage_r2("bdd_r2_ko_apply", ctx)?;
         let j_app: Value = run_cli_json(
-            &[
-                "keepout",
-                "apply-to-setup",
-                &p,
-                "--setup",
-                "0",
-                "--id",
-                "ko_box_1",
-                "--avoid-all-fixtures",
-                "true",
-                "--json",
-            ],
+            &cli_args!("keepout" "apply-to-setup" p "--setup" "0" "--id" "ko_box_1" "--avoid-all-fixtures" "true" "--json"),
             "keepout apply-to-setup (json)",
         )?;
-        *project = reload_project(&proj_path, "after r2 keepout apply")?;
+        *ctx.project = reload_project(&proj_path, "after r2 keepout apply")?;
         Ok(CliR2KeepoutLifecycleOutcome {
             applied_setup_id: j_app["setup_id"].as_str().unwrap_or_default().to_string(),
             ..Default::default()
@@ -341,24 +208,16 @@ impl CliDriver {
 
     pub(super) fn r2_keepout_remove_box(
         &mut self,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2KeepoutLifecycleOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_ko_rm",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, proj_path, p) = self.stage_r2("bdd_r2_ko_rm", ctx)?;
         let j_rm: Value = run_cli_json(
             &["keepout", "remove", &p, "--id", "ko_box_1", "--json"],
             "keepout remove (json)",
         )?;
         let after = reload_project(&proj_path, "after r2 keepout remove")?;
         let keepout_absent = after.avoid_regions.iter().all(|r| r.id != "ko_box_1");
-        *project = after;
+        *ctx.project = after;
         Ok(CliR2KeepoutLifecycleOutcome {
             removed_keepout_id: j_rm["removed_id"].as_str().unwrap_or_default().to_string(),
             keepout_absent,
@@ -370,24 +229,10 @@ impl CliDriver {
         &mut self,
         domain: CliProfileDomain,
     ) -> Result<(), StepError> {
-        let dir = self.alloc_workspace("bdd_r2_prof_seed")?;
-        let cfg_dir = dir.join("_cfg");
-        std::fs::create_dir_all(&cfg_dir)
-            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
-        let cfg = cfg_dir.to_string_lossy().into_owned();
+        let (dir, _cfg_dir, cfg) = self.alloc_config_dir("bdd_r2_prof_seed")?;
         let (subcmd, base_id, custom_id, custom_name, _file) = profile_domain_params(domain);
         let _: Value = run_cli_json(
-            &[
-                subcmd,
-                "clone",
-                base_id,
-                custom_id,
-                "--name",
-                custom_name,
-                "--config-dir",
-                &cfg,
-                "--json",
-            ],
+            &cli_args!(subcmd "clone" base_id custom_id "--name" custom_name "--config-dir" cfg "--json"),
             "seed profile clone",
         )?;
         self.r2_seed_dir = Some(dir);
@@ -409,30 +254,11 @@ impl CliDriver {
         let (subcmd, base_id, custom_id, custom_name, exp_file) = profile_domain_params(domain);
         let exp_s = dir.join(exp_file).to_string_lossy().into_owned();
         let _: Value = run_cli_json(
-            &[
-                subcmd,
-                "clone",
-                base_id,
-                custom_id,
-                "--name",
-                custom_name,
-                "--config-dir",
-                &cfg_s,
-                "--json",
-            ],
+            &cli_args!(subcmd "clone" base_id custom_id "--name" custom_name "--config-dir" cfg_s "--json"),
             "seed profile clone for export",
         )?;
         let _: Value = run_cli_json(
-            &[
-                subcmd,
-                "export",
-                custom_id,
-                "-o",
-                &exp_s,
-                "--config-dir",
-                &cfg_s,
-                "--json",
-            ],
+            &cli_args!(subcmd "export" custom_id "-o" exp_s "--config-dir" cfg_s "--json"),
             "seed profile export",
         )?;
         self.r2_seed_dir = Some(dir);
@@ -443,24 +269,10 @@ impl CliDriver {
         &mut self,
         domain: CliProfileDomain,
     ) -> Result<CliR2ProfileRoundTripOutcome, StepError> {
-        let dir = self.alloc_workspace("bdd_r2_prof_clone")?;
-        let cfg_dir = dir.join("_cfg");
-        std::fs::create_dir_all(&cfg_dir)
-            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
-        let cfg = cfg_dir.to_string_lossy().into_owned();
+        let (_dir, _cfg_dir, cfg) = self.alloc_config_dir("bdd_r2_prof_clone")?;
         let (subcmd, base_id, custom_id, custom_name, _file) = profile_domain_params(domain);
         let j_clone: Value = run_cli_json(
-            &[
-                subcmd,
-                "clone",
-                base_id,
-                custom_id,
-                "--name",
-                custom_name,
-                "--config-dir",
-                &cfg,
-                "--json",
-            ],
+            &cli_args!(subcmd "clone" base_id custom_id "--name" custom_name "--config-dir" cfg "--json"),
             "profile clone (json)",
         )?;
         let profile_listed = catalog_lists_profile(domain, &cfg, custom_id)?;
@@ -476,42 +288,14 @@ impl CliDriver {
         &mut self,
         domain: CliProfileDomain,
     ) -> Result<CliR2ProfileRoundTripOutcome, StepError> {
-        let dir = self
-            .r2_seed_dir
-            .clone()
-            .ok_or_else(|| StepError::MissingState("seeded profile dir".to_string()))?;
-        let cfg = dir.join("_cfg").to_string_lossy().into_owned();
+        let cfg = self.seed_cfg_arg("seeded profile dir")?;
         let j_edit: Value = match domain {
             CliProfileDomain::PostProcessor => run_cli_json(
-                &[
-                    "posts",
-                    "edit",
-                    "my_r2_post",
-                    "--units",
-                    "mm",
-                    "--comment-style",
-                    "parentheses",
-                    "--arc-mode",
-                    "radius",
-                    "--config-dir",
-                    &cfg,
-                    "--json",
-                ],
+                &cli_args!("posts" "edit" "my_r2_post" "--units" "mm" "--comment-style" "parentheses" "--arc-mode" "radius" "--config-dir" cfg "--json"),
                 "posts edit (json)",
             )?,
             CliProfileDomain::MachineDefinition => run_cli_json(
-                &[
-                    "machines",
-                    "edit",
-                    "my-r2-mill",
-                    "--travel-x",
-                    "350",
-                    "--max-rpm",
-                    "18000",
-                    "--config-dir",
-                    &cfg,
-                    "--json",
-                ],
+                &cli_args!("machines" "edit" "my-r2-mill" "--travel-x" "350" "--max-rpm" "18000" "--config-dir" cfg "--json"),
                 "machines edit (json)",
             )?,
         };
@@ -526,25 +310,12 @@ impl CliDriver {
         &mut self,
         domain: CliProfileDomain,
     ) -> Result<CliR2ProfileRoundTripOutcome, StepError> {
-        let dir = self
-            .r2_seed_dir
-            .clone()
-            .ok_or_else(|| StepError::MissingState("seeded profile dir".to_string()))?;
-        let cfg = dir.join("_cfg").to_string_lossy().into_owned();
+        let (dir, cfg) = self.seed_dir_and_cfg("seeded profile dir")?;
         let (subcmd, _base_id, custom_id, _custom_name, exp_file) = profile_domain_params(domain);
         let exp_path = dir.join(exp_file);
         let exp_s = exp_path.to_string_lossy().into_owned();
         let j_exp: Value = run_cli_json(
-            &[
-                subcmd,
-                "export",
-                custom_id,
-                "-o",
-                &exp_s,
-                "--config-dir",
-                &cfg,
-                "--json",
-            ],
+            &cli_args!(subcmd "export" custom_id "-o" exp_s "--config-dir" cfg "--json"),
             "profile export (json)",
         )?;
         Ok(CliR2ProfileRoundTripOutcome {
@@ -559,11 +330,7 @@ impl CliDriver {
         &mut self,
         domain: CliProfileDomain,
     ) -> Result<CliR2ProfileRoundTripOutcome, StepError> {
-        let dir = self
-            .r2_seed_dir
-            .clone()
-            .ok_or_else(|| StepError::MissingState("seeded profile dir".to_string()))?;
-        let cfg = dir.join("_cfg").to_string_lossy().into_owned();
+        let cfg = self.seed_cfg_arg("seeded profile dir")?;
         let (subcmd, _base_id, custom_id, _custom_name, _file) = profile_domain_params(domain);
         let j_del: Value = run_cli_json(
             &[subcmd, "delete", custom_id, "--config-dir", &cfg, "--json"],
@@ -582,11 +349,7 @@ impl CliDriver {
         &mut self,
         domain: CliProfileDomain,
     ) -> Result<CliR2ProfileRoundTripOutcome, StepError> {
-        let dir = self
-            .r2_seed_dir
-            .clone()
-            .ok_or_else(|| StepError::MissingState("seeded exported profile dir".to_string()))?;
-        let cfg = dir.join("_cfg").to_string_lossy().into_owned();
+        let (dir, cfg) = self.seed_dir_and_cfg("seeded exported profile dir")?;
         let (subcmd, _base_id, custom_id, _custom_name, exp_file) = profile_domain_params(domain);
         let exp_s = dir.join(exp_file).to_string_lossy().into_owned();
         let j_imp: Value = run_cli_json(
@@ -606,11 +369,7 @@ impl CliDriver {
         &mut self,
         domain: CliProfileDomain,
     ) -> Result<CliR2ProfileBuiltinRejectOutcome, StepError> {
-        let dir = self.alloc_workspace("bdd_r2_prof_bi_edit")?;
-        let cfg_dir = dir.join("_cfg");
-        std::fs::create_dir_all(&cfg_dir)
-            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
-        let cfg = cfg_dir.to_string_lossy().into_owned();
+        let (_dir, _cfg_dir, cfg) = self.alloc_config_dir("bdd_r2_prof_bi_edit")?;
         let (subcmd, builtin_id) = match domain {
             CliProfileDomain::PostProcessor => ("posts", "grbl"),
             CliProfileDomain::MachineDefinition => ("machines", "generic"),
@@ -638,11 +397,7 @@ impl CliDriver {
         &mut self,
         domain: CliProfileDomain,
     ) -> Result<CliR2ProfileBuiltinRejectOutcome, StepError> {
-        let dir = self.alloc_workspace("bdd_r2_prof_bi_del")?;
-        let cfg_dir = dir.join("_cfg");
-        std::fs::create_dir_all(&cfg_dir)
-            .map_err(|e| StepError::Execution(format!("create cfg_dir: {e}")))?;
-        let cfg = cfg_dir.to_string_lossy().into_owned();
+        let (_dir, _cfg_dir, cfg) = self.alloc_config_dir("bdd_r2_prof_bi_del")?;
         let (subcmd, builtin_id) = match domain {
             CliProfileDomain::PostProcessor => ("posts", "grbl"),
             CliProfileDomain::MachineDefinition => ("machines", "generic"),

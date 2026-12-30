@@ -2,8 +2,6 @@
 //! (`WorkspacePane::CamBrowser`, `WorkspacePane::Inspector`), typed GUI command execution, and
 //! live `ProjectSession` Undo without bypassing the active tab's `doc_session`.
 
-use std::sync::Arc;
-
 use chip_cad::CadDocument;
 use chip_gui::{
     WorkspacePane,
@@ -12,10 +10,10 @@ use chip_gui::{
 use chip_project::{ProjectDocument, ToolpathCache};
 
 use super::GuiDriver;
+use super::ui_driver::shapes_texts;
 use crate::{
     builders::gui_harness::{
-        click_primary, collect_texts, find_text_rect, find_text_rect_containing, key_press,
-        pump_ui_frame,
+        click_primary, find_text_rect, find_text_rect_containing, key_press, pump_ui_frame,
     },
     driver::lifecycle_commands_types::{
         LifecycleCommandOutcome, LifecycleCommandRequest, P53FaultRejectionObs, snapshot_setup_list,
@@ -45,14 +43,6 @@ fn click_secondary(pos: egui::Pos2) -> Vec<egui::Event> {
     ]
 }
 
-fn shapes_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-    let mut out = Vec::new();
-    for cs in shapes {
-        collect_texts(&cs.shape, &mut out);
-    }
-    out
-}
-
 fn find_setup_name_input_pos(
     shapes: &[egui::epaint::ClippedShape],
     current_name: &str,
@@ -70,31 +60,6 @@ fn find_setup_name_input_pos(
 }
 
 impl GuiDriver {
-    fn ensure_p53_scene_installed(
-        &mut self,
-        project: &ProjectDocument,
-        cad_doc: Option<&CadDocument>,
-        cad_revision: u64,
-        cache: &ToolpathCache,
-    ) {
-        if self.dirty_live_gui_state {
-            return;
-        }
-        if let Some(cad) = cad_doc {
-            self.app.install_headless_scene(
-                project.clone(),
-                Arc::new(cad.clone()),
-                cad_revision,
-                cache.clone(),
-                0,
-            );
-        } else {
-            self.app
-                .install_headless_project_only(project.clone(), None, 0);
-        }
-        self.dirty_live_gui_state = true;
-    }
-
     fn pump_browser_context_action(
         &mut self,
         row_needle: &str,
@@ -218,22 +183,22 @@ impl GuiDriver {
         match req {
             LifecycleCommandRequest::Undo => self.p53_gui_undo(project),
             LifecycleCommandRequest::AddSetup => {
-                self.ensure_p53_scene_installed(project, cad_doc, cad_revision, cache);
+                self.ensure_scene_installed(project, cad_doc, cad_revision, cache);
                 self.p53_gui_add_setup(project)
             }
             LifecycleCommandRequest::DuplicateSetup { setup_idx } => {
-                self.ensure_p53_scene_installed(project, cad_doc, cad_revision, cache);
+                self.ensure_scene_installed(project, cad_doc, cad_revision, cache);
                 self.p53_gui_duplicate_setup(project, setup_idx)
             }
             LifecycleCommandRequest::RemoveSetup { setup_idx } => {
-                self.ensure_p53_scene_installed(project, cad_doc, cad_revision, cache);
+                self.ensure_scene_installed(project, cad_doc, cad_revision, cache);
                 self.p53_gui_remove_setup(project, setup_idx)
             }
             LifecycleCommandRequest::RenameSetup {
                 setup_idx,
                 new_name,
             } => {
-                self.ensure_p53_scene_installed(project, cad_doc, cad_revision, cache);
+                self.ensure_scene_installed(project, cad_doc, cad_revision, cache);
                 self.p53_gui_rename_setup(project, setup_idx, &new_name)
             }
             LifecycleCommandRequest::ApplyUpstreamOpLifecycle {
@@ -242,7 +207,7 @@ impl GuiDriver {
                 rest_op_idx,
                 change,
             } => {
-                self.ensure_p53_scene_installed(project, cad_doc, cad_revision, cache);
+                self.ensure_scene_installed(project, cad_doc, cad_revision, cache);
                 self.p53_gui_upstream_op_lifecycle(
                     project,
                     setup_idx,
@@ -252,7 +217,7 @@ impl GuiDriver {
                 )
             }
             LifecycleCommandRequest::SubmitInvalidSetupFault { fault } => {
-                self.ensure_p53_scene_installed(project, cad_doc, cad_revision, cache);
+                self.ensure_scene_installed(project, cad_doc, cad_revision, cache);
                 self.p53_gui_invalid_fault(project, fault)
             }
         }

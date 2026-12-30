@@ -56,12 +56,7 @@ impl McpDriver {
         let (_dir, _proj_path, mut session) =
             self.open_session_for_project("bdd_mcp_add_rotary", project, model_bytes, None)?;
 
-        let mut args = json!({
-            "kind": "rotary",
-            "setup": setup_id,
-            "rotary_preset": rotary_preset_mcp_arg(preset),
-            "include_tailstock": include_tailstock,
-        });
+        let mut args = json!({ "kind": "rotary", "setup": setup_id, "rotary_preset": rotary_preset_mcp_arg(preset), "include_tailstock": include_tailstock });
         if let Some(obj) = args.as_object_mut() {
             if let Some(chuck) = chuck_override {
                 obj.insert("chuck_kind".to_string(), json!(rotary_chuck_mcp_arg(chuck)));
@@ -117,20 +112,15 @@ impl McpDriver {
                 axis,
                 angle_deg,
                 translate_mm,
-            } => json!({
-                "setup": setup_id,
-                "rot_axis": axis,
-                "rot_angle_deg": angle_deg,
-                "translate_mm": translate_mm,
-            }),
+            } => {
+                json!({ "setup": setup_id, "rot_axis": axis, "rot_angle_deg": angle_deg, "translate_mm": translate_mm })
+            }
             DriverModelPoseSpec::Euler {
                 euler_deg,
                 translate_mm,
-            } => json!({
-                "setup": setup_id,
-                "rot_xyz_deg": euler_deg,
-                "translate_mm": translate_mm,
-            }),
+            } => {
+                json!({ "setup": setup_id, "rot_xyz_deg": euler_deg, "translate_mm": translate_mm })
+            }
         };
         let _ = session.call_tool_ok("setup_set_model_pose", args)?;
         *project = session.read_project_manifest()?;
@@ -168,11 +158,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_set_stock", project, model_bytes, None)?;
         let _ = session.call_tool_ok(
             "setup_set_stock",
-            json!({
-                "setup": setup_id,
-                "stock_rot_xyz_deg": transform.rotate_deg,
-                "stock_translate_mm": transform.translate_mm,
-            }),
+            json!({ "setup": setup_id, "stock_rot_xyz_deg": transform.rotate_deg, "stock_translate_mm": transform.translate_mm }),
         )?;
         *project = session.read_project_manifest()?;
         Ok(())

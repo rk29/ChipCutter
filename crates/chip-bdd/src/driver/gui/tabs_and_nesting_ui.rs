@@ -21,13 +21,17 @@ use chip_math::DVec3;
 use chip_project::{ModelEntry, ModelRole, ProjectDocument, ToolpathCache, compute_sha256_hex};
 use chip_tools::default_starter_tool_library;
 
+use super::ui_driver::{
+    click_text_in_ui_opt, collect_text_entries, edit_drag_value_at, edit_drag_value_in_ui,
+    shapes_texts,
+};
 use super::{GuiDriver, HEADLESS_GUI_TIMEOUT};
 use crate::{
     builders::{
         geometry::build_parametric_plate_step,
         gui_harness::{
-            ModalStabilityReport, click_primary, collect_texts, find_exotic_glyph_violations,
-            find_text_rect, find_text_rect_containing, key_press, pump_ui_frame,
+            ModalStabilityReport, click_primary, find_exotic_glyph_violations, find_text_rect,
+            find_text_rect_containing, pump_ui_frame,
         },
     },
     driver::nesting_patterns_types::{
@@ -45,77 +49,6 @@ const WORKSPACE_SCREEN: egui::Vec2 = egui::vec2(1280.0, 860.0);
 const INSPECTOR_SCREEN: egui::Vec2 = egui::vec2(480.0, 2400.0);
 const STABILITY_FRAMES: usize = 10;
 
-fn shapes_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-    let mut out = Vec::new();
-    for cs in shapes {
-        collect_texts(&cs.shape, &mut out);
-    }
-    out
-}
-
-fn collect_text_entries(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
-    fn visit(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
-        match shape {
-            egui::Shape::Text(ts) => {
-                out.push((ts.galley.text().to_string(), ts.visual_bounding_rect()));
-            }
-            egui::Shape::Vec(v) => {
-                for s in v {
-                    visit(s, out);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for cs in shapes {
-        visit(&cs.shape, &mut out);
-    }
-    out
-}
-
-fn find_last_text_rect(shapes: &[egui::epaint::ClippedShape], exact: &str) -> Option<egui::Rect> {
-    collect_text_entries(shapes)
-        .into_iter()
-        .rev()
-        .find(|(s, _)| s == exact)
-        .map(|(_, r)| r)
-}
-
-fn find_text_rect_matching_near_row(
-    shapes: &[egui::epaint::ClippedShape],
-    row_y: f32,
-    min_x: f32,
-    max_dy: f32,
-    pred: &impl Fn(&str) -> bool,
-) -> Option<egui::Rect> {
-    collect_text_entries(shapes)
-        .into_iter()
-        .find(|(s, r)| r.left() >= min_x && (r.center().y - row_y).abs() <= max_dy && pred(s))
-        .map(|(_, r)| r)
-}
-
-fn edit_drag_value_at(
-    ctx: &egui::Context,
-    screen: egui::Vec2,
-    ft: &mut f64,
-    pos: egui::Pos2,
-    value_text: String,
-    mut render_fn: impl FnMut(&mut egui::Ui),
-) -> Vec<egui::epaint::ClippedShape> {
-    *ft += 0.016;
-    let _ = pump_ui_frame(ctx, screen, *ft, click_primary(pos), &mut render_fn);
-    *ft += 0.016;
-    let events = vec![
-        key_press(egui::Key::A, egui::Modifiers::COMMAND),
-        egui::Event::Text(value_text),
-        key_press(egui::Key::Enter, egui::Modifiers::NONE),
-    ];
-    let _ = pump_ui_frame(ctx, screen, *ft, events, &mut render_fn);
-    *ft += 0.016;
-    pump_ui_frame(ctx, screen, *ft, vec![], &mut render_fn)
-}
-
 fn edit_inspector_row_value(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
@@ -123,38 +56,14 @@ fn edit_inspector_row_value(
     label: &str,
     new_val: &str,
 ) -> Result<(), StepError> {
-    *ft += 0.016;
-    let shapes = pump_ui_frame(ctx, INSPECTOR_SCREEN, *ft, vec![], |ui| {
-        app.render_headless_inspector_pane(ui);
-    });
-    let lbl_rect = find_text_rect(&shapes, label)
-        .or_else(|| find_text_rect_containing(&shapes, label))
-        .ok_or_else(|| {
-            StepError::Assertion(format!(
-                "Setup Inspector missing row label '{label}' (seen: {:?})",
-                shapes_texts(&shapes)
-            ))
-        })?;
-    let val_rect = find_text_rect_matching_near_row(
-        &shapes,
-        lbl_rect.center().y,
-        lbl_rect.right() - 2.0,
-        14.0,
-        &|s| s.chars().any(|c| c.is_ascii_digit()),
-    )
-    .ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Setup Inspector missing numeric DragValue next to '{label}'"
-        ))
-    })?;
-    let _ = edit_drag_value_at(
+    let _ = edit_drag_value_in_ui(
         ctx,
         INSPECTOR_SCREEN,
         ft,
-        val_rect.center(),
+        label,
         new_val.to_string(),
         |ui| app.render_headless_inspector_pane(ui),
-    );
+    )?;
     Ok(())
 }
 
@@ -165,33 +74,9 @@ fn click_inspector_label(
     label: &str,
     use_last: bool,
 ) -> Result<Vec<egui::epaint::ClippedShape>, StepError> {
-    *ft += 0.016;
-    let shapes = pump_ui_frame(ctx, INSPECTOR_SCREEN, *ft, vec![], |ui| {
+    click_text_in_ui_opt(ctx, INSPECTOR_SCREEN, ft, label, use_last, |ui| {
         app.render_headless_inspector_pane(ui);
-    });
-    let rect = if use_last {
-        find_last_text_rect(&shapes, label)
-    } else {
-        find_text_rect(&shapes, label).or_else(|| find_text_rect_containing(&shapes, label))
-    }
-    .ok_or_else(|| {
-        StepError::Assertion(format!(
-            "Inspector missing clickable label '{label}' (rendered: {:?})",
-            shapes_texts(&shapes)
-        ))
-    })?;
-    *ft += 0.016;
-    let _ = pump_ui_frame(
-        ctx,
-        INSPECTOR_SCREEN,
-        *ft,
-        click_primary(rect.center()),
-        |ui| app.render_headless_inspector_pane(ui),
-    );
-    *ft += 0.016;
-    Ok(pump_ui_frame(ctx, INSPECTOR_SCREEN, *ft, vec![], |ui| {
-        app.render_headless_inspector_pane(ui);
-    }))
+    })
 }
 
 fn measure_top_bars_y(

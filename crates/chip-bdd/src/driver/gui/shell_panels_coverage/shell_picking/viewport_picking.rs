@@ -25,7 +25,7 @@ use crate::{
     registry::StepError,
 };
 
-use super::super::{WORKSPACE_SCREEN, click_rendered_label, pump_checked_frame};
+use super::super::{WORKSPACE_SCREEN, click_pane_label, pump_checked_frame};
 
 struct PlatePickPoints {
     pocket_idx: usize,
@@ -588,12 +588,12 @@ pub(crate) fn run_viewport_picking_sketch_tabs_measure_gizmo(
         PointerButton::Primary,
         &mut cap.exotic_glyph_violations,
     );
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::Viewport3D,
         &mut ft,
         "Copy",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::Viewport3D),
         &mut cap.exotic_glyph_violations,
     );
     cap.measure_hover_and_pair_applied = app.measure_state().result.is_some();

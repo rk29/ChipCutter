@@ -61,27 +61,50 @@ impl LiveLoopbackMcpHttp {
         format!("Bearer {}", self.auth_token)
     }
 
-    fn read_manifest_over_http(&mut self) -> Result<String, StepError> {
-        let id = self.next_id();
-        let body = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "resources/read",
-            "params": { "uri": URI_PROJECT_MANIFEST }
-        })
-        .to_string();
+    fn post_mcp(
+        &self,
+        session_id: Option<&str>,
+        user_agent: Option<&str>,
+        body: &str,
+    ) -> Result<(u16, BTreeMap<String, String>, String), StepError> {
         let auth = self.auth_header_value();
-        let (status, _hdrs, resp_body) = send_http_raw_parsed(
+        let mut hdrs: Vec<(&str, &str)> = vec![
+            ("Content-Type", "application/json"),
+            ("Authorization", auth.as_str()),
+        ];
+        if let Some(sid) = session_id {
+            hdrs.push(("Mcp-Session-Id", sid));
+        }
+        if let Some(ua) = user_agent {
+            hdrs.push(("User-Agent", ua));
+        }
+        send_http_raw_parsed(self.addr, "POST", "/mcp", &self.host_header, &hdrs, body)
+    }
+
+    fn delete_session(
+        &self,
+        session_id: &str,
+    ) -> Result<(u16, BTreeMap<String, String>, String), StepError> {
+        let auth = self.auth_header_value();
+        send_http_raw_parsed(
             self.addr,
-            "POST",
+            "DELETE",
             "/mcp",
             &self.host_header,
             &[
-                ("Content-Type", "application/json"),
                 ("Authorization", auth.as_str()),
+                ("Mcp-Session-Id", session_id),
             ],
-            &body,
-        )?;
+            "",
+        )
+    }
+
+    fn read_manifest_over_http(&mut self) -> Result<String, StepError> {
+        let id = self.next_id();
+        let body = json!({ "jsonrpc": "2.0", "id": id, "method": "resources/read", "params": { "uri": URI_PROJECT_MANIFEST } })
+        .to_string();
+        let _auth = self.auth_header_value();
+        let (status, _hdrs, resp_body) = self.post_mcp(None, None, &body)?;
         if status != 200 {
             return Err(StepError::Execution(format!(
                 "HTTP read manifest failed with status {status}: {resp_body}"
@@ -277,16 +300,7 @@ impl McpDriver {
             if let Some(ver) = client_version {
                 client_info.insert("version".to_string(), json!(ver));
             }
-            let init_body = json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION,
-                    "capabilities": {},
-                    "clientInfo": Value::Object(client_info),
-                }
-            })
+            let init_body = json!({ "jsonrpc": "2.0", "id": id, "method": "initialize", "params": { "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION, "capabilities": {}, "clientInfo": Value::Object(client_info) } })
             .to_string();
 
             let mut hdrs: Vec<(&str, &str)> = vec![
@@ -315,12 +329,7 @@ impl McpDriver {
 
             // Send a real tools/call on this session to exercise active touch + InFlightToolGuard.
             let call_id = srv.next_id();
-            let call_body = json!({
-                "jsonrpc": "2.0",
-                "id": call_id,
-                "method": "tools/call",
-                "params": { "name": "project_info", "arguments": {} }
-            })
+            let call_body = json!({ "jsonrpc": "2.0", "id": call_id, "method": "tools/call", "params": { "name": "project_info", "arguments": { } } })
             .to_string();
             let (call_st, _, call_resp) = send_http_raw_parsed(
                 srv.addr,
@@ -389,18 +398,8 @@ impl McpDriver {
         let srv = self.active_http.as_mut().ok_or_else(|| {
             StepError::MissingState("active loopback HTTP MCP server".to_string())
         })?;
-        let auth = srv.auth_header_value();
-        let (st, _hdrs, _body) = send_http_raw_parsed(
-            srv.addr,
-            "DELETE",
-            "/mcp",
-            &srv.host_header,
-            &[
-                ("Authorization", auth.as_str()),
-                ("Mcp-Session-Id", session_id),
-            ],
-            "",
-        )?;
+        let _auth = srv.auth_header_value();
+        let (st, _hdrs, _body) = srv.delete_session(session_id)?;
         let snap = srv.handle.session_snapshot();
         capture.disconnected_session_id = session_id.to_string();
         capture.delete_http_status = st;
@@ -449,26 +448,10 @@ impl McpDriver {
             StepError::MissingState("active loopback HTTP MCP server".to_string())
         })?;
         let id = srv.next_id();
-        let body = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "tools/call",
-            "params": { "name": "project_info", "arguments": {} }
-        })
+        let body = json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": "project_info", "arguments": { } } })
         .to_string();
-        let auth = srv.auth_header_value();
-        let (st, hdrs, _resp) = send_http_raw_parsed(
-            srv.addr,
-            "POST",
-            "/mcp",
-            &srv.host_header,
-            &[
-                ("Content-Type", "application/json"),
-                ("Authorization", auth.as_str()),
-                ("Mcp-Session-Id", session_id),
-            ],
-            &body,
-        )?;
+        let _auth = srv.auth_header_value();
+        let (st, hdrs, _resp) = srv.post_mcp(Some(session_id), None, &body)?;
         let returned_sid = hdrs.get("mcp-session-id").cloned().unwrap_or_default();
         let snap_after_followup = srv.handle.session_snapshot();
         let revived = snap_after_followup
@@ -493,12 +476,7 @@ impl McpDriver {
             StepError::MissingState("active loopback HTTP MCP server".to_string())
         })?;
         let id = srv.next_id();
-        let body = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "tools/call",
-            "params": { "name": "project_info", "arguments": {} }
-        })
+        let body = json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": "project_info", "arguments": { } } })
         .to_string();
         let auth = srv.auth_header_value();
         let (st, _hdrs, resp_body) = send_http_chunked_parsed(
@@ -544,17 +522,7 @@ impl McpDriver {
         // 2. Stateless JSON-RPC `ping`
         let ping_id = srv.next_id();
         let ping_body = json!({ "jsonrpc": "2.0", "id": ping_id, "method": "ping" }).to_string();
-        let (ping_st, _hdrs, ping_resp) = send_http_raw_parsed(
-            srv.addr,
-            "POST",
-            "/mcp",
-            &srv.host_header,
-            &[
-                ("Content-Type", "application/json"),
-                ("Authorization", auth.as_str()),
-            ],
-            &ping_body,
-        )?;
+        let (ping_st, _hdrs, ping_resp) = srv.post_mcp(None, None, &ping_body)?;
         let ping_json: Value = serde_json::from_str(&ping_resp).unwrap_or(Value::Null);
         capture.ping_http_status = ping_st;
         capture.ping_has_result = ping_json["error"].is_null() && !ping_json["result"].is_null();
@@ -562,35 +530,13 @@ impl McpDriver {
 
         // 3. `initialize` + `notifications/initialized` (`202 Accepted`)
         let init_id = srv.next_id();
-        let init_body = json!({
-            "jsonrpc": "2.0",
-            "id": init_id,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": { "name": "Chunked-Client", "version": "1.0" }
-            }
-        })
+        let init_body = json!({ "jsonrpc": "2.0", "id": init_id, "method": "initialize", "params": { "protocolVersion": chip_mcp::MCP_PROTOCOL_VERSION, "capabilities": {}, "clientInfo": { "name": "Chunked-Client", "version": "1.0" } } })
         .to_string();
-        let (init_st, init_hdrs, _init_resp) = send_http_raw_parsed(
-            srv.addr,
-            "POST",
-            "/mcp",
-            &srv.host_header,
-            &[
-                ("Content-Type", "application/json"),
-                ("Authorization", auth.as_str()),
-            ],
-            &init_body,
-        )?;
+        let (init_st, init_hdrs, _init_resp) = srv.post_mcp(None, None, &init_body)?;
         let minted_sid = init_hdrs.get("mcp-session-id").cloned().unwrap_or_default();
 
-        let notif_body = json!({
-            "jsonrpc": "2.0",
-            "method": "notifications/initialized"
-        })
-        .to_string();
+        let notif_body =
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string();
         let (notif_st, _hdrs, _notif_resp) = send_http_raw_parsed(
             srv.addr,
             "POST",
@@ -621,49 +567,19 @@ impl McpDriver {
 
         let (status, resp_body) = match case {
             McpHttpRejectCase::MalformedPayload => {
-                let (st, _, body) = send_http_raw_parsed(
-                    srv.addr,
-                    "POST",
-                    "/mcp",
-                    &srv.host_header,
-                    &[
-                        ("Content-Type", "application/json"),
-                        ("Authorization", auth.as_str()),
-                    ],
-                    "{not-valid-json",
-                )?;
+                let (st, _, body) = srv.post_mcp(None, None, "{not-valid-json")?;
                 (st, body)
             }
             McpHttpRejectCase::UnknownMethod => {
                 let id = srv.next_id();
-                let req = json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "method": "nonexistent/method",
-                    "params": {}
-                })
+                let req = json!({ "jsonrpc": "2.0", "id": id, "method": "nonexistent/method", "params": { } })
                 .to_string();
-                let (st, _, body) = send_http_raw_parsed(
-                    srv.addr,
-                    "POST",
-                    "/mcp",
-                    &srv.host_header,
-                    &[
-                        ("Content-Type", "application/json"),
-                        ("Authorization", auth.as_str()),
-                    ],
-                    &req,
-                )?;
+                let (st, _, body) = srv.post_mcp(None, None, &req)?;
                 (st, body)
             }
             McpHttpRejectCase::InvalidSessionToken => {
                 let id = srv.next_id();
-                let req = json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "method": "tools/call",
-                    "params": { "name": "project_info", "arguments": {} }
-                })
+                let req = json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": "project_info", "arguments": { } } })
                 .to_string();
                 let (st, _, body) = send_http_raw_parsed(
                     srv.addr,
@@ -680,12 +596,7 @@ impl McpDriver {
             }
             McpHttpRejectCase::DisallowedBrowserOrigin => {
                 let id = srv.next_id();
-                let req = json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "method": "ping"
-                })
-                .to_string();
+                let req = json!({ "jsonrpc": "2.0", "id": id, "method": "ping" }).to_string();
                 let (st, _, body) = send_http_raw_parsed(
                     srv.addr,
                     "POST",
@@ -702,12 +613,7 @@ impl McpDriver {
             }
             McpHttpRejectCase::NonLocalHostHeader => {
                 let id = srv.next_id();
-                let req = json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "method": "ping"
-                })
-                .to_string();
+                let req = json!({ "jsonrpc": "2.0", "id": id, "method": "ping" }).to_string();
                 let bad_host = format!("evil-dns-rebind.example:{}", srv.addr.port());
                 let (st, _, body) = send_http_raw_parsed(
                     srv.addr,
@@ -782,12 +688,7 @@ impl McpDriver {
                 let mut rejected = 0usize;
                 let mut msgs = Vec::new();
                 for (i, (tool, args)) in probes.iter().enumerate() {
-                    let body = json!({
-                        "jsonrpc": "2.0",
-                        "id": (i as i64) + 1,
-                        "method": "tools/call",
-                        "params": { "name": tool, "arguments": args }
-                    })
+                    let body = json!({ "jsonrpc": "2.0", "id": (i as i64) + 1, "method": "tools/call", "params": { "name": tool, "arguments": args } })
                     .to_string();
                     let (st, _, resp_body) = send_http_raw_parsed(
                         addr,
@@ -847,12 +748,7 @@ impl McpDriver {
                 let host = format!("127.0.0.1:{}", addr.port());
 
                 let read_manifest = |id: i64| -> Result<String, StepError> {
-                    let body = json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "method": "resources/read",
-                        "params": { "uri": URI_PROJECT_MANIFEST }
-                    })
+                    let body = json!({ "jsonrpc": "2.0", "id": id, "method": "resources/read", "params": { "uri": URI_PROJECT_MANIFEST } })
                     .to_string();
                     let (_, _, resp) = send_http_raw_parsed(
                         addr,

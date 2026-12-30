@@ -8,11 +8,9 @@ use chip_cam::{
 use chip_math::DVec2;
 use chip_project::ProjectCommand;
 
-use super::dispatch_p60;
+use super::dispatch_cli_completeness;
 use crate::{
-    driver::surface_command_parity_types::{
-        CliCompletenessObs, SurfaceCommandParityRequest as Req,
-    },
+    driver::surface_command_parity_types::{CliCompletenessObs, CliCompletenessRequest as Req},
     registry::{StepError, StepRegistry},
     steps::params::{
         CliCompletenessFault, CliKeepoutCompletenessAction, CliSketchCompletenessAction,
@@ -30,7 +28,7 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when_template(
         "I execute command-line workholding completeness action {action:CliWorkholdingCompletenessAction}",
         |w: &mut BddWorld, args: &StepArgs| {
-            dispatch_p60(w, Req::CliWorkholding { action: args.param("action")? })
+            dispatch_cli_completeness(w, Req::Workholding { action: args.param("action")? })
         },
     );
     reg.then_template(
@@ -44,9 +42,9 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when_template(
         "I configure contour holding tabs of spacing {spacing:VarNum} mm via the command-line",
         |w: &mut BddWorld, args: &StepArgs| {
-            dispatch_p60(
+            dispatch_cli_completeness(
                 w,
-                Req::CliOpSetTabs {
+                Req::OpSetTabs {
                     tab_width_mm: args.var_num("spacing")?,
                 },
             )
@@ -62,7 +60,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "I materialize the derived cutting preset for the operation via the command-line",
-        |w| dispatch_p60(w, Req::CliOpMaterializePreset),
+        |w| dispatch_cli_completeness(w, Req::OpMaterializePreset),
     );
     reg.then(
         "the reloaded project tool contains the materialized cutting preset",
@@ -76,9 +74,9 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when_template(
         "I execute command-line keepout completeness action {action:CliKeepoutCompletenessAction}",
         |w: &mut BddWorld, args: &StepArgs| {
-            dispatch_p60(
+            dispatch_cli_completeness(
                 w,
-                Req::CliKeepout {
+                Req::Keepout {
                     action: args.param("action")?,
                 },
             )
@@ -99,9 +97,9 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when_template(
         "I execute command-line sketch completeness action {action:CliSketchCompletenessAction}",
         |w: &mut BddWorld, args: &StepArgs| {
-            dispatch_p60(
+            dispatch_cli_completeness(
                 w,
-                Req::CliSketch {
+                Req::Sketch {
                     action: args.param("action")?,
                 },
             )
@@ -117,7 +115,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "I edit the project model entry unit override via the command-line",
-        |w| dispatch_p60(w, Req::CliProjectEditModel),
+        |w| dispatch_cli_completeness(w, Req::ProjectEditModel),
     );
     reg.then(
         "the reloaded project model entry persists the updated unit override",
@@ -127,9 +125,9 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when_template(
         "I submit invalid command-line completeness request {fault:CliCompletenessFault}",
         |w: &mut BddWorld, args: &StepArgs| {
-            dispatch_p60(
+            dispatch_cli_completeness(
                 w,
-                Req::CliCompletenessFault {
+                Req::CompletenessFault {
                     fault: args.param("fault")?,
                 },
             )

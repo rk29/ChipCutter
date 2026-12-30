@@ -40,8 +40,9 @@ use crate::{
 };
 
 use super::{
-    HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label,
-    make_temp_dir, pump_checked_frame,
+    HEADLESS_GUI_TIMEOUT, STABILITY_FRAMES, WORKSPACE_SCREEN, check_modal_stability,
+    click_modal_label, click_pane_label, make_temp_dir, pump_checked_frame, pump_modals_checked,
+    pump_pane_checked,
 };
 
 const OFFSCREEN_W: u32 = 320;
@@ -59,14 +60,12 @@ pub(super) fn run_settings_section_group(
     let mut violations = Vec::new();
 
     app.open_settings_modal(SettingsSection::General);
-    let stability = assert_modal_stability_and_ascii_glyphs(
+    let stability = check_modal_stability(
+        app,
         ctx,
         "Application Settings",
         "chipcutter_application_settings_modal",
-        MODAL_SCREEN,
         &mut ft,
-        STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     cap.modal_stability = Some(stability);
 
@@ -95,14 +94,7 @@ fn drive_settings_general(
     cap: &mut GuiR4SettingsCapture,
 ) {
     cap.sections_visited += 1;
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        ft,
-        "Inches (in)",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        violations,
-    );
+    let _ = click_modal_label(app, ctx, ft, "Inches (in)", violations);
     cap.units_switched = app.display_unit() == DisplayUnit::Inch;
 
     let orig_theme = app.active_theme();
@@ -112,14 +104,7 @@ fn drive_settings_general(
         "Show Welcome Gallery on startup",
         "Reset Default Workspace Layout",
     ] {
-        let _ = click_rendered_label(
-            ctx,
-            MODAL_SCREEN,
-            ft,
-            btn,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
-            violations,
-        );
+        let _ = click_modal_label(app, ctx, ft, btn, violations);
     }
 }
 
@@ -130,14 +115,7 @@ fn drive_settings_viewport(
     violations: &mut Vec<String>,
     cap: &mut GuiR4SettingsCapture,
 ) {
-    if click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        ft,
-        "Viewport & Navigation",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        violations,
-    ) {
+    if click_modal_label(app, ctx, ft, "Viewport & Navigation", violations) {
         cap.sections_visited += 1;
     }
     let was_ortho = app.camera().projection.is_orthographic();
@@ -147,14 +125,7 @@ fn drive_settings_viewport(
         "Orthographic"
     };
     for lbl in [target_proj_label, "Show active Setup WCS XY reference grid"] {
-        let _ = click_rendered_label(
-            ctx,
-            MODAL_SCREEN,
-            ft,
-            lbl,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
-            violations,
-        );
+        let _ = click_modal_label(app, ctx, ft, lbl, violations);
     }
     cap.mouse_preset_and_projection_switched =
         app.camera().projection.is_orthographic() != was_ortho;
@@ -167,40 +138,23 @@ fn drive_settings_sim_and_machine(
     violations: &mut Vec<String>,
     cap: &mut GuiR4SettingsCapture,
 ) {
-    if click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        ft,
-        "Simulation",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        violations,
-    ) {
+    if click_modal_label(app, ctx, ft, "Simulation", violations) {
         cap.sections_visited += 1;
     }
     let pre_skin = app.sim_panel_mut().mesh_skinning;
-    let _ = click_rendered_label(
+    let _ = click_modal_label(
+        app,
         ctx,
-        MODAL_SCREEN,
         ft,
         "Smooth Skinned Surfaces (Mesh Skinning)",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
         violations,
     );
     cap.sim_engine_and_skinning_switched = app.sim_panel_mut().mesh_skinning != pre_skin;
 
-    if click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        ft,
-        "Machine Defaults",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        violations,
-    ) {
+    if click_modal_label(app, ctx, ft, "Machine Defaults", violations) {
         cap.sections_visited += 1;
     }
-    let (_, m_texts, _) = pump_checked_frame(ctx, MODAL_SCREEN, ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
-    });
+    let (_, m_texts, _) = pump_modals_checked(app, ctx, ft);
     cap.default_machine_switched = m_texts
         .iter()
         .any(|t| t.contains("Travel") && t.contains("RPM"));
@@ -213,25 +167,11 @@ fn drive_settings_mcp_server(
     violations: &mut Vec<String>,
     cap: &mut GuiR4SettingsCapture,
 ) {
-    if click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        ft,
-        "MCP Server",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        violations,
-    ) {
+    if click_modal_label(app, ctx, ft, "MCP Server", violations) {
         cap.sections_visited += 1;
     }
     for btn in ["Generate Token", "Copy MCP Client JSON", "Save Settings"] {
-        let _ = click_rendered_label(
-            ctx,
-            MODAL_SCREEN,
-            ft,
-            btn,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
-            violations,
-        );
+        let _ = click_modal_label(app, ctx, ft, btn, violations);
     }
     cap.mcp_scopes_and_token_rendered = app
         .prefs()
@@ -257,40 +197,22 @@ pub(super) fn run_machine_manager_clone(
     app.open_machine_manager_modal(None);
     app.machine_manager_modal_mut().custom_save_dir = Some(dir);
 
-    let stability = assert_modal_stability_and_ascii_glyphs(
+    let stability = check_modal_stability(
+        app,
         ctx,
         "Machine Manager",
         "chipcutter_machine_manager_modal",
-        MODAL_SCREEN,
         &mut ft,
-        STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     cap.modal_stability = Some(stability);
 
     app.machine_manager_modal_mut().search_query = "Carvera".to_string();
-    let (_, search_texts, _) = pump_checked_frame(ctx, MODAL_SCREEN, &mut ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
-    });
+    let (_, search_texts, _) = pump_modals_checked(app, ctx, &mut ft);
     cap.search_filtered_machines = search_texts.iter().any(|t| t.contains("Carvera"));
     app.machine_manager_modal_mut().search_query.clear();
 
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Clone to Customize...",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Create Clone",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
+    let _ = click_modal_label(app, ctx, &mut ft, "Clone to Customize...", &mut violations);
+    let _ = click_modal_label(app, ctx, &mut ft, "Create Clone", &mut violations);
 
     cap.machine_count_after = app.machines().len();
     if cap.machine_count_after == cap.machine_count_before + 1 {
@@ -320,9 +242,7 @@ pub(super) fn run_machine_manager_edit_and_apply(
     ];
     for tab in tabs {
         app.machine_manager_modal_mut().tab = tab;
-        let (_, texts, v) = pump_checked_frame(ctx, MODAL_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_modals_frame(ui.ctx());
-        });
+        let (_, texts, v) = pump_modals_checked(app, ctx, &mut ft);
         violations.extend(v);
         if !texts.is_empty() {
             cap.tabs_visited += 1;
@@ -346,27 +266,11 @@ pub(super) fn run_machine_manager_edit_and_apply(
         cap.edited_travel_and_spindle = true;
     }
     app.machine_manager_modal_mut().tab = MachineEditorTab::Rotary;
-    let (_, rot_texts, _) = pump_checked_frame(ctx, MODAL_SCREEN, &mut ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
-    });
+    let (_, rot_texts, _) = pump_modals_checked(app, ctx, &mut ft);
     cap.edited_rotary_and_tools_tab = rot_texts.iter().any(|t| t.contains("Rotary"));
 
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Use in Current Project",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Set as Default",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
+    let _ = click_modal_label(app, ctx, &mut ft, "Use in Current Project", &mut violations);
+    let _ = click_modal_label(app, ctx, &mut ft, "Set as Default", &mut violations);
     cap.applied_as_project_and_default =
         cap.cloned_custom_machine_id.as_deref().is_some_and(|cid| {
             app.project()
@@ -391,14 +295,7 @@ pub(super) fn run_machine_manager_delete_custom(
     let idx = app.machine_manager_modal_mut().selected_idx;
     cap.cloned_custom_machine_id = app.machines().get(idx).map(|m| m.id.clone());
 
-    let _ = click_rendered_label(
-        ctx,
-        MODAL_SCREEN,
-        &mut ft,
-        "Delete Custom",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
-        &mut violations,
-    );
+    let _ = click_modal_label(app, ctx, &mut ft, "Delete Custom", &mut violations);
     cap.machine_count_after = app.machines().len();
     cap.cloned_machine_still_present = cap
         .cloned_custom_machine_id
@@ -454,9 +351,7 @@ pub(super) fn run_gcode_preview_tabs_and_profile(
 
     app.focus_workspace_pane_headless(WorkspacePane::GCodePreview);
     for _ in 0..3 {
-        let (_, _, v) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
-        });
+        let (_, _, v) = pump_pane_checked(app, ctx, WorkspacePane::GCodePreview, &mut ft);
         cap.exotic_glyph_violations.extend(v);
         cap.pane_frames_audited += 1;
     }
@@ -468,32 +363,32 @@ pub(super) fn run_gcode_preview_tabs_and_profile(
             app.gcode_panel().cached_files[1].filename,
             app.gcode_panel().cached_files[1].line_count
         );
-        let _ = click_rendered_label(
+        let _ = click_pane_label(
+            app,
             ctx,
-            WORKSPACE_SCREEN,
+            WorkspacePane::GCodePreview,
             &mut ft,
             &tab2_label,
-            |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
             &mut cap.exotic_glyph_violations,
         );
         cap.file_tab_switched = app.gcode_panel().selected_file_tab == 1;
     } else {
         cap.file_tab_switched = cap.split_file_count >= 1;
     }
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::GCodePreview,
         &mut ft,
         "Copy G-Code",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
         &mut cap.exotic_glyph_violations,
     );
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::GCodePreview,
         &mut ft,
         "Inspect / Customize Post…",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
         &mut cap.exotic_glyph_violations,
     );
     cap.post_inspector_action_emitted = app.post_profile_inspector_modal_mut().open;
@@ -501,9 +396,7 @@ pub(super) fn run_gcode_preview_tabs_and_profile(
 
     crate::driver::gui::precondition_seeders::seed_setup_post_profile(app, 0, "linuxcnc");
     app.gcode_panel_mut().invalidate_preview();
-    let (_, _, v_lc) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-        app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
-    });
+    let (_, _, v_lc) = pump_pane_checked(app, ctx, WorkspacePane::GCodePreview, &mut ft);
     cap.exotic_glyph_violations.extend(v_lc);
     cap.post_profile_switched = !app.gcode_panel().cached_files.is_empty();
 
@@ -512,10 +405,7 @@ pub(super) fn run_gcode_preview_tabs_and_profile(
     app.open_gcode_backplot_text_headless("preview_bp.nc".to_string(), nc.to_string(), ctx);
     app.wait_for_backplot_settled(ctx, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
-    let (_, bp_texts, v_bp) =
-        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
-        });
+    let (_, bp_texts, v_bp) = pump_pane_checked(app, ctx, WorkspacePane::GCodePreview, &mut ft);
     cap.exotic_glyph_violations.extend(v_bp);
     cap.backplot_gcode_viewer_rendered = bp_texts
         .iter()
@@ -533,19 +423,17 @@ pub(super) fn run_gcode_export_safety_gates(
     prepare_split_tool_gcode_workspace(app, ctx)?;
     app.focus_workspace_pane_headless(WorkspacePane::GCodePreview);
     for _ in 0..3 {
-        let (_, _, v) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
-        });
+        let (_, _, v) = pump_pane_checked(app, ctx, WorkspacePane::GCodePreview, &mut ft);
         cap.exotic_glyph_violations.extend(v);
         cap.pane_frames_audited += 1;
     }
 
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::GCodePreview,
         &mut ft,
         "Export G-Code…",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
         &mut cap.exotic_glyph_violations,
     );
     let unverified_rep = assert_modal_stability_and_ascii_glyphs(
@@ -558,12 +446,12 @@ pub(super) fn run_gcode_export_safety_gates(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
     )?;
     cap.unverified_safety_gate_stability = Some(unverified_rep);
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::GCodePreview,
         &mut ft,
         "Cancel",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
         &mut cap.exotic_glyph_violations,
     );
 
@@ -605,12 +493,12 @@ pub(super) fn run_gcode_export_safety_gates(
     });
     app.install_headless_simulation(0, Arc::new(sim_res), None);
 
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::GCodePreview,
         &mut ft,
         "Export G-Code…",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
         &mut cap.exotic_glyph_violations,
     );
     let crash_rep = assert_modal_stability_and_ascii_glyphs(
@@ -623,12 +511,12 @@ pub(super) fn run_gcode_export_safety_gates(
         |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
     )?;
     cap.crash_safety_gate_stability = Some(crash_rep);
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::GCodePreview,
         &mut ft,
         "Cancel",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
         &mut cap.exotic_glyph_violations,
     );
 
@@ -689,12 +577,12 @@ pub(super) fn run_simulation_jump_end(
         .as_ref()
         .map_or(0.0, |r| r.timeline.total_time_sec);
     cap.time_before_sec = app.sim_panel_mut().current_time_sec;
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::SimulationTimeline,
         &mut ft,
         "End",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
     cap.pane_frames_audited += 1;
@@ -763,20 +651,20 @@ pub(super) fn run_simulation_next_op_and_tool(
     let mut ft = 1.0_f64;
     ensure_simulated_setup(app, ctx)?;
     app.sim_panel_mut().current_time_sec = 0.0;
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::SimulationTimeline,
         &mut ft,
         "Next Op",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::SimulationTimeline,
         &mut ft,
         "Next Tool",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
     cap.pane_frames_audited += 2;
@@ -795,12 +683,12 @@ pub(super) fn run_simulation_play(
     app.sim_panel_mut().current_time_sec = 0.0;
     app.sim_panel_mut().speed_multiplier = 10.0;
     cap.speed_multiplier_changed = (app.sim_panel_mut().speed_multiplier - 10.0).abs() < 1e-6;
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::SimulationTimeline,
         &mut ft,
         "Play",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
     for _ in 0..4 {
@@ -824,12 +712,12 @@ pub(super) fn run_simulation_pause(
     let mut cap = GuiR4SimulationUiCapture::default();
     let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
     ensure_simulated_setup(app, ctx)?;
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::SimulationTimeline,
         &mut ft,
         "Pause",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
     cap.pane_frames_audited += 1;
@@ -846,12 +734,12 @@ pub(super) fn run_simulation_scrub_dist(
     let mut cap = GuiR4SimulationUiCapture::default();
     let mut ft = 1.0_f64;
     ensure_simulated_setup(app, ctx)?;
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::SimulationTimeline,
         &mut ft,
         "Dist",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
     cap.pane_frames_audited += 1;
@@ -867,12 +755,12 @@ pub(super) fn run_simulation_scrub_time(
     let mut cap = GuiR4SimulationUiCapture::default();
     let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
     ensure_simulated_setup(app, ctx)?;
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::SimulationTimeline,
         &mut ft,
         "Time",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
     cap.pane_frames_audited += 1;
@@ -899,20 +787,20 @@ pub(super) fn run_simulation_reset_tolerances(
     let mut cap = GuiR4SimulationUiCapture::default();
     let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
     ensure_simulated_setup(app, ctx)?;
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::SimulationTimeline,
         &mut ft,
         "Verification Tolerances",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::SimulationTimeline,
         &mut ft,
         "Reset Defaults",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
     cap.pane_frames_audited += 2;
@@ -940,17 +828,13 @@ pub(super) fn run_simulation_inspect_metrology_cards(
     app.sim_panel_mut().current_time_sec = total_t;
     app.set_sim_stock_display_mode_headless(SimStockDisplayMode::ErrorHeatmap);
     let (_, err_texts, v_e) =
-        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline);
-        });
+        pump_pane_checked(app, ctx, WorkspacePane::SimulationTimeline, &mut ft);
     cap.exotic_glyph_violations.extend(v_e);
     cap.pane_frames_audited += 1;
 
     app.set_sim_stock_display_mode_headless(SimStockDisplayMode::FinishEstimateHeatmap);
     let (_, fin_texts, v_f) =
-        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline);
-        });
+        pump_pane_checked(app, ctx, WorkspacePane::SimulationTimeline, &mut ft);
     cap.exotic_glyph_violations.extend(v_f);
     cap.pane_frames_audited += 1;
     cap.metrology_and_finish_cards_rendered = !err_texts.is_empty() && !fin_texts.is_empty();
@@ -960,9 +844,7 @@ pub(super) fn run_simulation_inspect_metrology_cards(
         let _ = app.simulate_all_setups_and_wait_headless(ctx, HEADLESS_GUI_TIMEOUT);
     }
     let (_, sum_texts, v_s) =
-        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline);
-        });
+        pump_pane_checked(app, ctx, WorkspacePane::SimulationTimeline, &mut ft);
     cap.exotic_glyph_violations.extend(v_s);
     cap.pane_frames_audited += 1;
     cap.multi_setup_summary_rendered = sum_texts
@@ -1025,12 +907,12 @@ pub(super) fn run_sim_heatmap_visual(
             (SimStockDisplayMode::FinishEstimateHeatmap, "Finish")
         }
     };
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::SimulationTimeline,
         &mut ft,
         btn_label,
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::SimulationTimeline),
         &mut cap.exotic_glyph_violations,
     );
     if app.sim_stock_display_mode() != target_mode {
@@ -1040,9 +922,7 @@ pub(super) fn run_sim_heatmap_visual(
     cap.pane_frames_audited += 1;
 
     // Render Viewport3D to exercise `draw_sim_heatmap_legend_overlay` and inspect active legend.
-    let (_, _, v_vp) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-        app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
-    });
+    let (_, _, v_vp) = pump_pane_checked(app, ctx, WorkspacePane::Viewport3D, &mut ft);
     cap.exotic_glyph_violations.extend(v_vp);
     cap.pane_frames_audited += 1;
 
@@ -1110,10 +990,7 @@ pub(super) fn run_viewport_extended_modes(
     app.set_active_setup_idx(1.min(app.project().setups.len().saturating_sub(1)));
     app.set_viewport_visibility_headless(Some(true), Some(true), Some(true), Some(true), None);
     app.run_palette_command(CommandId::FitToViewport, ctx);
-    let (_, fp_texts, v_fp) =
-        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
-        });
+    let (_, fp_texts, v_fp) = pump_pane_checked(app, ctx, WorkspacePane::Viewport3D, &mut ft);
     cap.exotic_glyph_violations.extend(v_fp);
     cap.probed_pin_callout_rendered = app.highlight().probed_pin_datum.is_some()
         && fp_texts
@@ -1221,10 +1098,7 @@ pub(super) fn run_viewport_extended_modes(
         Some((DVec3::new(20.0, 10.0, 5.0), "GRID", DVec2::new(20.0, 10.0))),
     );
     // Render Viewport3D to paint the snap badge text and verify zero exotic glyphs.
-    let (_, snap_texts, v_snap) =
-        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
-        });
+    let (_, snap_texts, v_snap) = pump_pane_checked(app, ctx, WorkspacePane::Viewport3D, &mut ft);
     cap.exotic_glyph_violations.extend(v_snap);
     // Re-install preview overlay (ui_viewport_3d clears transient preview each frame) before offscreen capture.
     app.set_sketch_preview_overlay_headless(

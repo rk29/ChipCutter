@@ -22,10 +22,7 @@ use chip_tools::{CutterGeometry, ProjectMaterialSelection, ToolId, default_start
 use egui::{Key, Modifiers};
 
 use crate::{
-    builders::{
-        geometry::build_parametric_multi_body_step,
-        gui_harness::{assert_modal_stability_and_ascii_glyphs, key_press},
-    },
+    builders::{geometry::build_parametric_multi_body_step, gui_harness::key_press},
     driver::{
         GuiM8BackplotGcodeCapture, GuiM8BrowserSectionsCapture, GuiM8SettingsPropsPostCapture,
         GuiM8SpecialtyCardsCapture, GuiM8ToolbarSamplesCapture, GuiShellPanelsOutcome,
@@ -35,8 +32,8 @@ use crate::{
 };
 
 use super::{
-    HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label,
-    make_temp_dir, pump_checked_frame,
+    HEADLESS_GUI_TIMEOUT, WORKSPACE_SCREEN, check_modal_stability, click_modal_label,
+    click_pane_label, click_rendered_label, make_temp_dir, pump_checked_frame, pump_pane_checked,
 };
 
 // ── Quick Toolbar, Revision Reload Banner & Built-In Sample Loaders ─────────────────
@@ -474,14 +471,12 @@ pub(super) fn run_m8_settings_mcp_and_custom_material(
     let mut ft = 1.0_f64;
 
     app.open_settings_modal(SettingsSection::McpServer);
-    let stab = assert_modal_stability_and_ascii_glyphs(
+    let stab = check_modal_stability(
+        app,
         ctx,
         "Settings MCP Server",
         "chipcutter_application_settings_modal",
-        MODAL_SCREEN,
         &mut ft,
-        STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     cap.settings_stability = Some(stab);
 
@@ -570,31 +565,27 @@ pub(super) fn run_m8_post_profile_clone_and_tabs(
     let mut ft = 1.0_f64;
 
     app.open_post_profile_inspector_modal(Some("linuxcnc_4axis"));
-    let post_stab = assert_modal_stability_and_ascii_glyphs(
+    let post_stab = check_modal_stability(
+        app,
         ctx,
         "Post Profile Inspector",
         "chipcutter_post_profile_inspector_modal",
-        MODAL_SCREEN,
         &mut ft,
-        STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     cap.post_stability = Some(post_stab);
 
-    let _ = click_rendered_label(
+    let _ = click_modal_label(
+        app,
         ctx,
-        MODAL_SCREEN,
         &mut ft,
         "Clone to Custom .post.toml",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
         &mut cap.exotic_glyph_violations,
     );
-    let _ = click_rendered_label(
+    let _ = click_modal_label(
+        app,
         ctx,
-        MODAL_SCREEN,
         &mut ft,
         "Create Clone",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
         &mut cap.exotic_glyph_violations,
     );
     cap.post_profile_cloned = true;
@@ -644,9 +635,7 @@ pub(super) fn run_m8_backplot_stock_modes(
     app.wait_for_backplot_settled(ctx, HEADLESS_GUI_TIMEOUT)
         .map_err(StepError::Execution)?;
 
-    let (_, _, v_bpg) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-        app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
-    });
+    let (_, _, v_bpg) = pump_pane_checked(app, ctx, WorkspacePane::GCodePreview, &mut ft);
     cap.exotic_glyph_violations.extend(v_bpg);
 
     let (_, top_texts, v_top) =
@@ -715,21 +704,18 @@ pub(super) fn run_m8_gcode_split_preview_export(
             .map_err(StepError::Execution)?;
     }
     app.gcode_panel_mut().invalidate_preview();
-    let (_, gc_texts, v_gc) =
-        pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-            app.render_headless_single_pane(ui, WorkspacePane::GCodePreview);
-        });
+    let (_, gc_texts, v_gc) = pump_pane_checked(app, ctx, WorkspacePane::GCodePreview, &mut ft);
     cap.exotic_glyph_violations.extend(v_gc);
     cap.gcode_preview_split_tabs_rendered = gc_texts
         .iter()
         .any(|t| t.contains("G21") || t.contains(".nc") || t.contains("Export"));
 
-    let _ = click_rendered_label(
+    let _ = click_pane_label(
+        app,
         ctx,
-        WORKSPACE_SCREEN,
+        WorkspacePane::GCodePreview,
         &mut ft,
         "Export",
-        |ui| app.render_headless_single_pane(ui, WorkspacePane::GCodePreview),
         &mut cap.exotic_glyph_violations,
     );
     cap.gcode_export_gate_triggered = !app.gcode_panel().cached_files.is_empty();

@@ -34,18 +34,9 @@ fn build_pattern_mcp_args(setup_id: &str, spec: &PartPatternSpec) -> Value {
             spacing_x_mm,
             spacing_y_mm,
             alternating_mirror_x,
-        } => json!({
-            "setup": setup_id,
-            "action": "apply",
-            "mode": "rect",
-            "pattern_id": pattern_id,
-            "source_part": source.to_selector_string(),
-            "count_x": count_x,
-            "count_y": count_y,
-            "spacing_x_mm": spacing_x_mm,
-            "spacing_y_mm": spacing_y_mm,
-            "alternating_mirror_x": alternating_mirror_x,
-        }),
+        } => {
+            json!({ "setup": setup_id, "action": "apply", "mode": "rect", "pattern_id": pattern_id, "source_part": source.to_selector_string(), "count_x": count_x, "count_y": count_y, "spacing_x_mm": spacing_x_mm, "spacing_y_mm": spacing_y_mm, "alternating_mirror_x": alternating_mirror_x })
+        }
         PartPatternSpec::Polar2D {
             pattern_id,
             source,
@@ -74,19 +65,9 @@ fn build_pattern_mcp_args(setup_id: &str, spec: &PartPatternSpec) -> Value {
             plane,
             offset_mm,
             keep_original,
-        } => json!({
-            "setup": setup_id,
-            "action": "apply",
-            "mode": "mirror",
-            "pattern_id": pattern_id,
-            "source_part": source.to_selector_string(),
-            "mirror_plane": match plane {
-                MirrorPlane::Yz => "yz",
-                MirrorPlane::Xz => "xz",
-            },
-            "offset_mm": offset_mm,
-            "keep_original": keep_original,
-        }),
+        } => {
+            json!({ "setup": setup_id, "action": "apply", "mode": "mirror", "pattern_id": pattern_id, "source_part": source.to_selector_string(), "mirror_plane": match plane { MirrorPlane::Yz => "yz", MirrorPlane::Xz => "xz" }, "offset_mm": offset_mm, "keep_original": keep_original })
+        }
     }
 }
 
@@ -100,12 +81,7 @@ fn build_nest_mcp_args(setup_id: &str, spec: &chip_cam::SheetNestSpec) -> Value 
     let quantities: Vec<Value> = spec
         .quantities
         .iter()
-        .map(|q| {
-            json!({
-                "part": q.part.to_selector_string(),
-                "quantity": q.quantity,
-            })
-        })
+        .map(|q| json!({ "part": q.part.to_selector_string(), "quantity": q.quantity }))
         .collect();
     let mut obj = serde_json::Map::new();
     obj.insert("setup".into(), json!(setup_id));
@@ -198,10 +174,7 @@ impl McpDriver {
         let extra = (!model_files.is_empty()).then_some(model_files);
         let (_dir, proj_path, mut session) =
             self.open_session_for_project("bdd_mcp_p47_clr", project, None, extra)?;
-        let mut args = json!({
-            "setup": setup_id,
-            "action": "clear",
-        });
+        let mut args = json!({ "setup": setup_id, "action": "clear" });
         if let Some(pid) = pattern_id
             && let Some(obj) = args.as_object_mut()
         {

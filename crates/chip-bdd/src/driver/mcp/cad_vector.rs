@@ -108,11 +108,7 @@ impl McpDriver {
         // 1. Always try strict reload first (`allow_needs_repick: false`).
         let (strict_err, strict_payload) = session.call_tool(
             "project_models",
-            json!({
-                "action": "reload",
-                "path": v2_path.display().to_string(),
-                "allow_needs_repick": false,
-            }),
+            json!({ "action": "reload", "path": v2_path.display().to_string(), "allow_needs_repick": false }),
         )?;
 
         let payload = if expect_needs_repick {
@@ -123,11 +119,7 @@ impl McpDriver {
             }
             session.call_tool_ok(
                 "project_models",
-                json!({
-                    "action": "reload",
-                    "path": v2_path.display().to_string(),
-                    "allow_needs_repick": true,
-                }),
+                json!({ "action": "reload", "path": v2_path.display().to_string(), "allow_needs_repick": true }),
             )?
         } else {
             if strict_err {
@@ -182,10 +174,8 @@ impl McpDriver {
         let proj_path = dir.join("mesh_job.chip.toml");
 
         let mut session = McpSession::start(None, Some(cfg_dir))?;
-        let mut import_args = json!({
-            "path": mesh_path.display().to_string(),
-            "replace_project": true,
-        });
+        let mut import_args =
+            json!({ "path": mesh_path.display().to_string(), "replace_project": true });
         if let Some(u) = mesh_unit_mcp_arg(unit_override)
             && let Some(obj) = import_args.as_object_mut()
         {
@@ -283,14 +273,7 @@ impl McpDriver {
         let mut session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "project_models",
-            json!({
-                "action": "transform",
-                "model_id": "model_1",
-                "rot_xyz_deg": xf.rotate_deg,
-                "scale_xyz": xf.scale,
-                "translate_mm": xf.translate_mm,
-                "mirror_x": xf.mirror_x,
-            }),
+            json!({ "action": "transform", "model_id": "model_1", "rot_xyz_deg": xf.rotate_deg, "scale_xyz": xf.scale, "translate_mm": xf.translate_mm, "mirror_x": xf.mirror_x }),
         )?;
         if is_err {
             return Ok(Err(CadError::InvalidTransform(error_payload_text(
@@ -360,12 +343,7 @@ impl McpDriver {
         let units_arg = vector_units_mcp_arg(units);
         let (is_err, payload) = session.call_tool(
             "cad_import_2d",
-            json!({
-                "path": dxf_path.display().to_string(),
-                "units": units_arg,
-                "join_tol_mm": join_tol_mm,
-                "new_project": true,
-            }),
+            json!({ "path": dxf_path.display().to_string(), "units": units_arg, "join_tol_mm": join_tol_mm, "new_project": true }),
         )?;
         if is_err {
             return Ok(Err(error_payload_text(&payload)));
@@ -415,11 +393,7 @@ impl McpDriver {
         let mut session = McpSession::start(None, Some(cfg_dir))?;
         let (is_err, payload) = session.call_tool(
             "cad_import_2d",
-            json!({
-                "path": svg_path.display().to_string(),
-                "svg_dpi": dpi,
-                "new_project": true,
-            }),
+            json!({ "path": svg_path.display().to_string(), "svg_dpi": dpi, "new_project": true }),
         )?;
         if is_err {
             return Ok(Err(error_payload_text(&payload)));
@@ -488,10 +462,7 @@ impl McpDriver {
             Some(bi) => format!("{}:{bi}", part_key.model_id),
             None => part_key.model_id.clone(),
         };
-        let mut args = json!({
-            "setup": setup_id,
-            "part": part_arg,
-        });
+        let mut args = json!({ "setup": setup_id, "part": part_arg });
         if let Some(obj) = args.as_object_mut() {
             if let Some(inc) = included {
                 obj.insert("included".to_string(), json!(inc));
@@ -532,12 +503,7 @@ impl McpDriver {
         let v2_path = TempWorkspacePool::write_file(&dir, v2_file_name, v2_bytes)?;
         let payload = session.call_tool_ok(
             "project_models",
-            json!({
-                "action": "reload",
-                "model_id": model_id,
-                "path": v2_path.display().to_string(),
-                "allow_needs_repick": false,
-            }),
+            json!({ "action": "reload", "model_id": model_id, "path": v2_path.display().to_string(), "allow_needs_repick": false }),
         )?;
 
         let mut reloaded_proj = session.read_project_manifest()?;

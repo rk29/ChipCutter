@@ -165,12 +165,10 @@ impl CliDriver {
                 chip_sim::SimComputeBackendChoice::Auto => "auto",
                 chip_sim::SimComputeBackendChoice::Gpu => "gpu",
             };
-            owned_args.push("--backend".to_string());
-            owned_args.push(backend_arg.to_string());
+            push_args!(owned_args; "--backend" backend_arg);
         }
         if req.tolerance_mm.is_some() || (req.verify_config.gouge_tol_mm - 0.05).abs() > 1e-6 {
-            owned_args.push("--tolerance".to_string());
-            owned_args.push(tol_mm.to_string());
+            push_args!(owned_args; "--tolerance" tol_mm);
         }
         owned_args.push("--report".to_string());
         owned_args.push(report_path.to_string_lossy().into_owned());
@@ -224,8 +222,7 @@ impl CliDriver {
             owned_args.push(cl_path.to_string_lossy().into_owned());
         }
 
-        let arg_refs: Vec<&str> = owned_args.iter().map(String::as_str).collect();
-        let out = run_cli(&arg_refs);
+        let out = run_cli(&owned_args);
 
         let parsed: ProjectSimReportJson = parse_cli_json(&out, "simulate --json")?;
         if out.success() != parsed.passed {
@@ -326,8 +323,7 @@ impl CliDriver {
             base_args.push("--engine".to_string());
             base_args.push(sim_engine_cli_arg(engine).to_string());
         } else if has_carryover {
-            base_args.push("--engine".to_string());
-            base_args.push("tri-dexel".to_string());
+            push_args!(base_args; "--engine" "tri-dexel");
         }
         if let Some(resolution) = req.resolution {
             base_args.push("--resolution".to_string());
@@ -339,8 +335,7 @@ impl CliDriver {
                 chip_sim::SimComputeBackendChoice::Auto => "auto",
                 chip_sim::SimComputeBackendChoice::Gpu => "gpu",
             };
-            base_args.push("--backend".to_string());
-            base_args.push(backend_arg.to_string());
+            push_args!(base_args; "--backend" backend_arg);
         }
         if (req.verify_config.gouge_tol_mm - 0.05).abs() > 1e-6 {
             base_args.push("--gouge-tol".to_string());
@@ -350,9 +345,8 @@ impl CliDriver {
         // 1. JSON mode with `--all-setups`
         let mut json_args = base_args.clone();
         json_args.push("--json".to_string());
-        let json_refs: Vec<&str> = json_args.iter().map(String::as_str).collect();
         let parsed: ProjectSimReportJson =
-            run_cli_json(&json_refs, "simulate --all-setups --json")?;
+            run_cli_json(&json_args, "simulate --all-setups --json")?;
         if !parsed.passed {
             return Err(StepError::Assertion(
                 "`simulate --all-setups --json` reported passed=false".to_string(),
@@ -366,8 +360,7 @@ impl CliDriver {
 
         // 2. Human-readable text mode with `--all-setups` when carryover is active
         if has_carryover {
-            let txt_refs: Vec<&str> = base_args.iter().map(String::as_str).collect();
-            let txt_out = run_cli(&txt_refs);
+            let txt_out = run_cli(&base_args);
             if !txt_out.success()
                 || !txt_out.stdout.contains("carried over from")
                 || !txt_out.stdout.contains("Cumulative Multi-Setup Metrology")
@@ -439,17 +432,9 @@ impl CliDriver {
         let proj_arg = proj_path.to_string_lossy();
         let out_arg = out_dir.to_string_lossy();
 
-        let out = run_cli(&[
-            "build",
-            &proj_arg,
-            "-o",
-            &out_arg,
-            "--setup",
-            &setup_id,
-            "--post",
-            &post_arg,
-            "--allow-warnings",
-        ]);
+        let out = run_cli(
+            &cli_args!("build" proj_arg "-o" out_arg "--setup" setup_id "--post" post_arg "--allow-warnings"),
+        );
         if !out.success() {
             return Ok(Err(cli_error_text(&out)));
         }
@@ -648,13 +633,11 @@ impl CliDriver {
                     chip_cam::StockAxis::Y => "y",
                     chip_cam::StockAxis::Z => "z",
                 };
-                argv.push("--stock-cyl".to_string());
-                argv.push(format!("{diameter_mm:.4},{length_mm:.4},{ax}"));
+                push_args!(argv; "--stock-cyl" (format!("{diameter_mm:.4},{length_mm:.4},{ax}")));
             }
         }
         if let Some(mid) = req.machine_id {
-            argv.push("--machine".to_string());
-            argv.push(mid.to_string());
+            push_args!(argv; "--machine" mid);
         }
         if let Some(bytes) = req.target_stl_bytes {
             let p = tmp.0.join("ref_target.stl");

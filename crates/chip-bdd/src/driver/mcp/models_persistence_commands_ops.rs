@@ -63,11 +63,7 @@ impl McpDriver {
                     Some(model_files),
                 )?;
                 let aux_path = TempWorkspacePool::write_file(&dir, &file_name, &bytes)?;
-                let mut args = json!({
-                    "action": "add",
-                    "path": aux_path.to_string_lossy().to_string(),
-                    "role": "part",
-                });
+                let mut args = json!({ "action": "add", "path": aux_path.to_string_lossy().to_string(), "role": "part" });
                 if let Some(eid) = explicit_id {
                     args["model_id"] = json!(eid);
                 }
@@ -110,11 +106,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "project_models",
-                    json!({
-                        "action": "transform",
-                        "model_idx": 0,
-                        "translate_mm": [shift_x_mm, shift_y_mm, 0.0],
-                    }),
+                    json!({ "action": "transform", "model_idx": 0, "translate_mm": [shift_x_mm, shift_y_mm, 0.0] }),
                 )?;
                 Ok(ModelsPersistenceCommandOutcome::ModelTransformed)
             }
@@ -182,13 +174,7 @@ impl McpDriver {
                 "p58_mcp_new_rotary",
                 "rotary_job.chip.toml",
                 project,
-                json!({
-                    "name": "Rotary Parity Job",
-                    "machine": "carvera",
-                    "stock_diameter": stock_diam_mm,
-                    "stock_length": stock_len_mm,
-                    "enable_rotary": true,
-                }),
+                json!({ "name": "Rotary Parity Job", "machine": "carvera", "stock_diameter": stock_diam_mm, "stock_length": stock_len_mm, "enable_rotary": true }),
             ),
             ModelsPersistenceCommandRequest::CreateNewProjectFixedBox {
                 box_x_mm,
@@ -198,13 +184,7 @@ impl McpDriver {
                 "p58_mcp_new_box",
                 "box_job.chip.toml",
                 project,
-                json!({
-                    "name": "Fixed Box Parity Job",
-                    "machine": "milo-1.5",
-                    "stock_x": box_x_mm,
-                    "stock_y": box_y_mm,
-                    "stock_z": box_z_mm,
-                }),
+                json!({ "name": "Fixed Box Parity Job", "machine": "milo-1.5", "stock_x": box_x_mm, "stock_y": box_y_mm, "stock_z": box_z_mm }),
             ),
             ModelsPersistenceCommandRequest::SaveProjectAs {
                 source_dir,
@@ -235,12 +215,7 @@ impl McpDriver {
         let v2_path = TempWorkspacePool::write_file(&dir, file_name, step_bytes)?;
         let (is_err, resp) = session.call_tool(
             "project_models",
-            json!({
-                "action": "reload",
-                "model_idx": 0,
-                "path": v2_path.to_string_lossy().to_string(),
-                "allow_needs_repick": allow_needs_repick,
-            }),
+            json!({ "action": "reload", "model_idx": 0, "path": v2_path.to_string_lossy().to_string(), "allow_needs_repick": allow_needs_repick }),
         )?;
         let _ = session.call_tool_ok("project_save", json!({}))?;
         let mut reloaded = ProjectDocument::load_from_path(&proj_path)
@@ -290,11 +265,7 @@ impl McpDriver {
         let args = match fault {
             ModelReloadFault::DuplicateModelId => {
                 let aux_path = TempWorkspacePool::write_file(&dir, aux.0, aux.1)?;
-                json!({
-                    "action": "add",
-                    "path": aux_path.to_string_lossy().to_string(),
-                    "model_id": existing_id,
-                })
+                json!({ "action": "add", "path": aux_path.to_string_lossy().to_string(), "model_id": existing_id })
             }
             ModelReloadFault::UnknownModelId => {
                 json!({ "action": "remove", "model_id": "nonexistent_model_id_999" })
@@ -307,12 +278,7 @@ impl McpDriver {
             }
             ModelReloadFault::ReloadNeedsRepickRejected => {
                 let bad_path = TempWorkspacePool::write_file(&dir, incompat.0, incompat.1)?;
-                json!({
-                    "action": "reload",
-                    "model_idx": 0,
-                    "path": bad_path.to_string_lossy().to_string(),
-                    "allow_needs_repick": false,
-                })
+                json!({ "action": "reload", "model_idx": 0, "path": bad_path.to_string_lossy().to_string(), "allow_needs_repick": false })
             }
         };
         let (is_err, resp) = session.call_tool("project_models", args)?;

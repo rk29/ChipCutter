@@ -133,15 +133,7 @@ impl CliDriver {
         let m2_arg = model2_path.to_string_lossy().to_string();
 
         let add_out = run_cli_ok(
-            &[
-                "project",
-                "add-model",
-                &proj_arg,
-                &m2_arg,
-                "--role",
-                "part",
-                "--json",
-            ],
+            &cli_args!("project" "add-model" proj_arg m2_arg "--role" "part" "--json"),
             "project add-model",
         )?;
         let added: CliAddModelResp = parse_cli_json(&add_out, "project add-model --json")?;
@@ -224,18 +216,7 @@ impl CliDriver {
         let o_arg = op_idx.to_string();
         let so_arg = format!("{stepover_mm:.4}");
         let _ = run_cli_ok(
-            &[
-                "op",
-                "edit",
-                &proj_arg,
-                "--setup",
-                &s_arg,
-                "--op",
-                &o_arg,
-                "--stepover",
-                &so_arg,
-                "--json",
-            ],
+            &cli_args!("op" "edit" proj_arg "--setup" s_arg "--op" o_arg "--stepover" so_arg "--json"),
             "op edit --stepover",
         )?;
         *project = ProjectDocument::load_from_path(&proj_path)
@@ -267,38 +248,15 @@ impl CliDriver {
         )?;
         let proj_arg = proj_path.to_string_lossy().to_string();
         let out = match kind {
-            InvalidCamParamKind::StockAnchor => run_cli(&[
-                "setup",
-                "set-wcs",
-                &proj_arg,
-                "--setup",
-                "0",
-                "--origin",
-                "stock-box-point",
-                "--anchor",
-                "totally_invalid_anchor",
-            ]),
-            InvalidCamParamKind::HeightExpression => run_cli(&[
-                "op",
-                "edit",
-                &proj_arg,
-                "--setup",
-                "0",
-                "--op",
-                "0",
-                "--bottom",
-                "not_a_valid_height_ref",
-            ]),
-            InvalidCamParamKind::CutterKind => run_cli(&[
-                "tools",
-                "add",
-                "--project",
-                &proj_arg,
-                "--type",
-                "bogus_cutter_type",
-                "--diameter",
-                "6.0",
-            ]),
+            InvalidCamParamKind::StockAnchor => run_cli(
+                &cli_args!("setup" "set-wcs" proj_arg "--setup" "0" "--origin" "stock-box-point" "--anchor" "totally_invalid_anchor"),
+            ),
+            InvalidCamParamKind::HeightExpression => run_cli(
+                &cli_args!("op" "edit" proj_arg "--setup" "0" "--op" "0" "--bottom" "not_a_valid_height_ref"),
+            ),
+            InvalidCamParamKind::CutterKind => run_cli(
+                &cli_args!("tools" "add" "--project" proj_arg "--type" "bogus_cutter_type" "--diameter" "6.0"),
+            ),
             InvalidCamParamKind::NonPositiveRpm => run_cli(&[
                 "op", "edit", &proj_arg, "--setup", "0", "--op", "0", "--rpm", "0",
             ]),
@@ -319,12 +277,8 @@ impl CliDriver {
 
         // Invoke real `generate-sample-step --tutorial` with an unknown token to extract the live
         // CLI `SampleCatalog::tutorial_slugs()` listing, plus resolve a legacy alias on disk.
-        let probe = run_cli(&[
-            "generate-sample-step",
-            &dummy_arg,
-            "--tutorial",
-            "__p50_slug_probe__",
-        ]);
+        let probe =
+            run_cli(&cli_args!("generate-sample-step" dummy_arg "--tutorial" "__p50_slug_probe__"));
         let combined = format!("{}{}", probe.stderr, probe.stdout);
 
         let mut drift_errors = Vec::new();
@@ -406,23 +360,7 @@ impl CliDriver {
         let nose_arg = format!("{nose_overhang_mm:.2}");
 
         let _ = run_cli_ok(
-            &[
-                "workholding",
-                "add-plate-clamp",
-                &proj_arg,
-                "--setup",
-                &s_arg,
-                "--fixture",
-                &f_arg,
-                "--grid",
-                "0,0",
-                "--strap",
-                &strap_arg,
-                "--nose",
-                &nose_arg,
-                "--snap",
-                "--json",
-            ],
+            &cli_args!("workholding" "add-plate-clamp" proj_arg "--setup" s_arg "--fixture" f_arg "--grid" "0,0" "--strap" strap_arg "--nose" nose_arg "--snap" "--json"),
             "workholding add-plate-clamp",
         )?;
         *project = ProjectDocument::load_from_path(&proj_path)

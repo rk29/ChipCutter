@@ -70,17 +70,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_p49_add", project, None, None)?;
         let resp = session.call_tool_ok(
             "tools_manage",
-            json!({
-                "action": "add",
-                "scope": "project",
-                "cutter_type": "tapered_ball",
-                "tip_diameter_mm": tip_diameter_mm,
-                "taper_angle_deg": taper_angle_deg,
-                "flute_length_mm": flute_length_mm,
-                "shank_diameter_mm": shank_diameter_mm,
-                "overall_length_mm": overall_length_mm,
-                "flutes": 2,
-            }),
+            json!({ "action": "add", "scope": "project", "cutter_type": "tapered_ball", "tip_diameter_mm": tip_diameter_mm, "taper_angle_deg": taper_angle_deg, "flute_length_mm": flute_length_mm, "shank_diameter_mm": shank_diameter_mm, "overall_length_mm": overall_length_mm, "flutes": 2 }),
         )?;
         let added_id = resp["added_tool_id"]
             .as_str()
@@ -115,17 +105,7 @@ impl McpDriver {
             self.open_session_for_project("bdd_mcp_p49_bad", project, None, None)?;
         let res = session.call_tool_ok(
             "tools_manage",
-            json!({
-                "action": "add",
-                "scope": "project",
-                "cutter_type": "tapered_ball",
-                "tip_diameter_mm": tip_diameter_mm,
-                "taper_angle_deg": taper_angle_deg,
-                "flute_length_mm": flute_length_mm,
-                "shank_diameter_mm": shank_diameter_mm,
-                "overall_length_mm": overall_length_mm,
-                "flutes": 2,
-            }),
+            json!({ "action": "add", "scope": "project", "cutter_type": "tapered_ball", "tip_diameter_mm": tip_diameter_mm, "taper_angle_deg": taper_angle_deg, "flute_length_mm": flute_length_mm, "shank_diameter_mm": shank_diameter_mm, "overall_length_mm": overall_length_mm, "flutes": 2 }),
         );
         let _ = session.call_tool_ok("project_save", json!({}))?;
         let reloaded = ProjectDocument::load_from_path(&proj_path)
@@ -175,12 +155,7 @@ impl McpDriver {
             {
                 let tool_val = session.call_tool_ok(
                     "tools_manage",
-                    json!({
-                        "action": "inspect",
-                        "scope": "global",
-                        "machine": machine_id,
-                        "tool": id,
-                    }),
+                    json!({ "action": "inspect", "scope": "global", "machine": machine_id, "tool": id }),
                 )?;
                 let tool: Tool = serde_json::from_value(tool_val).map_err(|e| {
                     StepError::Assertion(format!("parse MCP inspected tool '{id}': {e}"))

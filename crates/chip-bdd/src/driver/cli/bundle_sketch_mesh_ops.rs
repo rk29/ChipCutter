@@ -436,20 +436,7 @@ impl CliDriver {
         let dx_s = dx_mm.to_string();
         let dy_s = dy_mm.to_string();
         run_cli_ok(
-            &[
-                "sketch",
-                "move-entity",
-                &p_arg,
-                "--sketch",
-                sketch_id,
-                "--entity",
-                entity_id,
-                "--dx",
-                &dx_s,
-                "--dy",
-                &dy_s,
-                "--json",
-            ],
+            &cli_args!("sketch" "move-entity" p_arg "--sketch" sketch_id "--entity" entity_id "--dx" dx_s "--dy" dy_s "--json"),
             "sketch move-entity",
         )?;
         let mut reloaded = reload_project(&proj_path, "after sketch move-entity")?;
@@ -470,16 +457,7 @@ impl CliDriver {
             self.write_project_and_optional_model("bdd_cli_sketch_remove", project, None)?;
         let p_arg = proj_path.to_string_lossy().into_owned();
         run_cli_ok(
-            &[
-                "sketch",
-                "remove-entity",
-                &p_arg,
-                "--sketch",
-                sketch_id,
-                "--entity",
-                entity_id,
-                "--json",
-            ],
+            &cli_args!("sketch" "remove-entity" p_arg "--sketch" sketch_id "--entity" entity_id "--json"),
             "sketch remove-entity",
         )?;
         let mut reloaded = reload_project(&proj_path, "after sketch remove-entity")?;

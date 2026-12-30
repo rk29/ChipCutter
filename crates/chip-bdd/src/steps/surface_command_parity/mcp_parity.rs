@@ -3,9 +3,9 @@
 
 use chip_project::ProjectCommand;
 
-use super::dispatch_p60;
+use super::dispatch_mcp_parity;
 use crate::{
-    driver::surface_command_parity_types::{McpParityObs, SurfaceCommandParityRequest as Req},
+    driver::surface_command_parity_types::{McpParityObs, McpParityRequest as Req},
     registry::{StepError, StepRegistry},
     template::StepArgs,
     world::BddWorld,
@@ -15,9 +15,9 @@ pub fn register(reg: &mut StepRegistry) {
     reg.when_template(
         "I update the vise fixture clearance to {clearance:VarNum} mm through local automation",
         |w: &mut BddWorld, args: &StepArgs| {
-            dispatch_p60(
+            dispatch_mcp_parity(
                 w,
-                Req::McpUpdateViseClearance {
+                Req::UpdateViseClearance {
                     new_clearance_mm: args.var_num("clearance")?,
                 },
             )
@@ -33,7 +33,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "I attach an imported fixture model with default clearance through local automation",
-        |w| dispatch_p60(w, Req::McpAttachImportedFixtureDefaultClearance),
+        |w| dispatch_mcp_parity(w, Req::AttachImportedFixtureDefaultClearance),
     );
     reg.then(
         "local automation workholding listing shows imported fixture clearance 1 mm",
@@ -56,7 +56,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I build G-code for all setups through local automation",
-        |w| dispatch_p60(w, Req::McpBuildCarryoverWithCustomPost),
+        |w| dispatch_mcp_parity(w, Req::BuildCarryoverWithCustomPost),
     );
     reg.then(
         "the local automation build report confirms volumetric carryover simulation passed for both setups",
@@ -69,7 +69,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "I run local automation machinability advisor filtered to the second operation",
-        |w| dispatch_p60(w, Req::McpAdvisorCheckFilteredSecondOp),
+        |w| dispatch_mcp_parity(w, Req::AdvisorCheckFilteredSecondOp),
     );
     reg.then(
         "the filtered advisor report contains exactly 1 inspected operation",
@@ -78,7 +78,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "I attempt to update a missing fixture through local automation",
-        |w| dispatch_p60(w, Req::McpUpdateMissingFixture),
+        |w| dispatch_mcp_parity(w, Req::UpdateMissingFixture),
     );
     reg.then(
         "local automation rejects the fixture update with a not-found error",

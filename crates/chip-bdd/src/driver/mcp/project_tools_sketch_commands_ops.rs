@@ -110,11 +110,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "project_swap_machine",
-                    json!({
-                        "machine": target_machine_id,
-                        "sync_setups": sync_setups,
-                        "prune_unused": prune_unused,
-                    }),
+                    json!({ "machine": target_machine_id, "sync_setups": sync_setups, "prune_unused": prune_unused }),
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
             }
@@ -141,10 +137,7 @@ impl McpDriver {
                     ),
                     ProjectPropertyFault::UnknownSwapReplacementCutter => (
                         "project_swap_machine",
-                        json!({
-                            "machine": chip_machines::CARVERA_MACHINE_ID,
-                            "choices": { src_tid: "nonexistent_swap_cutter_p57" }
-                        }),
+                        json!({ "machine": chip_machines::CARVERA_MACHINE_ID, "choices": { src_tid: "nonexistent_swap_cutter_p57" } }),
                     ),
                 };
                 let (rejected, error_message) = self.call_mcp_project_fault_probe(
@@ -171,12 +164,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "tools_manage",
-                    json!({
-                        "action": "add",
-                        "scope": "project",
-                        "cutter_type": "flat",
-                        "diameter_mm": diameter_mm,
-                    }),
+                    json!({ "action": "add", "scope": "project", "cutter_type": "flat", "diameter_mm": diameter_mm }),
                 )?;
                 let tool_id = resp["tool"]["id"]
                     .as_str()
@@ -197,13 +185,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "tools_manage",
-                    json!({
-                        "action": "edit",
-                        "scope": "project",
-                        "tool": tool_id,
-                        "diameter_mm": diameter_mm,
-                        "shank_diameter_mm": diameter_mm,
-                    }),
+                    json!({ "action": "edit", "scope": "project", "tool": tool_id, "diameter_mm": diameter_mm, "shank_diameter_mm": diameter_mm }),
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
             }
@@ -255,14 +237,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "tools_manage",
-                    json!({
-                        "action": "upsert_preset",
-                        "scope": "project",
-                        "tool": tool_id,
-                        "preset_id": preset_id,
-                        "material_id": material_id,
-                        "preset": preset_val,
-                    }),
+                    json!({ "action": "upsert_preset", "scope": "project", "tool": tool_id, "preset_id": preset_id, "material_id": material_id, "preset": preset_val }),
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
             }
@@ -273,38 +248,21 @@ impl McpDriver {
             } => {
                 let before_tools = project.tools.clone();
                 let args = match fault {
-                    ToolLibraryFault::DuplicateCutterId => json!({
-                        "action": "add",
-                        "scope": "project",
-                        "tool": primary_tool_id,
-                        "cutter_type": "flat",
-                        "diameter_mm": 6.0,
-                    }),
-                    ToolLibraryFault::InvalidCutterGeometry => json!({
-                        "action": "add",
-                        "scope": "project",
-                        "tool": "p57_invalid_geom_tool",
-                        "cutter_type": "flat",
-                        "diameter_mm": 0.0,
-                    }),
-                    ToolLibraryFault::ReferencedPrimaryCutterWithoutForce => json!({
-                        "action": "remove",
-                        "scope": "project",
-                        "tool": primary_tool_id,
-                        "force": false,
-                    }),
-                    ToolLibraryFault::ReferencedVCarveClearingCutterWithoutForce => json!({
-                        "action": "remove",
-                        "scope": "project",
-                        "tool": clearing_tool_id,
-                        "force": false,
-                    }),
-                    ToolLibraryFault::UnknownCutterId => json!({
-                        "action": "remove",
-                        "scope": "project",
-                        "tool": "nonexistent_cutter_p57",
-                        "force": false,
-                    }),
+                    ToolLibraryFault::DuplicateCutterId => {
+                        json!({ "action": "add", "scope": "project", "tool": primary_tool_id, "cutter_type": "flat", "diameter_mm": 6.0 })
+                    }
+                    ToolLibraryFault::InvalidCutterGeometry => {
+                        json!({ "action": "add", "scope": "project", "tool": "p57_invalid_geom_tool", "cutter_type": "flat", "diameter_mm": 0.0 })
+                    }
+                    ToolLibraryFault::ReferencedPrimaryCutterWithoutForce => {
+                        json!({ "action": "remove", "scope": "project", "tool": primary_tool_id, "force": false })
+                    }
+                    ToolLibraryFault::ReferencedVCarveClearingCutterWithoutForce => {
+                        json!({ "action": "remove", "scope": "project", "tool": clearing_tool_id, "force": false })
+                    }
+                    ToolLibraryFault::UnknownCutterId => {
+                        json!({ "action": "remove", "scope": "project", "tool": "nonexistent_cutter_p57", "force": false })
+                    }
                 };
                 let (rejected, error_message) = self.call_mcp_project_fault_probe(
                     "bdd_mcp_p57_tool_fault",
@@ -361,13 +319,7 @@ impl McpDriver {
                     |dir| {
                         let dxf_path =
                             TempWorkspacePool::write_file(dir, "p57_vector.dxf", &dxf_bytes)?;
-                        Ok(json!({
-                            "path": dxf_path.display().to_string(),
-                            "setup": setup_id,
-                            "new_project": false,
-                            "units": "mm",
-                            "scale": scale_factor,
-                        }))
+                        Ok(json!({ "path": dxf_path.display().to_string(), "setup": setup_id, "new_project": false, "units": "mm", "scale": scale_factor }))
                     },
                 )?;
                 let sketch_id = resp["sketch_id"]
@@ -406,13 +358,7 @@ impl McpDriver {
                     |dir| {
                         let font_path =
                             TempWorkspacePool::write_file(dir, &font_file_name, &font_bytes)?;
-                        Ok(json!({
-                            "action": "add_text",
-                            "sketch": sketch_id,
-                            "text": "CAM",
-                            "font": format!("@{}", font_path.display()),
-                            "height": cap_height_mm,
-                        }))
+                        Ok(json!({ "action": "add_text", "sketch": sketch_id, "text": "CAM", "font": format!("@{ }", font_path.display()), "height": cap_height_mm }))
                     },
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
@@ -439,13 +385,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "sketch_manage",
-                    json!({
-                        "action": "move_entity",
-                        "sketch": sketch_id,
-                        "entity": entity_id,
-                        "dx": dx_mm,
-                        "dy": dy_mm,
-                    }),
+                    json!({ "action": "move_entity", "sketch": sketch_id, "entity": entity_id, "dx": dx_mm, "dy": dy_mm }),
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
             }
@@ -503,12 +443,7 @@ impl McpDriver {
                     project,
                     model_files,
                     "sketch_manage",
-                    json!({
-                        "action": "transform",
-                        "sketch": sketch_id,
-                        "scale": scale_factor,
-                        "dx_mm": shift_x_mm,
-                    }),
+                    json!({ "action": "transform", "sketch": sketch_id, "scale": scale_factor, "dx_mm": shift_x_mm }),
                 )?;
                 Ok(ProjectToolsSketchCommandOutcome::Done)
             }
@@ -541,19 +476,12 @@ impl McpDriver {
                     SketchAuthoringFault::BlankSketchName => {
                         json!({ "action": "create", "setup": setup_id, "name": "   " })
                     }
-                    SketchAuthoringFault::DuplicateEntityId => json!({
-                        "action": "add_circle",
-                        "sketch": sketch_id,
-                        "id": existing_entity_id,
-                        "diameter": 10.0,
-                    }),
-                    SketchAuthoringFault::NonFiniteMoveOffset => json!({
-                        "action": "move_entity",
-                        "sketch": sketch_id,
-                        "entity": existing_entity_id,
-                        "dx": "NaN",
-                        "dy": 0.0,
-                    }),
+                    SketchAuthoringFault::DuplicateEntityId => {
+                        json!({ "action": "add_circle", "sketch": sketch_id, "id": existing_entity_id, "diameter": 10.0 })
+                    }
+                    SketchAuthoringFault::NonFiniteMoveOffset => {
+                        json!({ "action": "move_entity", "sketch": sketch_id, "entity": existing_entity_id, "dx": "NaN", "dy": 0.0 })
+                    }
                     SketchAuthoringFault::ZeroLayerScaleFactor => {
                         json!({ "action": "transform", "sketch": sketch_id, "scale": 0.0 })
                     }
@@ -611,12 +539,7 @@ impl McpDriver {
         let mut session = McpSession::start(Some(proj_path.clone()), Some(cfg_dir))?;
         let resp = session.call_tool_ok(
             "tools_manage",
-            json!({
-                "action": "sync_from_global",
-                "scope": "project",
-                "tool": global_tool.id.0,
-                "overwrite_existing": overwrite_existing,
-            }),
+            json!({ "action": "sync_from_global", "scope": "project", "tool": global_tool.id.0, "overwrite_existing": overwrite_existing }),
         )?;
         let _ = session.call_tool_ok("project_save", json!({}))?;
         let mut reloaded = ProjectDocument::load_from_path(&proj_path)

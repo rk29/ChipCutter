@@ -1,14 +1,14 @@
 //! Focused CLI driver helpers for `workholding` subcommands
 //! (`cli_setup_op_workholding_commands.feature`).
 
-use std::collections::BTreeMap;
-
-use chip_project::ProjectDocument;
 use serde_json::Value;
 
 use crate::{
     driver::{
-        cli::{CliDriver, command_coverage::run_reject_batch, reload_project, run_cli_json},
+        cli::{
+            CliDriver, command_coverage::R2Proj, command_coverage::run_reject_batch,
+            reload_project, run_cli_json,
+        },
         cli_command_coverage_types::{
             CliR2FixtureKindOutcome, CliR2PlateAssemblyOutcome, CliR2RejectBatchOutcome,
             CliR2WizardOutcome,
@@ -125,17 +125,9 @@ impl CliDriver {
     pub(super) fn r2_workholding_add_parametric_kind(
         &mut self,
         kind: WorkholdingFixtureKind,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2FixtureKindOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_wh_add",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, proj_path, p) = self.stage_r2("bdd_r2_wh_add", ctx)?;
 
         let j_add = add_parametric_fixture_json(&p, kind)?;
         let fixture_id = j_add["fixture_id"].as_str().unwrap_or_default().to_string();
@@ -149,14 +141,14 @@ impl CliDriver {
                 arr.iter()
                     .any(|f| f["id"].as_str() == Some(fixture_id.as_str()))
             });
-        *project = reload_project(&proj_path, "after r2 workholding add")?;
+        *ctx.project = reload_project(&proj_path, "after r2 workholding add")?;
         self.r2_seed_id = Some(fixture_id.clone());
 
         Ok(CliR2FixtureKindOutcome {
             kind: kind.as_str().to_string(),
             fixture_id,
             listed_in_setup,
-            remaining_fixture_count: project.setups[0].fixtures.len(),
+            remaining_fixture_count: ctx.project.setups[0].fixtures.len(),
             removed_id: String::new(),
         })
     }
@@ -164,34 +156,17 @@ impl CliDriver {
     pub(super) fn r2_workholding_remove_parametric_kind(
         &mut self,
         kind: WorkholdingFixtureKind,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2FixtureKindOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_wh_rm",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, proj_path, p) = self.stage_r2("bdd_r2_wh_rm", ctx)?;
         let fixture_id = self
             .r2_seed_id
             .clone()
-            .or_else(|| project.setups[0].fixtures.first().map(|f| f.id.clone()))
+            .or_else(|| ctx.project.setups[0].fixtures.first().map(|f| f.id.clone()))
             .ok_or_else(|| StepError::MissingState("seeded parametric fixture id".to_string()))?;
 
         let j_rm: Value = run_cli_json(
-            &[
-                "workholding",
-                "remove",
-                &p,
-                "--setup",
-                "0",
-                "--id",
-                &fixture_id,
-                "--json",
-            ],
+            &cli_args!("workholding" "remove" p "--setup" "0" "--id" fixture_id "--json"),
             "workholding remove (json)",
         )?;
         let j_list: Value = run_cli_json(
@@ -203,7 +178,7 @@ impl CliDriver {
             .map_or(0, Vec::len);
         let after = reload_project(&proj_path, "after r2 workholding remove")?;
         let remaining_fixture_count = remaining_in_list.max(after.setups[0].fixtures.len());
-        *project = after;
+        *ctx.project = after;
 
         Ok(CliR2FixtureKindOutcome {
             kind: kind.as_str().to_string(),
@@ -216,31 +191,12 @@ impl CliDriver {
 
     pub(super) fn r2_workholding_plate_pin_and_clamp(
         &mut self,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2PlateAssemblyOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_wh_plate",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, proj_path, p) = self.stage_r2("bdd_r2_wh_plate", ctx)?;
 
         let j_plate: Value = run_cli_json(
-            &[
-                "workholding",
-                "add-plate",
-                &p,
-                "--setup",
-                "0",
-                "--preset",
-                "smw-20mm",
-                "--pattern",
-                "checkerboard",
-                "--json",
-            ],
+            &cli_args!("workholding" "add-plate" p "--setup" "0" "--preset" "smw-20mm" "--pattern" "checkerboard" "--json"),
             "workholding add-plate (json)",
         )?;
         let fixture_id = j_plate["fixture_id"]
@@ -248,41 +204,14 @@ impl CliDriver {
             .unwrap_or_default()
             .to_string();
         let j_pin: Value = run_cli_json(
-            &[
-                "workholding",
-                "add-pin",
-                &p,
-                "--setup",
-                "0",
-                "--fixture",
-                &fixture_id,
-                "--grid",
-                "1,1",
-                "--reference-datum",
-                "--snap",
-                "--json",
-            ],
+            &cli_args!("workholding" "add-pin" p "--setup" "0" "--fixture" fixture_id "--grid" "1,1" "--reference-datum" "--snap" "--json"),
             "workholding add-pin (json)",
         )?;
         let j_clamp: Value = run_cli_json(
-            &[
-                "workholding",
-                "add-plate-clamp",
-                &p,
-                "--setup",
-                "0",
-                "--fixture",
-                &fixture_id,
-                "--grid",
-                "2,0",
-                "--yaw",
-                "180",
-                "--snap",
-                "--json",
-            ],
+            &cli_args!("workholding" "add-plate-clamp" p "--setup" "0" "--fixture" fixture_id "--grid" "2,0" "--yaw" "180" "--snap" "--json"),
             "workholding add-plate-clamp (json)",
         )?;
-        *project = reload_project(&proj_path, "after r2 workholding plate")?;
+        *ctx.project = reload_project(&proj_path, "after r2 workholding plate")?;
 
         Ok(CliR2PlateAssemblyOutcome {
             fixture_id,
@@ -294,33 +223,14 @@ impl CliDriver {
     pub(super) fn r2_workholding_run_wizard(
         &mut self,
         wizard: WorkholdingWizardKind,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2WizardOutcome, StepError> {
-        let (dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_wh_wiz",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (dir, proj_path, p) = self.stage_r2("bdd_r2_wh_wiz", ctx)?;
 
         let outcome = match wizard {
             WorkholdingWizardKind::FlipJig => {
                 let j: Value = run_cli_json(
-                    &[
-                        "workholding",
-                        "flip-jig",
-                        &p,
-                        "--setup",
-                        "0",
-                        "--axis",
-                        "y",
-                        "--count",
-                        "4",
-                        "--json",
-                    ],
+                    &cli_args!("workholding" "flip-jig" p "--setup" "0" "--axis" "y" "--count" "4" "--json"),
                     "workholding flip-jig (json)",
                 )?;
                 CliR2WizardOutcome {
@@ -331,22 +241,7 @@ impl CliDriver {
             }
             WorkholdingWizardKind::FixturePlate => {
                 let j: Value = run_cli_json(
-                    &[
-                        "workholding",
-                        "plate-flip-wizard",
-                        &p,
-                        "--setup",
-                        "0",
-                        "--preset",
-                        "smw-20mm",
-                        "--flip-axis",
-                        "x",
-                        "--pin-count",
-                        "2",
-                        "--clamp-count",
-                        "2",
-                        "--json",
-                    ],
+                    &cli_args!("workholding" "plate-flip-wizard" p "--setup" "0" "--preset" "smw-20mm" "--flip-axis" "x" "--pin-count" "2" "--clamp-count" "2" "--json"),
                     "workholding plate-flip-wizard (json)",
                 )?;
                 CliR2WizardOutcome {
@@ -359,19 +254,7 @@ impl CliDriver {
                 let stl_dir = dir.join("sj_stl");
                 let sd_s = stl_dir.to_string_lossy().into_owned();
                 let j: Value = run_cli_json(
-                    &[
-                        "workholding",
-                        "soft-jaws",
-                        &p,
-                        "--setup",
-                        "0",
-                        "--bolt-pattern",
-                        "milo4",
-                        "--add-setup",
-                        "--export-stl-dir",
-                        &sd_s,
-                        "--json",
-                    ],
+                    &cli_args!("workholding" "soft-jaws" p "--setup" "0" "--bolt-pattern" "milo4" "--add-setup" "--export-stl-dir" sd_s "--json"),
                     "workholding soft-jaws (json)",
                 )?;
                 CliR2WizardOutcome {
@@ -383,23 +266,15 @@ impl CliDriver {
                 }
             }
         };
-        *project = reload_project(&proj_path, "after r2 workholding wizard")?;
+        *ctx.project = reload_project(&proj_path, "after r2 workholding wizard")?;
         Ok(outcome)
     }
 
     pub(super) fn r2_workholding_reject_invalid(
         &mut self,
-        project: &mut ProjectDocument,
-        model_bytes: Option<(&str, &[u8])>,
-        extra_model_files: &BTreeMap<String, Vec<u8>>,
+        ctx: &mut R2Proj<'_>,
     ) -> Result<CliR2RejectBatchOutcome, StepError> {
-        let (_dir, proj_path) = self.write_project_and_models(
-            "bdd_r2_wh_inv",
-            project,
-            model_bytes,
-            Some(extra_model_files),
-        )?;
-        let p = proj_path.to_string_lossy().into_owned();
+        let (_dir, _proj_path, p) = self.stage_r2("bdd_r2_wh_inv", ctx)?;
         run_reject_batch(&[
             (
                 "bad vise preset",

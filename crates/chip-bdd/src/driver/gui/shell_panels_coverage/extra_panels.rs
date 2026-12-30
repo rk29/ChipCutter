@@ -24,10 +24,7 @@ use chip_sim::{
 };
 
 use crate::{
-    builders::{
-        geometry::build_parametric_multi_body_step,
-        gui_harness::assert_modal_stability_and_ascii_glyphs,
-    },
+    builders::geometry::build_parametric_multi_body_step,
     driver::{
         GuiM8PaletteStatusDiagCapture, GuiM8PickingOrientationCapture, GuiM8WizardsVectorCapture,
         GuiShellPanelsOutcome,
@@ -37,8 +34,8 @@ use crate::{
 };
 
 use super::{
-    HEADLESS_GUI_TIMEOUT, MODAL_SCREEN, STABILITY_FRAMES, WORKSPACE_SCREEN, click_rendered_label,
-    make_temp_dir, pump_checked_frame,
+    HEADLESS_GUI_TIMEOUT, WORKSPACE_SCREEN, check_modal_stability, click_modal_label,
+    click_pane_label, make_temp_dir, pump_checked_frame, pump_modals_checked, pump_pane_checked,
 };
 
 // ── Single-Part & Multi-Part Viewport Lay Flat & Align Edge Picks ─────────────────
@@ -63,9 +60,7 @@ pub(super) fn run_m8_picking_orientation_apply(
     app.apply_align_edge_headless(0, DVec3::new(1.0, 0.0, 0.0), AlignEdgeTarget::PosY);
     cap.single_part_align_edge_applied = app.undo_len() > undo_mid;
 
-    let (_, _, v1) = pump_checked_frame(ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-        app.render_headless_single_pane(ui, WorkspacePane::Viewport3D);
-    });
+    let (_, _, v1) = pump_pane_checked(app, ctx, WorkspacePane::Viewport3D, &mut ft);
     cap.exotic_glyph_violations.extend(v1);
 
     // 2. Multi-body STEP setup Lay Flat & Align Edge (`picking.rs` multi-part placement branch).
@@ -265,12 +260,12 @@ pub(super) fn run_m8_palette_status_diagnostics(
         "Warnings",
         "Clear",
     ] {
-        if click_rendered_label(
+        if click_pane_label(
+            app,
             ctx,
-            WORKSPACE_SCREEN,
+            WorkspacePane::DiagnosticsLog,
             &mut ft,
             filter_btn,
-            |ui| app.render_headless_single_pane(ui, WorkspacePane::DiagnosticsLog),
             &mut cap.exotic_glyph_violations,
         ) {
             cap.diagnostics_filters_exercised += 1;
@@ -366,29 +361,18 @@ fn run_m8_soft_jaw_options(
     cap: &mut GuiM8WizardsVectorCapture,
 ) -> Result<(), StepError> {
     app.open_soft_jaw_wizard_modal(0);
-    let sj_stab = assert_modal_stability_and_ascii_glyphs(
+    let sj_stab = check_modal_stability(
+        app,
         ctx,
         "Soft Jaw Wizard",
         "chipcutter_soft_jaw_wizard_modal",
-        MODAL_SCREEN,
         ft,
-        STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     cap.soft_jaw_stability = Some(sj_stab);
     for lbl in ["Al 0.05", "3DP 0.15", "Advanced Tool & WCS Overrides"] {
-        let _ = click_rendered_label(
-            ctx,
-            MODAL_SCREEN,
-            ft,
-            lbl,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
-            &mut cap.exotic_glyph_violations,
-        );
+        let _ = click_modal_label(app, ctx, ft, lbl, &mut cap.exotic_glyph_violations);
     }
-    let (_, sj_texts, v_sj) = pump_checked_frame(ctx, MODAL_SCREEN, ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
-    });
+    let (_, sj_texts, v_sj) = pump_modals_checked(app, ctx, ft);
     cap.exotic_glyph_violations.extend(v_sj);
     cap.soft_jaw_options_rendered = sj_texts
         .iter()
@@ -404,14 +388,12 @@ fn run_m8_fixture_plate_options(
     cap: &mut GuiM8WizardsVectorCapture,
 ) -> Result<(), StepError> {
     app.open_fixture_plate_wizard_modal(0);
-    let fp_stab = assert_modal_stability_and_ascii_glyphs(
+    let fp_stab = check_modal_stability(
+        app,
         ctx,
         "Fixture Plate Wizard",
         "chipcutter_fixture_plate_wizard_modal",
-        MODAL_SCREEN,
         ft,
-        STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
     )?;
     cap.fixture_plate_stability = Some(fp_stab);
     for lbl in [
@@ -421,18 +403,9 @@ fn run_m8_fixture_plate_options(
         "Emit Probe Macro Header in G-Code",
         "Advanced Tool & WCS Overrides",
     ] {
-        let _ = click_rendered_label(
-            ctx,
-            MODAL_SCREEN,
-            ft,
-            lbl,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
-            &mut cap.exotic_glyph_violations,
-        );
+        let _ = click_modal_label(app, ctx, ft, lbl, &mut cap.exotic_glyph_violations);
     }
-    let (_, fp_texts, v_fp) = pump_checked_frame(ctx, MODAL_SCREEN, ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
-    });
+    let (_, fp_texts, v_fp) = pump_modals_checked(app, ctx, ft);
     cap.exotic_glyph_violations.extend(v_fp);
     cap.fixture_plate_options_rendered = fp_texts
         .iter()
@@ -457,28 +430,18 @@ fn run_m8_vector_import_options(
     app.open_vector_import_modal(Some(svg_path));
     let mut vec_texts = Vec::new();
     for _ in 0..3 {
-        let (_, t, v_vec) = pump_checked_frame(ctx, MODAL_SCREEN, ft, Vec::new(), |ui| {
-            app.render_headless_modals_frame(ui.ctx());
-        });
+        let (_, t, v_vec) = pump_modals_checked(app, ctx, ft);
         cap.exotic_glyph_violations.extend(v_vec);
         vec_texts = t;
     }
     for lbl in ["96 DPI", "72 DPI", "Millimeters", "Inches"] {
-        let _ = click_rendered_label(
-            ctx,
-            MODAL_SCREEN,
-            ft,
-            lbl,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
-            &mut cap.exotic_glyph_violations,
-        );
+        let _ = click_modal_label(app, ctx, ft, lbl, &mut cap.exotic_glyph_violations);
     }
-    let _ = click_rendered_label(
+    let _ = click_modal_label(
+        app,
         ctx,
-        MODAL_SCREEN,
         ft,
         "Start New Pure-2D Sheet Job",
-        |ui| app.render_headless_modals_frame(ui.ctx()),
         &mut cap.exotic_glyph_violations,
     );
     cap.vector_import_options_rendered = vec_texts.iter().any(|t| {
@@ -501,14 +464,7 @@ fn run_m8_machine_manager_rotary_tabs(
 ) {
     app.open_machine_manager_modal(Some("makera_carvera_air"));
     for lbl in ["Clone", "Create Clone"] {
-        let _ = click_rendered_label(
-            ctx,
-            MODAL_SCREEN,
-            ft,
-            lbl,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
-            &mut cap.exotic_glyph_violations,
-        );
+        let _ = click_modal_label(app, ctx, ft, lbl, &mut cap.exotic_glyph_violations);
     }
     for tab in [
         MachineEditorTab::SpecsKinematics,
