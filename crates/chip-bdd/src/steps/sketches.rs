@@ -149,7 +149,22 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I mark the helper shape as construction geometry and rebuild sketch regions",
-        when_mark_helper_as_construction_and_rebuild,
+        |world| {
+            let (sketch_id, helper_id) = {
+                let st = require_state!(world.sketches.construction.as_ref());
+                (st.sketch_id.clone(), st.helper_entity_id.clone())
+            };
+            let mut project = require_state!(world.take_project_doc(), "project");
+            world.driver.set_sketch_entity_construction(
+                &mut project,
+                &sketch_id,
+                &helper_id,
+                true,
+            )?;
+            world.mark_driver_exercised();
+            world.install_project(project);
+            Ok(())
+        },
     );
     reg.then(
         "the construction geometry is excluded from the sketch's machinable regions",
@@ -163,7 +178,12 @@ pub fn register(reg: &mut StepRegistry) {
     // Face-anchored 3D sketches & spindle alignment
     reg.given_param(
         "a project with an imported STEP model and a 2D sketch anchored to {face:SketchAnchorFace}",
-        given_project_with_face_anchored_sketch,
+        |world, face: SketchAnchorFace| match face {
+            SketchAnchorFace::TopPlanarFace => given_project_with_top_face_anchored_sketch(world),
+            SketchAnchorFace::SidePlanarFacePerpendicularToSpindle => {
+                given_project_with_side_face_anchored_sketch(world)
+            }
+        },
     );
     reg.then(
         "the face-anchored sketch rebinds to the revised top planar face",
@@ -189,7 +209,12 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the imported sketch dimensions match the generated parameters",
-        then_imported_sketch_dimensions_match,
+        |world| {
+            if world.sketches.dxf_import.is_some() {
+                return then_dxf_dimensions_match_mm(world);
+            }
+            then_svg_dimensions_match_dpi(world)
+        },
     );
     reg.then(
         "non-printing layer geometry is omitted from the imported sketch",
@@ -205,17 +230,40 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the upper-quadrant shape is flipped into machining orientation",
-        then_svg_upper_shape_flipped_y_up,
+        |world| {
+let (mid_y_mm, sketch) = {
+        let st = require_state!(world.sketches.svg_import.as_ref(), "sketches.svg_import");
+        let report = require_state!(st.report.as_ref(), "svg_import.report");
+        (0.5 * report.canvas_size_mm.y, report.sketch.clone())
+    };
+    let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
+    ensure_step!(
+        insp.aabb_min_xy[1] > mid_y_mm,
+        "SVG upper-quadrant shape was not flipped into +Y up machining orientation: min.y={:.3} <= canvas mid_y={mid_y_mm:.3}",
+        insp.aabb_min_xy[1]
+    );
+    Ok(())
+},
     );
 
     // CAM Typography (outline & single-line)
-    reg.given(
-        "a pure-2D sketch prepared for lettering",
-        given_pure_2d_sketch_for_lettering,
-    );
+    reg.given("a pure-2D sketch prepared for lettering", |world| {
+        let sketch = SketchLayer::new("sk_text_1", "Lettering Sketch", "setup_1");
+        world.sketches.typography = Some(TypographyScenarioState {
+            sketch,
+            cap_height_mm: 0.0,
+            expected_region_count: 0,
+            expected_sorted_islands: Vec::new(),
+            single_line_strokes: Vec::new(),
+        });
+        Ok(())
+    });
     reg.when_param(
         "I place {style:TypographyStyle} typography at a generated height",
-        when_place_typography,
+        |world, style: TypographyStyle| match style {
+            TypographyStyle::Outline => when_place_outline_typography(world),
+            TypographyStyle::SingleLineEngraving => when_place_single_line_typography(world),
+        },
     );
     reg.then(
         "the sketch produces closed letter shapes scaled to the generated height",
@@ -223,7 +271,21 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "each letter with an enclosed counter contains the expected number of inner islands",
-        then_outline_typography_has_expected_islands,
+        |world| {
+let (sketch, expected_sorted) = {
+        let st = require_state!(world.sketches.typography.as_ref(), "sketches.typography");
+        (st.sketch.clone(), st.expected_sorted_islands.clone())
+    };
+    let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
+    let mut actual: Vec<usize> = insp.regions.iter().map(|r| r.island_count).collect();
+    actual.sort_unstable();
+    world.record_observation("typography.outline_islands", format!("{actual:?}"));
+    ensure_step!(
+        actual == expected_sorted,
+        "outline typography sorted counter island counts {actual:?} differ from expected {expected_sorted:?}"
+    );
+    Ok(())
+},
     );
     reg.then(
         "the typography produces open single-pass strokes with no filled outline regions",
@@ -231,15 +293,23 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the engraved strokes match the generated lettering height within tolerance",
-        then_single_line_matches_height,
+        |world| {
+let (cap_height_mm, sketch) = {
+        let st = require_state!(world.sketches.typography.as_ref(), "sketches.typography");
+        (st.cap_height_mm, st.sketch.clone())
+    };
+    let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
+    let tol = (cap_height_mm * 0.12).max(0.8);
+    ensure_approx_eq!(
+        insp.size_xy[1],
+        cap_height_mm,
+        tol,
+        "single-line stroke height {:.3} mm differs from generated cap_height {cap_height_mm:.3} mm (tol={tol:.3})",
+        insp.size_xy[1]
     );
-}
-
-fn when_place_typography(world: &mut BddWorld, style: TypographyStyle) -> Result<(), StepError> {
-    match style {
-        TypographyStyle::Outline => when_place_outline_typography(world),
-        TypographyStyle::SingleLineEngraving => when_place_single_line_typography(world),
-    }
+    Ok(())
+},
+    );
 }
 
 // ── 6. Pure-2D parametric sketches & construction geometry ───────────────────────────────────────
@@ -534,20 +604,6 @@ fn given_pure_2d_sketch_with_machinable_and_helper(world: &mut BddWorld) -> Resu
         helper_entity_id: "ent_helper".to_string(),
         helper_center: helper_ctr,
     });
-    Ok(())
-}
-
-fn when_mark_helper_as_construction_and_rebuild(world: &mut BddWorld) -> Result<(), StepError> {
-    let (sketch_id, helper_id) = {
-        let st = require_state!(world.sketches.construction.as_ref());
-        (st.sketch_id.clone(), st.helper_entity_id.clone())
-    };
-    let mut project = require_state!(world.take_project_doc(), "project");
-    world
-        .driver
-        .set_sketch_entity_construction(&mut project, &sketch_id, &helper_id, true)?;
-    world.mark_driver_exercised();
-    world.install_project(project);
     Ok(())
 }
 
@@ -954,18 +1010,6 @@ fn given_dxf_drawing_with_inch_gap_layer_island(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn given_project_with_face_anchored_sketch(
-    world: &mut BddWorld,
-    face: SketchAnchorFace,
-) -> Result<(), StepError> {
-    match face {
-        SketchAnchorFace::TopPlanarFace => given_project_with_top_face_anchored_sketch(world),
-        SketchAnchorFace::SidePlanarFacePerpendicularToSpindle => {
-            given_project_with_side_face_anchored_sketch(world)
-        }
-    }
-}
-
 pub(crate) fn when_import_dxf_with_inch_override(world: &mut BddWorld) -> Result<(), StepError> {
     let bytes = require_state!(world.sketches.dxf_import.as_ref(), "sketches.dxf_import")
         .dxf_bytes
@@ -1234,41 +1278,7 @@ fn then_svg_dimensions_match_dpi(world: &mut BddWorld) -> Result<(), StepError> 
     Ok(())
 }
 
-fn then_svg_upper_shape_flipped_y_up(world: &mut BddWorld) -> Result<(), StepError> {
-    let (mid_y_mm, sketch) = {
-        let st = require_state!(world.sketches.svg_import.as_ref(), "sketches.svg_import");
-        let report = require_state!(st.report.as_ref(), "svg_import.report");
-        (0.5 * report.canvas_size_mm.y, report.sketch.clone())
-    };
-    let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
-    ensure_step!(
-        insp.aabb_min_xy[1] > mid_y_mm,
-        "SVG upper-quadrant shape was not flipped into +Y up machining orientation: min.y={:.3} <= canvas mid_y={mid_y_mm:.3}",
-        insp.aabb_min_xy[1]
-    );
-    Ok(())
-}
-
-fn then_imported_sketch_dimensions_match(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.sketches.dxf_import.is_some() {
-        return then_dxf_dimensions_match_mm(world);
-    }
-    then_svg_dimensions_match_dpi(world)
-}
-
 // ── 9. CAM Typography (outline & single-line engraving) ──────────────────────────────────────────
-
-fn given_pure_2d_sketch_for_lettering(world: &mut BddWorld) -> Result<(), StepError> {
-    let sketch = SketchLayer::new("sk_text_1", "Lettering Sketch", "setup_1");
-    world.sketches.typography = Some(TypographyScenarioState {
-        sketch,
-        cap_height_mm: 0.0,
-        expected_region_count: 0,
-        expected_sorted_islands: Vec::new(),
-        single_line_strokes: Vec::new(),
-    });
-    Ok(())
-}
 
 fn when_place_outline_typography(world: &mut BddWorld) -> Result<(), StepError> {
     #[derive(Debug, Clone, Copy)]
@@ -1386,22 +1396,6 @@ fn then_outline_typography_closed_and_scaled(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-fn then_outline_typography_has_expected_islands(world: &mut BddWorld) -> Result<(), StepError> {
-    let (sketch, expected_sorted) = {
-        let st = require_state!(world.sketches.typography.as_ref(), "sketches.typography");
-        (st.sketch.clone(), st.expected_sorted_islands.clone())
-    };
-    let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
-    let mut actual: Vec<usize> = insp.regions.iter().map(|r| r.island_count).collect();
-    actual.sort_unstable();
-    world.record_observation("typography.outline_islands", format!("{actual:?}"));
-    ensure_step!(
-        actual == expected_sorted,
-        "outline typography sorted counter island counts {actual:?} differ from expected {expected_sorted:?}"
-    );
-    Ok(())
-}
-
 fn when_place_single_line_typography(world: &mut BddWorld) -> Result<(), StepError> {
     let cap_height = world.rng.f64_step("single_line_height_mm", 5.0, 18.0, 1.0);
     let font = require_exec!(
@@ -1493,23 +1487,6 @@ fn then_single_line_produces_open_strokes_no_regions(
     ensure_step!(
         has_single_line_ent,
         "expected open single_line_stroke typography entity in sketch inspection"
-    );
-    Ok(())
-}
-
-fn then_single_line_matches_height(world: &mut BddWorld) -> Result<(), StepError> {
-    let (cap_height_mm, sketch) = {
-        let st = require_state!(world.sketches.typography.as_ref(), "sketches.typography");
-        (st.cap_height_mm, st.sketch.clone())
-    };
-    let insp = inspect_standalone_sketch_via_driver(world, &sketch)?;
-    let tol = (cap_height_mm * 0.12).max(0.8);
-    ensure_approx_eq!(
-        insp.size_xy[1],
-        cap_height_mm,
-        tol,
-        "single-line stroke height {:.3} mm differs from generated cap_height {cap_height_mm:.3} mm (tol={tol:.3})",
-        insp.size_xy[1]
     );
     Ok(())
 }

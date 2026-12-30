@@ -106,7 +106,16 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "the machining job has been authored through the local automation server",
-        when_author_and_save_job_via_automation,
+        |world| {
+            let req = require_state!(world.mcp_automation.workflow_req.clone(), "workflow_req");
+            let cfg_dir = require_state!(world.mcp_automation.workflow_cfg_dir.clone());
+            let proj_path = require_state!(world.mcp_automation.workflow_proj_path.clone());
+
+            let calls = build_authoring_tool_calls(&req, &proj_path);
+            let _ = world.driver.run_mcp_tool_sequence(&cfg_dir, &calls, None)?;
+            world.mark_driver_exercised();
+            Ok(())
+        },
     );
     reg.when(
         "I verify the automated machining job through the local automation server",
@@ -118,7 +127,12 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "write-enabled automation passes project validation",
-        then_automation_validation_passes,
+        |world| {
+            let val_ok =
+                require_state!(world.mcp_automation.validation_passed, "validation_passed");
+            world.record_observation("automation_val_passed", val_ok.to_string());
+            verify_mcp_validation_passed(val_ok)
+        },
     );
     reg.then(
         "write-enabled automation passes stock simulation with zero rapid crashes or gouges",
@@ -160,7 +174,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "cross-origin edit requests return HTTP 403 without modifying the project",
-        then_cross_origin_edit_returns_403,
+        then_slot!(mcp_automation.security_rejection_out, obs: "cross_origin_status" => |rej| rej.cross_origin_status.to_string(), verify_mcp_cross_origin_edit_403),
     );
     reg.then(
         "the authorized edit adds the new operation to the active project",
@@ -237,17 +251,6 @@ fn given_randomized_plate_for_automation(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn when_author_and_save_job_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = require_state!(world.mcp_automation.workflow_req.clone(), "workflow_req");
-    let cfg_dir = require_state!(world.mcp_automation.workflow_cfg_dir.clone());
-    let proj_path = require_state!(world.mcp_automation.workflow_proj_path.clone());
-
-    let calls = build_authoring_tool_calls(&req, &proj_path);
-    let _ = world.driver.run_mcp_tool_sequence(&cfg_dir, &calls, None)?;
-    world.mark_driver_exercised();
-    Ok(())
-}
-
 fn when_verify_automated_job_via_automation(world: &mut BddWorld) -> Result<(), StepError> {
     let cfg_dir = require_state!(world.mcp_automation.workflow_cfg_dir.clone());
     let proj_path = require_state!(world.mcp_automation.workflow_proj_path.clone());
@@ -315,43 +318,10 @@ pub(crate) fn verify_mcp_workflow_outcome(out: &McpWorkflowOutcome) -> Result<()
     verify_mcp_gcode_and_summary(out.gcode_file_count, out.summary_file_exists)
 }
 
-/// Verifies that automated G-code generation produced at least 1 G-code file and a build summary.
-pub fn verify_mcp_gcode_and_summary(
-    gcode_file_count: usize,
-    summary_file_exists: bool,
-) -> Result<(), StepError> {
-    ensure_step!(
-        gcode_file_count != 0 && summary_file_exists,
-        "verified G-code output and build_summary.json must be written (files={gcode_file_count}, summary={summary_file_exists})"
-    );
-    Ok(())
-}
-
-/// Verifies automated project validation passed.
-pub fn verify_mcp_validation_passed(validation_passed: bool) -> Result<(), StepError> {
-    ensure_step!(
-        validation_passed,
-        "write-enabled automated CAM workflow validation must pass"
-    );
-    Ok(())
-}
-
-/// Verifies automated stock simulation passed with zero critical errors.
-pub fn verify_mcp_simulation_passed(
-    simulation_passed: bool,
-    critical_error_count: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        simulation_passed && critical_error_count == 0,
-        "stock simulation must pass with 0 critical errors (passed={simulation_passed}, critical={critical_error_count})"
-    );
-    Ok(())
-}
-
-fn then_automation_validation_passes(world: &mut BddWorld) -> Result<(), StepError> {
-    let val_ok = require_state!(world.mcp_automation.validation_passed, "validation_passed");
-    world.record_observation("automation_val_passed", val_ok.to_string());
-    verify_mcp_validation_passed(val_ok)
+define_capture_verifiers! {
+    pub fn verify_mcp_gcode_and_summary(gcode_file_count: usize, summary_file_exists: bool) => gcode_file_count != 0 && summary_file_exists, "verified G-code output and build_summary.json must be written (files={gcode_file_count}, summary={summary_file_exists})";
+    pub fn verify_mcp_validation_passed(validation_passed: bool) => validation_passed, "write-enabled automated CAM workflow validation must pass";
+    pub fn verify_mcp_simulation_passed(simulation_passed: bool, critical_error_count: usize) => simulation_passed && critical_error_count == 0, "stock simulation must pass with 0 critical errors (passed={simulation_passed}, critical={critical_error_count})";
 }
 
 fn then_automation_simulation_passes(world: &mut BddWorld) -> Result<(), StepError> {
@@ -472,88 +442,39 @@ pub(crate) fn verify_mcp_security_and_undo_outcome(
     verify_mcp_undo_restored_prior_state(&edit_undo)
 }
 
-/// Verifies non-loopback `0.0.0.0` bind without a bearer token is refused.
-pub fn verify_mcp_unauthenticated_bind_refused(
-    rej: &DriverMcpSecurityRejectionOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        rej.unauthenticated_network_bind_refused,
-        "non-loopback 0.0.0.0 bind without a bearer token must be strictly refused"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_mcp_unauthenticated_bind_refused(rej: &DriverMcpSecurityRejectionOutcome) => rej.unauthenticated_network_bind_refused, "non-loopback 0.0.0.0 bind without a bearer token must be strictly refused";
 }
 
-/// Verifies missing and wrong bearer token edit requests return HTTP 401 without mutating the project.
-pub fn verify_mcp_unauthorized_edit_401(
-    rej: &DriverMcpSecurityRejectionOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        rej.missing_token_status == 401,
-        "missing bearer token must return HTTP 401, got {}",
-        rej.missing_token_status
-    );
-    ensure_step!(
-        rej.wrong_token_status == 401,
-        "wrong bearer token must return HTTP 401, got {}",
-        rej.wrong_token_status
-    );
-    ensure_step!(
-        rej.project_untouched_after_rejections,
-        "rejected unauthorized requests must not modify the project"
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_mcp_unauthorized_edit_401(rej: &DriverMcpSecurityRejectionOutcome) {
+        rej.missing_token_status == 401 => "missing bearer token must return HTTP 401, got {}",
+        rej.missing_token_status;
+        rej.wrong_token_status == 401 => "wrong bearer token must return HTTP 401, got {}",
+        rej.wrong_token_status;
+        rej.project_untouched_after_rejections => "rejected unauthorized requests must not modify the project";
+    }
+    pub fn verify_mcp_cross_origin_edit_403(rej: &DriverMcpSecurityRejectionOutcome) {
+        rej.cross_origin_status == 403 => "cross-origin Origin header must return HTTP 403, got {}",
+        rej.cross_origin_status;
+        rej.project_untouched_after_rejections => "rejected cross-origin requests must not modify the project";
+    }
 }
 
-/// Verifies cross-origin edit requests return HTTP 403 without mutating the project.
-pub fn verify_mcp_cross_origin_edit_403(
-    rej: &DriverMcpSecurityRejectionOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        rej.cross_origin_status == 403,
-        "cross-origin Origin header must return HTTP 403, got {}",
-        rej.cross_origin_status
-    );
-    ensure_step!(
-        rej.project_untouched_after_rejections,
-        "rejected cross-origin requests must not modify the project"
-    );
-    Ok(())
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_mcp_security_rejections(rej: &DriverMcpSecurityRejectionOutcome) => [verify_mcp_unauthenticated_bind_refused, verify_mcp_unauthorized_edit_401, verify_mcp_cross_origin_edit_403];
 }
 
-/// Verifies non-loopback bind refusal, HTTP 401 unauthorized, and HTTP 403 cross-origin rejections.
-#[cfg(test)]
-pub fn verify_mcp_security_rejections(
-    rej: &DriverMcpSecurityRejectionOutcome,
-) -> Result<(), StepError> {
-    verify_mcp_unauthenticated_bind_refused(rej)?;
-    verify_mcp_unauthorized_edit_401(rej)?;
-    verify_mcp_cross_origin_edit_403(rej)
+define_capture_verifiers! {
+    pub fn verify_mcp_authorized_edit_applied(out: &DriverMcpAuthorizedUndoOutcome) => out.authorized_edit_applied, "authorized edit with valid bearer token must add the new operation";
 }
 
-/// Verifies an authorized edit with a valid bearer token persisted the new operation.
-pub fn verify_mcp_authorized_edit_applied(
-    out: &DriverMcpAuthorizedUndoOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.authorized_edit_applied,
-        "authorized edit with valid bearer token must add the new operation"
-    );
-    Ok(())
-}
-
-/// Verifies invoking Undo reverted the authorized edit back to the exact prior project state.
-pub fn verify_mcp_undo_restored_prior_state(
-    out: &DriverMcpAuthorizedUndoOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.authorized_edit_applied,
-        "authorized edit must be applied before verifying Undo"
-    );
-    ensure_step!(
-        out.undo_restored_prior_state,
-        "Undo must restore the exact prior project state after an automated edit"
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_mcp_undo_restored_prior_state(out: &DriverMcpAuthorizedUndoOutcome) {
+        out.authorized_edit_applied => "authorized edit must be applied before verifying Undo";
+        out.undo_restored_prior_state => "Undo must restore the exact prior project state after an automated edit";
+    }
 }
 
 fn then_unauthenticated_bind_refused(world: &mut BddWorld) -> Result<(), StepError> {
@@ -575,12 +496,6 @@ fn then_unauthorized_edit_returns_401(world: &mut BddWorld) -> Result<(), StepEr
         ),
     );
     verify_mcp_unauthorized_edit_401(&rej)
-}
-
-fn then_cross_origin_edit_returns_403(world: &mut BddWorld) -> Result<(), StepError> {
-    let rej = require_state!(world.mcp_automation.security_rejection_out.clone());
-    world.record_observation("cross_origin_status", rej.cross_origin_status.to_string());
-    verify_mcp_cross_origin_edit_403(&rej)
 }
 
 fn then_authorized_edit_applied(world: &mut BddWorld) -> Result<(), StepError> {
@@ -719,24 +634,11 @@ pub(crate) fn verify_gui_mcp_viewport_outcome(
     )
 }
 
-/// Verifies that a captured viewport PNG preview has a valid header, matches requested pixel
-/// dimensions, and contains non-zero pixels.
-pub fn verify_gui_mcp_png_preview(
-    expected_width: u32,
-    expected_height: u32,
-    png_valid_header: bool,
-    captured_width: u32,
-    captured_height: u32,
-    has_nonzero_pixels: bool,
-) -> Result<(), StepError> {
-    ensure_step!(
-        png_valid_header
+define_capture_verifiers! {
+    pub fn verify_gui_mcp_png_preview(expected_width: u32, expected_height: u32, png_valid_header: bool, captured_width: u32, captured_height: u32, has_nonzero_pixels: bool) => png_valid_header
             && captured_width == expected_width
             && captured_height == expected_height
-            && has_nonzero_pixels,
-        "viewport preview must be a valid non-empty {expected_width}x{expected_height} PNG (header={png_valid_header}, got {captured_width}x{captured_height}, nonzero={has_nonzero_pixels})"
-    );
-    Ok(())
+            && has_nonzero_pixels, "viewport preview must be a valid non-empty {expected_width}x{expected_height} PNG (header={png_valid_header}, got {captured_width}x{captured_height}, nonzero={has_nonzero_pixels})";
 }
 
 fn then_live_session_report_matches_project(world: &mut BddWorld) -> Result<(), StepError> {

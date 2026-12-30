@@ -45,16 +45,45 @@ pub fn register(reg: &mut StepRegistry) {
     // When steps
     reg.when(
         "I add a new clamping setup to the project",
-        when_add_new_clamping_setup,
+        |world| match dispatch_lifecycle_command(world, LifecycleCommandRequest::AddSetup)? {
+            LifecycleCommandOutcome::SetupAdded {
+                setup_idx,
+                setup_id,
+                wcs_slot,
+            } => {
+                world.set_active_setup(setup_idx);
+                world.record_observation("added_setup_id", setup_id);
+                world.record_observation("added_setup_wcs", wcs_slot.short_code());
+                Ok(())
+            }
+            other => Err(StepError::Execution(format!(
+                "unexpected AddSetup outcome: {other:?}"
+            ))),
+        },
     );
     reg.when(
         "I duplicate the primary setup",
         when_duplicate_primary_setup,
     );
-    reg.when(
-        "I remove the upstream setup from the project",
-        when_remove_upstream_setup,
-    );
+    reg.when("I remove the upstream setup from the project", |world| {
+        match dispatch_lifecycle_command(
+            world,
+            LifecycleCommandRequest::RemoveSetup { setup_idx: 0 },
+        )? {
+            LifecycleCommandOutcome::SetupRemoved {
+                removed_id,
+                remaining_setups,
+            } => {
+                world.set_active_setup(0);
+                world.record_observation("removed_setup_id", removed_id);
+                world.record_observation("remaining_setups", remaining_setups.to_string());
+                Ok(())
+            }
+            other => Err(StepError::Execution(format!(
+                "unexpected RemoveSetup outcome: {other:?}"
+            ))),
+        }
+    });
     reg.when(
         "I rename the active setup to a valid non-blank setup title",
         when_rename_active_setup,
@@ -65,58 +94,107 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_param(
         "I submit an invalid {fault:SetupLifecycleFault} setup lifecycle request",
-        when_submit_invalid_setup_fault,
+        |world, fault: SetupLifecycleFault| match dispatch_lifecycle_command(
+            world,
+            LifecycleCommandRequest::SubmitInvalidSetupFault { fault },
+        )? {
+            LifecycleCommandOutcome::InvalidSetupRejected(obs) => {
+                world.record_observation("fault_rejected", obs.rejected.to_string());
+                world.record_observation("fault_error_message", obs.error_message.clone());
+                world.lifecycle_commands.fault_rejection = Some(obs);
+                Ok(())
+            }
+            other => Err(StepError::Execution(format!(
+                "unexpected InvalidSetupRejected outcome: {other:?}"
+            ))),
+        },
     );
     reg.when("I invoke Undo", when_p53_invoke_undo);
 
     // Then steps
     reg.then_template(
         "the project contains {count:usize} setup(s)",
-        then_project_contains_n_setups,
+        |world, args| {
+            let count: usize = args.usize("count")?;
+            let project = world.require_project()?;
+            verify_project_setup_count(project, count)
+        },
     );
     reg.then(
         "every setup in the project has a distinct work offset",
-        then_every_setup_has_distinct_work_offset,
+        then_project!(verify_distinct_work_offsets),
     );
     reg.then(
         "every operation in the duplicated setup is flagged out of date",
-        then_duplicated_setup_ops_out_of_date,
+        |world| {
+            let project = world.require_project()?;
+            let dup_idx = world.lifecycle_commands.duplicated_setup_idx.unwrap_or(1);
+            verify_all_setup_ops_out_of_date(project, dup_idx, "duplicated")
+        },
     );
     reg.then(
         "the remaining setup has no upstream stock carryover reference",
-        then_remaining_setup_has_no_carryover,
+        then_project!(|p, _w| verify_no_upstream_carryover(p, 0)),
     );
     reg.then(
         "every operation in the remaining setup is flagged out of date",
-        then_remaining_setup_ops_out_of_date,
+        then_project!(|p, _w| verify_all_setup_ops_out_of_date(p, 0, "remaining")),
     );
     reg.then(
         "the active setup displays the updated setup title",
-        then_active_setup_displays_updated_title,
+        |world| {
+            let project = world.require_project()?;
+            let expected = require_state!(world.lifecycle_commands.expected_setup_title.as_deref());
+            verify_setup_title(project, world.active_setup_idx, expected)
+        },
     );
-    reg.then(
-        "the facing operation remains up to date",
-        then_facing_op_remains_up_to_date,
-    );
+    reg.then("the facing operation remains up to date", |world| {
+        let project = world.require_project()?;
+        verify_facing_op_clean(project, world.active_setup_idx)
+    });
     reg.then(
         "the downstream rest machining operation is flagged out of date",
-        then_downstream_rest_op_out_of_date,
+        |world| {
+            let project = world.require_project()?;
+            let rest_id =
+                require_state!(world.lifecycle_commands.rest_op_id.as_deref(), "rest_op_id");
+            let setup_idx = project
+                .setups
+                .iter()
+                .position(|s| s.operations.iter().any(|o| o.id == rest_id))
+                .unwrap_or(world.active_setup_idx);
+            verify_rest_op_out_of_date(project, setup_idx, rest_id)
+        },
     );
     reg.then_param(
         "the setup lifecycle request is rejected with a {fault:SetupLifecycleFault} error",
-        then_setup_request_rejected_with_fault,
+        |world, fault: SetupLifecycleFault| {
+            let obs = require_state!(world.lifecycle_commands.fault_rejection.as_ref());
+            verify_fault_rejection(obs, fault)
+        },
     );
     reg.then(
         "the project setup list remains unchanged",
-        then_project_setup_list_unchanged,
+        then_slot!(lifecycle_commands.fault_rejection => verify_setup_list_unchanged),
     );
     reg.then_template(
         "the active setup contains {count:usize} operation(s)",
-        then_active_setup_contains_n_operations,
+        |world, args| {
+            let count: usize = args.usize("count")?;
+            let project = world.require_project()?;
+            verify_setup_op_count(project, world.active_setup_idx, count)
+        },
     );
     reg.then(
         "the facing operation is active rather than suppressed",
-        then_facing_op_is_active,
+        |world| {
+            let project = world.require_project()?;
+            verify_facing_op_active(
+                project,
+                world.active_setup_idx,
+                world.lifecycle_commands.facing_op_id.as_deref(),
+            )
+        },
     );
 }
 
@@ -306,24 +384,6 @@ fn given_facing_op_suppressed(world: &mut BddWorld) -> Result<(), StepError> {
 
 // ── When Steps ───────────────────────────────────────────────────────────────────────────────────
 
-fn when_add_new_clamping_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    match dispatch_lifecycle_command(world, LifecycleCommandRequest::AddSetup)? {
-        LifecycleCommandOutcome::SetupAdded {
-            setup_idx,
-            setup_id,
-            wcs_slot,
-        } => {
-            world.set_active_setup(setup_idx);
-            world.record_observation("added_setup_id", setup_id);
-            world.record_observation("added_setup_wcs", wcs_slot.short_code());
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected AddSetup outcome: {other:?}"
-        ))),
-    }
-}
-
 fn when_duplicate_primary_setup(world: &mut BddWorld) -> Result<(), StepError> {
     match dispatch_lifecycle_command(
         world,
@@ -342,24 +402,6 @@ fn when_duplicate_primary_setup(world: &mut BddWorld) -> Result<(), StepError> {
         }
         other => Err(StepError::Execution(format!(
             "unexpected DuplicateSetup outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_remove_upstream_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    match dispatch_lifecycle_command(world, LifecycleCommandRequest::RemoveSetup { setup_idx: 0 })?
-    {
-        LifecycleCommandOutcome::SetupRemoved {
-            removed_id,
-            remaining_setups,
-        } => {
-            world.set_active_setup(0);
-            world.record_observation("removed_setup_id", removed_id);
-            world.record_observation("remaining_setups", remaining_setups.to_string());
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected RemoveSetup outcome: {other:?}"
         ))),
     }
 }
@@ -412,39 +454,11 @@ fn when_apply_upstream_op_lifecycle(
     }
 }
 
-fn when_submit_invalid_setup_fault(
-    world: &mut BddWorld,
-    fault: SetupLifecycleFault,
-) -> Result<(), StepError> {
-    match dispatch_lifecycle_command(
-        world,
-        LifecycleCommandRequest::SubmitInvalidSetupFault { fault },
-    )? {
-        LifecycleCommandOutcome::InvalidSetupRejected(obs) => {
-            world.record_observation("fault_rejected", obs.rejected.to_string());
-            world.record_observation("fault_error_message", obs.error_message.clone());
-            world.lifecycle_commands.fault_rejection = Some(obs);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected InvalidSetupRejected outcome: {other:?}"
-        ))),
-    }
-}
-
 // ── Public Falsifiable Verifiers (tested by `p53_negative_tests.rs`) ─────────────────────────────
 
-/// Verifies `project.setups.len() == expected`.
-pub fn verify_project_setup_count(
-    project: &ProjectDocument,
-    expected: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        project.setups.len() == expected,
-        "expected project to contain {expected} setup(s), found {}",
-        project.setups.len()
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_project_setup_count(project: &ProjectDocument, expected: usize) => project.setups.len() == expected, "expected project to contain {expected} setup(s), found {}",
+        project.setups.len();
 }
 
 /// Verifies every setup in `project` holds a distinct [`WorkOffsetSlot`].
@@ -614,15 +628,10 @@ pub fn verify_fault_rejection(
     Ok(())
 }
 
-/// Verifies the setup list remained identical before and after a rejected request.
-pub fn verify_setup_list_unchanged(obs: &P53FaultRejectionObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.setups_before == obs.setups_after,
-        "project setup list mutated after rejected request: before={:?} after={:?}",
+define_capture_verifiers! {
+    pub fn verify_setup_list_unchanged(obs: &P53FaultRejectionObs) => obs.setups_before == obs.setups_after, "project setup list mutated after rejected request: before={:?} after={:?}",
         obs.setups_before,
-        obs.setups_after
-    );
-    Ok(())
+        obs.setups_after;
 }
 
 /// Verifies `project.setups[setup_idx].operations.len() == expected`.
@@ -664,83 +673,3 @@ pub fn verify_facing_op_active(
 }
 
 // ── Then Steps ───────────────────────────────────────────────────────────────────────────────────
-
-fn then_project_contains_n_setups(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let count: usize = args.usize("count")?;
-    let project = world.require_project()?;
-    verify_project_setup_count(project, count)
-}
-
-fn then_every_setup_has_distinct_work_offset(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_distinct_work_offsets(project)
-}
-
-fn then_duplicated_setup_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let dup_idx = world.lifecycle_commands.duplicated_setup_idx.unwrap_or(1);
-    verify_all_setup_ops_out_of_date(project, dup_idx, "duplicated")
-}
-
-fn then_remaining_setup_has_no_carryover(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_no_upstream_carryover(project, 0)
-}
-
-fn then_remaining_setup_ops_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_all_setup_ops_out_of_date(project, 0, "remaining")
-}
-
-fn then_active_setup_displays_updated_title(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let expected = require_state!(world.lifecycle_commands.expected_setup_title.as_deref());
-    verify_setup_title(project, world.active_setup_idx, expected)
-}
-
-fn then_facing_op_remains_up_to_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_facing_op_clean(project, world.active_setup_idx)
-}
-
-fn then_downstream_rest_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let rest_id = require_state!(world.lifecycle_commands.rest_op_id.as_deref(), "rest_op_id");
-    let setup_idx = project
-        .setups
-        .iter()
-        .position(|s| s.operations.iter().any(|o| o.id == rest_id))
-        .unwrap_or(world.active_setup_idx);
-    verify_rest_op_out_of_date(project, setup_idx, rest_id)
-}
-
-fn then_setup_request_rejected_with_fault(
-    world: &mut BddWorld,
-    fault: SetupLifecycleFault,
-) -> Result<(), StepError> {
-    let obs = require_state!(world.lifecycle_commands.fault_rejection.as_ref());
-    verify_fault_rejection(obs, fault)
-}
-
-fn then_project_setup_list_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.lifecycle_commands.fault_rejection.as_ref());
-    verify_setup_list_unchanged(obs)
-}
-
-fn then_active_setup_contains_n_operations(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let count: usize = args.usize("count")?;
-    let project = world.require_project()?;
-    verify_setup_op_count(project, world.active_setup_idx, count)
-}
-
-fn then_facing_op_is_active(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_facing_op_active(
-        project,
-        world.active_setup_idx,
-        world.lifecycle_commands.facing_op_id.as_deref(),
-    )
-}

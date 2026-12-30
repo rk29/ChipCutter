@@ -22,7 +22,7 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     And baseline toolpaths have been generated for the setup
     When I add another custom model fixture to the active setup
     Then the active setup contains 2 fixtures with distinct identifiers
-    And the facing operation is flagged out of date
+    And the facing scope is flagged out of date
 
   Scenario: Removing a referenced fixture prunes operation and shared keep-out references and flags rest and carryover operations out of date
     Given a prismatic-block 3D model
@@ -39,9 +39,9 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     Then the upstream setup contains 0 fixtures
     And the roughing operation has no dangling fixture references
     And the shared keep-out region has no dangling fixture references
-    And the roughing operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario: Removing a fixture plate clears any work origin tied to its locating pin and flags downstream carryover operations out of date
     Given a prismatic-block 3D model
@@ -53,8 +53,8 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     And baseline toolpaths have been generated for all setups
     When I remove the modular fixture plate from the upstream setup
     Then the upstream setup work origin reverts from the removed locating pin to stock box origin
-    And every operation in the upstream setup is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the upstream-setup scope is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario: Duplicating a fixture inserts the copy directly after the source with a unique identifier and flags operations out of date
     Given a prismatic-block 3D model
@@ -65,7 +65,7 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     When I duplicate the first workholding fixture in the active setup
     Then the active setup contains 3 fixtures with distinct identifiers
     And the duplicated fixture sits immediately after the first fixture
-    And the facing operation is flagged out of date
+    And the facing scope is flagged out of date
 
   Scenario: Reordering a workholding fixture updates fixture order without flagging unrelated setups out of date
     Given a prismatic-block 3D model
@@ -83,7 +83,7 @@ Feature: Workholding Fixture Command Parity Across Surfaces
     And a low-profile vise fixture in the active setup
     When I submit an invalid <fault> workholding fixture request
     Then the workholding fixture request is rejected with a <fault> error
-    And the active setup fixture list remains unchanged
+    And the setup-fixtures state remains unchanged
 
     Examples:
       | fault                      |

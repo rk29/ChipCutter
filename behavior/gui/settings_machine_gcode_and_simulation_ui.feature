@@ -17,24 +17,20 @@ Feature: Application Settings, Machine Manager, G-Code Preview, and Simulation U
 
   Scenario: Cloning a custom profile in Machine Manager increments machine count
     Given an open desktop workspace
-    When I clone a built-in machine profile in Machine Manager
-    Then Machine Manager stays within 1 px drift across 10 frames
-    And the Machine Manager search filter matches Carvera
-    And the Machine Manager machine count increases by 1 with the cloned profile selected
+    When I perform Machine Manager action clone-builtin
+    Then Machine Manager confirms clone-builtin
 
   Scenario: Editing and applying a custom machine profile in Machine Manager updates the active machine
     Given an open desktop workspace
     And a custom machine profile has been cloned in Machine Manager
-    When I edit and apply the custom machine profile across all 3 Machine Manager tabs
-    Then all 3 Machine Manager editor tabs render the edited custom machine
-    And the cloned custom machine is applied as the active project machine
+    When I perform Machine Manager action edit-and-apply
+    Then Machine Manager confirms edit-and-apply
 
   Scenario: Deleting a custom machine profile in Machine Manager removes it
     Given an open desktop workspace
     And a custom machine profile has been cloned in Machine Manager
-    When I click Delete Custom in Machine Manager
-    Then the Machine Manager machine count decreases by 1
-    And the cloned custom machine is absent from the Machine Manager list
+    When I perform Machine Manager action delete-custom
+    Then Machine Manager confirms delete-custom
 
   Scenario: Inspecting split-by-tool G-code tabs, Post Inspector, post profile switch, and backplot viewer
     Given an open desktop workspace
@@ -50,53 +46,53 @@ Feature: Application Settings, Machine Manager, G-Code Preview, and Simulation U
   Scenario: Jumping to the simulation timeline end moves playback time to total duration
     Given an open desktop workspace
     And the workspace contains generated toolpaths and completed stock simulation results
-    When I click End on the Simulation timeline
-    Then the simulation timeline time equals the total duration with 0 exotic glyphs
+    When I invoke Simulation timeline control jump-end
+    Then the Simulation timeline confirms jump-end
 
   Scenario: Stepping forward with ArrowRight advances simulation timeline time
     Given an open desktop workspace
     And the workspace contains generated toolpaths and completed stock simulation results
-    When I press ArrowRight in the Simulation timeline
-    Then the simulation timeline time advances past 0 seconds
+    When I invoke Simulation timeline control step-forward
+    Then the Simulation timeline confirms step-forward
 
   Scenario: Stepping backward with ArrowLeft moves simulation timeline time backward
     Given an open desktop workspace
     And the workspace contains generated toolpaths and completed stock simulation results
     And the simulation timeline has stepped forward with ArrowRight
-    When I press ArrowLeft in the Simulation timeline
-    Then the simulation timeline time moves back to or before the stepped time
+    When I invoke Simulation timeline control step-backward
+    Then the Simulation timeline confirms step-backward
 
   Scenario: Jumping to Next Op and Next Tool advances simulation timeline time
     Given an open desktop workspace
     And the workspace contains generated toolpaths and completed stock simulation results
-    When I click Next Op and Next Tool on the Simulation timeline
-    Then the simulation timeline advances to a positive operation timestamp
+    When I invoke Simulation timeline control next-op-and-tool
+    Then the Simulation timeline confirms next-op-and-tool
 
   Scenario: Clicking Play on the Simulation timeline advances playback while running
     Given an open desktop workspace
     And the workspace contains generated toolpaths and completed stock simulation results
-    When I click Play on the Simulation timeline
-    Then simulation playback is currently running at a positive timestamp
+    When I invoke Simulation timeline control play
+    Then the Simulation timeline confirms play
 
   Scenario: Clicking Pause on a running Simulation timeline stops playback
     Given an open desktop workspace
     And the workspace contains generated toolpaths and completed stock simulation results
     And simulation playback is running on the Simulation timeline
-    When I click Pause on the Simulation timeline
-    Then simulation playback is currently paused at a positive timestamp
+    When I invoke Simulation timeline control pause
+    Then the Simulation timeline confirms pause
 
   Scenario: Switching Simulation scrubbing to Distance enables distance-based scrubbing
     Given an open desktop workspace
     And the workspace contains generated toolpaths and completed stock simulation results
-    When I click Dist on the Simulation timeline
-    Then distance-based simulation scrubbing is currently enabled
+    When I invoke Simulation timeline control scrub-dist
+    Then the Simulation timeline confirms scrub-dist
 
   Scenario: Switching Simulation scrubbing to Time disables distance-based scrubbing
     Given an open desktop workspace
     And the workspace contains generated toolpaths and completed stock simulation results
     And distance-based simulation scrubbing is enabled
-    When I click Time on the Simulation timeline
-    Then distance-based simulation scrubbing is currently disabled
+    When I invoke Simulation timeline control scrub-time
+    Then the Simulation timeline confirms scrub-time
 
   Scenario: Resetting Simulation verification tolerances restores default gouge tolerance
     Given an open desktop workspace

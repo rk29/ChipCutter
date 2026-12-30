@@ -39,7 +39,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.given_param(
         "1-2-3 setup blocks mounted in {orientation:Block123OrientationChoice} orientation",
-        given_block123_in_explicit_orientation,
+        |world, choice: Block123OrientationChoice| {
+            add_block123_with_orientation(world, choice.to_cam_orientation())
+        },
     );
 
     // V-Block workholding
@@ -49,7 +51,18 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "rapid moves clear all setup fixtures with zero fixture collisions",
-        then_rapids_clear_all_setup_fixtures,
+        |world| {
+let sim = require_state!(world.driver_sim_results.first(), "driver_sim_results");
+    let counts = sim.diagnostic_counts();
+    ensure_step!(
+        counts.fixture_collision == 0 && counts.rapid_into_stock == 0,
+        "expected zero fixture collisions and zero rapid crashes, got fixture_collision={}, rapid_into_stock={}, diagnostics={:?}",
+        counts.fixture_collision,
+        counts.rapid_into_stock,
+        sim.diagnostics
+    );
+    Ok(())
+},
     );
 
     // Low-profile vise preset within capacity + reversible step jaws
@@ -67,7 +80,22 @@ pub(super) fn register(reg: &mut StepRegistry) {
     // 1-2-3 setup blocks
     reg.then_param(
         "the 1-2-3 setup blocks match the {orientation:Block123OrientationChoice} orientation height",
-        then_block123_matches_explicit_orientation_height,
+        |world, choice: Block123OrientationChoice| {
+let expected = require_state!(
+        world
+            .setups_state
+            .expanded_workholding
+            .expected_block123
+            .as_ref()
+    );
+    ensure_step!(
+        expected.orientation == choice.to_cam_orientation(),
+        "expected 1-2-3 orientation {:?}, got {:?}",
+        choice.to_cam_orientation(),
+        expected.orientation
+    );
+    then_block123_matches_orientation_height(world)
+},
     );
     reg.then(
         "the reloaded project preserves the 1-2-3 setup blocks standard, orientation, and spacing",
@@ -286,19 +314,6 @@ fn then_cylindrical_stock_seats_in_v_cradle(world: &mut BddWorld) -> Result<(), 
     ensure_step!(
         fix_max_z > stock_max_z + 5.0,
         "V-block overhead bridge clamp must extend above stock top {stock_max_z:.2} mm (got max.z={fix_max_z:.2} mm)"
-    );
-    Ok(())
-}
-
-fn then_rapids_clear_all_setup_fixtures(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = require_state!(world.driver_sim_results.first(), "driver_sim_results");
-    let counts = sim.diagnostic_counts();
-    ensure_step!(
-        counts.fixture_collision == 0 && counts.rapid_into_stock == 0,
-        "expected zero fixture collisions and zero rapid crashes, got fixture_collision={}, rapid_into_stock={}, diagnostics={:?}",
-        counts.fixture_collision,
-        counts.rapid_into_stock,
-        sim.diagnostics
     );
     Ok(())
 }
@@ -707,13 +722,6 @@ fn add_block123_with_orientation(
     Ok(())
 }
 
-fn given_block123_in_explicit_orientation(
-    world: &mut BddWorld,
-    choice: Block123OrientationChoice,
-) -> Result<(), StepError> {
-    add_block123_with_orientation(world, choice.to_cam_orientation())
-}
-
 fn when_add_block123_in_selected_orientation(world: &mut BddWorld) -> Result<(), StepError> {
     let orientation = *world
         .rng
@@ -727,26 +735,6 @@ fn when_add_block123_in_selected_orientation(world: &mut BddWorld) -> Result<(),
         )
         .ok_or_else(|| StepError::Execution("empty block123 orientation choices".to_string()))?;
     add_block123_with_orientation(world, orientation)
-}
-
-fn then_block123_matches_explicit_orientation_height(
-    world: &mut BddWorld,
-    choice: Block123OrientationChoice,
-) -> Result<(), StepError> {
-    let expected = require_state!(
-        world
-            .setups_state
-            .expanded_workholding
-            .expected_block123
-            .as_ref()
-    );
-    ensure_step!(
-        expected.orientation == choice.to_cam_orientation(),
-        "expected 1-2-3 orientation {:?}, got {:?}",
-        choice.to_cam_orientation(),
-        expected.orientation
-    );
-    then_block123_matches_orientation_height(world)
 }
 
 fn then_block123_matches_orientation_height(world: &mut BddWorld) -> Result<(), StepError> {

@@ -18,7 +18,6 @@ use crate::{
     driver::DriverPostRequest,
     registry::{StepError, StepRegistry},
     steps::params::{InchDrillMode, InchDrillOutput},
-    template::StepArgs,
     world::BddWorld,
 };
 
@@ -30,7 +29,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the split-by-tool G-code files contain no automatic tool-change commands",
-        then_split_by_tool_files_contain_no_m6,
+        |world| verify_split_by_tool_no_m6(&world.posted_files),
     );
 
     // Inch units & native vs. expanded canned drill cycles
@@ -44,7 +43,21 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "the {mode:InchDrillMode} inch drilling output emits {output:InchDrillOutput}",
-        then_verify_inch_drilling_output,
+        |world, args| {
+            let mode: InchDrillMode = args.param("mode")?;
+            let output: InchDrillOutput = args.param("output")?;
+            match (mode, output) {
+                (InchDrillMode::Native, InchDrillOutput::CannedCyclesAtScaledCoords) => {
+                    then_verify_inch_native_drilling(world)
+                }
+                (InchDrillMode::Expanded, InchDrillOutput::ExpandedLinearPeckMoves) => {
+                    then_verify_inch_expanded_drilling(world)
+                }
+                other => Err(StepError::InvalidParameter(format!(
+                    "mismatched inch drilling (mode, output): {other:?}"
+                ))),
+            }
+        },
     );
 
     // Simultaneous 4th-axis G93 vs. rotary-wrap linear-axis mapping
@@ -62,31 +75,12 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the simultaneous 4th-axis G-code emits inverse-time feedrates with rotary axis motion and restores feed-per-minute mode",
-        then_verify_rotary_4axis_gcode,
+        |world| verify_rotary_4axis_gcode(&world.post_state.rotary_4axis_files),
     );
     reg.then(
         "the rotary-wrap G-code maps rotary travel onto the configured linear axis without raw rotary axis commands",
-        then_verify_rotary_wrap_gcode,
+        |world| { let swap_target = require_state!(world.post_state.rotary_wrap_swap_target); verify_rotary_wrap_gcode(&world.post_state.rotary_wrap_files, swap_target) },
     );
-}
-
-fn then_verify_inch_drilling_output(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let mode: InchDrillMode = args.param("mode")?;
-    let output: InchDrillOutput = args.param("output")?;
-    match (mode, output) {
-        (InchDrillMode::Native, InchDrillOutput::CannedCyclesAtScaledCoords) => {
-            then_verify_inch_native_drilling(world)
-        }
-        (InchDrillMode::Expanded, InchDrillOutput::ExpandedLinearPeckMoves) => {
-            then_verify_inch_expanded_drilling(world)
-        }
-        other => Err(StepError::InvalidParameter(format!(
-            "mismatched inch drilling (mode, output): {other:?}"
-        ))),
-    }
 }
 
 fn strip_gcode_comments(line: &str) -> String {
@@ -225,10 +219,6 @@ fn then_split_by_tool_files_ordered_with_headers(world: &mut BddWorld) -> Result
         &project.project_name,
         &setup.name,
     )
-}
-
-fn then_split_by_tool_files_contain_no_m6(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_split_by_tool_no_m6(&world.posted_files)
 }
 
 // ── Inch units & native vs expanded canned drill cycles ──────────────────────────────────────────
@@ -808,15 +798,6 @@ pub fn verify_rotary_4axis_and_wrap_gcode(
 ) -> Result<(), StepError> {
     verify_rotary_4axis_gcode(sim_files)?;
     verify_rotary_wrap_gcode(wrap_files, swap_target)
-}
-
-fn then_verify_rotary_4axis_gcode(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_rotary_4axis_gcode(&world.post_state.rotary_4axis_files)
-}
-
-fn then_verify_rotary_wrap_gcode(world: &mut BddWorld) -> Result<(), StepError> {
-    let swap_target = require_state!(world.post_state.rotary_wrap_swap_target);
-    verify_rotary_wrap_gcode(&world.post_state.rotary_wrap_files, swap_target)
 }
 
 #[cfg(test)]

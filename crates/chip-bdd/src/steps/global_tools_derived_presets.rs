@@ -110,7 +110,12 @@ pub fn register(reg: &mut StepRegistry) {
     // Material mismatch detection & physics-derived preset upgrade / materialization
     reg.given_param(
         "a project with an operation using a cutter without an authored cutting preset for the {scope:UncoveredMaterialScope} workpiece material",
-        given_project_with_uncovered_material_cutter,
+        |world, scope: UncoveredMaterialScope| {
+match scope {
+        UncoveredMaterialScope::Target => given_project_with_uncovered_target_material(world),
+        UncoveredMaterialScope::Active => given_project_with_presetless_cutter_for_material(world),
+    }
+},
     );
     reg.given(
         "the project workpiece material has been switched to the uncovered target material",
@@ -118,7 +123,10 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "matching cutting presets were applied for the uncovered target workpiece material",
-        given_presets_applied_for_uncovered_material,
+        |world| {
+            when_switch_project_to_uncovered_material(world)?;
+            when_apply_matching_presets_to_existing_ops(world)
+        },
     );
     reg.when(
         "I inspect the preset match summary and Machinability Advisor",
@@ -130,11 +138,17 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the operation uses a safe physics-derived cutting preset",
-        then_derived_preset_upgraded,
+        |world| {
+            let (req, out) = build_derived_mismatch_outcome(world)?;
+            verify_derived_preset_upgraded(&req, &out)
+        },
     );
     reg.then(
         "the operation preserves the manual spindle override",
-        then_derived_manual_spindle_override_preserved,
+        |world| {
+            let (req, out) = build_derived_mismatch_outcome(world)?;
+            verify_derived_manual_override_preserved(&req, &out)
+        },
     );
 
     // Materializing derived preset with canonical material_id persistence
@@ -148,7 +162,11 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the saved cutting preset has safe cutting parameters within the machine limits",
-        then_reloaded_preset_has_safe_params,
+        |world| {
+            let req = require_state!(world.global_tools_derived_presets.materialize_req.as_ref());
+            let out = materialize_outcome_from_world(world)?;
+            verify_materialized_preset_persistence(req, &out)
+        },
     );
 
     // Global tool library cross-machine availability
@@ -178,25 +196,23 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "non-preferred built-in cutters remain available across machine switches",
-        then_non_preferred_builtin_cutters_available,
+        |world| {
+            let req = require_state!(world.global_tools_derived_presets.global_tools_req.as_ref());
+            let out = global_tool_outcome_from_world(world)?;
+            verify_non_preferred_builtin_cutters_available(req, &out)
+        },
     );
     reg.then(
         "custom global cutters remain assignable across machine switches",
-        then_custom_global_cutters_assignable,
+        |world| {
+            let req = require_state!(world.global_tools_derived_presets.global_tools_req.as_ref());
+            let out = global_tool_outcome_from_world(world)?;
+            verify_custom_global_cutters_assignable(req, &out)
+        },
     );
 }
 
 // ── Material Mismatch Detection & Derived Preset Upgrade ─────────────────────────────────────────
-
-fn given_project_with_uncovered_material_cutter(
-    world: &mut BddWorld,
-    scope: UncoveredMaterialScope,
-) -> Result<(), StepError> {
-    match scope {
-        UncoveredMaterialScope::Target => given_project_with_uncovered_target_material(world),
-        UncoveredMaterialScope::Active => given_project_with_presetless_cutter_for_material(world),
-    }
-}
 
 fn given_project_with_uncovered_target_material(world: &mut BddWorld) -> Result<(), StepError> {
     let machine_id = (*world
@@ -250,11 +266,6 @@ fn given_project_with_uncovered_target_material(world: &mut BddWorld) -> Result<
         .global_tools_derived_presets
         .mismatch_initial_preset_id = Some(initial_preset_id);
     Ok(())
-}
-
-fn given_presets_applied_for_uncovered_material(world: &mut BddWorld) -> Result<(), StepError> {
-    when_switch_project_to_uncovered_material(world)?;
-    when_apply_matching_presets_to_existing_ops(world)
 }
 
 pub(crate) fn when_switch_project_to_uncovered_material(
@@ -475,13 +486,9 @@ pub fn verify_derived_manual_override_preserved(
     Ok(())
 }
 
-#[cfg(test)]
-pub fn verify_derived_upgrade_preserves_override(
-    req: &DerivedPresetMismatchRequest,
-    out: &DerivedPresetMismatchOutcome,
-) -> Result<(), StepError> {
-    verify_derived_preset_upgraded(req, out)?;
-    verify_derived_manual_override_preserved(req, out)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_derived_upgrade_preserves_override(req: &DerivedPresetMismatchRequest, out: &DerivedPresetMismatchOutcome) => [verify_derived_preset_upgraded, verify_derived_manual_override_preserved];
 }
 
 /// Verifies derived preset upgrade safety, manual override preservation, advisor clearance, and
@@ -572,16 +579,6 @@ fn build_derived_mismatch_outcome(
         preset_id_after_undo: None,
     };
     Ok((req, out))
-}
-
-fn then_derived_preset_upgraded(world: &mut BddWorld) -> Result<(), StepError> {
-    let (req, out) = build_derived_mismatch_outcome(world)?;
-    verify_derived_preset_upgraded(&req, &out)
-}
-
-fn then_derived_manual_spindle_override_preserved(world: &mut BddWorld) -> Result<(), StepError> {
-    let (req, out) = build_derived_mismatch_outcome(world)?;
-    verify_derived_manual_override_preserved(&req, &out)
 }
 
 // ── Materializing Derived Preset & Project Persistence ───────────────────────────────────────────
@@ -810,12 +807,6 @@ fn then_reloaded_preset_is_exact_match(world: &mut BddWorld) -> Result<(), StepE
         out.summary_after_reload
     );
     Ok(())
-}
-
-fn then_reloaded_preset_has_safe_params(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = require_state!(world.global_tools_derived_presets.materialize_req.as_ref());
-    let out = materialize_outcome_from_world(world)?;
-    verify_materialized_preset_persistence(req, &out)
 }
 
 // ── Global Tool Library Cross-Machine Availability ───────────────────────────────────────────────
@@ -1049,84 +1040,45 @@ fn global_tool_outcome_from_world(world: &BddWorld) -> Result<GlobalToolCatalogO
     })
 }
 
-/// Verifies preferred-tool prioritization and cross-machine global tool availability.
-/// Exposed publicly for negative unit testing.
-/// Verifies non-preferred built-in global cutters remain available and assignable across machines.
-pub fn verify_non_preferred_builtin_cutters_available(
-    req: &GlobalToolCatalogRequest,
-    out: &GlobalToolCatalogOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.source_preferred_count != 0 && out.target_preferred_count != 0,
-        "both machines must prioritize non-empty preferred tool sets (source={}, target={})",
+define_multi_verifiers! {
+    pub fn verify_non_preferred_builtin_cutters_available(req: &GlobalToolCatalogRequest, out: &GlobalToolCatalogOutcome) {
+        out.source_preferred_count != 0 && out.target_preferred_count != 0 => "both machines must prioritize non-empty preferred tool sets (source={}, target={})",
         out.source_preferred_count,
-        out.target_preferred_count
-    );
-    ensure_step!(
-        out.source_total_count > out.source_preferred_count,
-        "global catalog total ({}) must exceed source preferred set ({})",
+        out.target_preferred_count;
+        out.source_total_count > out.source_preferred_count => "global catalog total ({}) must exceed source preferred set ({})",
         out.source_total_count,
-        out.source_preferred_count
-    );
-    ensure_step!(
-        out.foreign_builtin_present_on_source && !out.foreign_builtin_preferred_on_source,
-        "foreign built-in tool '{}' must be present (={}) and non-preferred (={}) on source machine",
+        out.source_preferred_count;
+        out.foreign_builtin_present_on_source && !out.foreign_builtin_preferred_on_source => "foreign built-in tool '{}' must be present (={}) and non-preferred (={}) on source machine",
         out.foreign_builtin_tool_id,
         out.foreign_builtin_present_on_source,
-        out.foreign_builtin_preferred_on_source
-    );
-    ensure_step!(
+        out.foreign_builtin_preferred_on_source;
         out.assigned_foreign_tool_id_on_source.as_deref()
-            == Some(out.foreign_builtin_tool_id.as_str()),
-        "assigning non-preferred built-in global tool '{}' on source machine failed: got {:?}",
+            == Some(out.foreign_builtin_tool_id.as_str()) => "assigning non-preferred built-in global tool '{}' on source machine failed: got {:?}",
         out.foreign_builtin_tool_id,
-        out.assigned_foreign_tool_id_on_source
-    );
-    ensure_step!(
-        out.foreign_builtin_preferred_on_target,
-        "foreign built-in tool '{}' must be prioritized as preferred after switching to '{}'",
+        out.assigned_foreign_tool_id_on_source;
+        out.foreign_builtin_preferred_on_target => "foreign built-in tool '{}' must be prioritized as preferred after switching to '{}'",
         out.foreign_builtin_tool_id,
-        req.target_machine_id
-    );
-    Ok(())
-}
-
-/// Verifies custom global cutters remain available and assignable across machine switches.
-pub fn verify_custom_global_cutters_assignable(
-    req: &GlobalToolCatalogRequest,
-    out: &GlobalToolCatalogOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.custom_tool_present_on_source && !out.custom_tool_preferred_on_source,
-        "custom shop tool must be present (={}) and non-preferred (={}) on source machine",
+        req.target_machine_id;
+    }
+    pub fn verify_custom_global_cutters_assignable(req: &GlobalToolCatalogRequest, out: &GlobalToolCatalogOutcome) {
+        out.custom_tool_present_on_source && !out.custom_tool_preferred_on_source => "custom shop tool must be present (={}) and non-preferred (={}) on source machine",
         out.custom_tool_present_on_source,
-        out.custom_tool_preferred_on_source
-    );
-    ensure_step!(
-        out.assigned_custom_tool_id_on_source.as_deref() == Some(req.custom_tool_id.as_str()),
-        "assigning custom global tool '{}' on source machine failed: got {:?}",
+        out.custom_tool_preferred_on_source;
+        out.assigned_custom_tool_id_on_source.as_deref() == Some(req.custom_tool_id.as_str()) => "assigning custom global tool '{}' on source machine failed: got {:?}",
         req.custom_tool_id,
-        out.assigned_custom_tool_id_on_source
-    );
-    ensure_step!(
+        out.assigned_custom_tool_id_on_source;
         out.custom_tool_present_on_target
             && out.assigned_custom_tool_id_after_switch.as_deref()
-                == Some(req.custom_tool_id.as_str()),
-        "custom global tool '{}' must remain available and assignable after switching machines (present={}, assigned={:?})",
+                == Some(req.custom_tool_id.as_str()) => "custom global tool '{}' must remain available and assignable after switching machines (present={}, assigned={:?})",
         req.custom_tool_id,
         out.custom_tool_present_on_target,
-        out.assigned_custom_tool_id_after_switch
-    );
-    Ok(())
+        out.assigned_custom_tool_id_after_switch;
+    }
 }
 
-#[cfg(test)]
-pub fn verify_global_tool_cross_machine_availability(
-    req: &GlobalToolCatalogRequest,
-    out: &GlobalToolCatalogOutcome,
-) -> Result<(), StepError> {
-    verify_non_preferred_builtin_cutters_available(req, out)?;
-    verify_custom_global_cutters_assignable(req, out)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_global_tool_cross_machine_availability(req: &GlobalToolCatalogRequest, out: &GlobalToolCatalogOutcome) => [verify_non_preferred_builtin_cutters_available, verify_custom_global_cutters_assignable];
 }
 
 fn then_preferred_tools_prioritized_in_global_library(
@@ -1153,18 +1105,6 @@ fn then_preferred_tools_prioritized_in_global_library(
         req.target_machine_id
     );
     Ok(())
-}
-
-fn then_non_preferred_builtin_cutters_available(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = require_state!(world.global_tools_derived_presets.global_tools_req.as_ref());
-    let out = global_tool_outcome_from_world(world)?;
-    verify_non_preferred_builtin_cutters_available(req, &out)
-}
-
-fn then_custom_global_cutters_assignable(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = require_state!(world.global_tools_derived_presets.global_tools_req.as_ref());
-    let out = global_tool_outcome_from_world(world)?;
-    verify_custom_global_cutters_assignable(req, &out)
 }
 
 #[cfg(test)]

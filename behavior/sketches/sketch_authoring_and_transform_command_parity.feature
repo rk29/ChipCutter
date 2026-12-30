@@ -24,7 +24,7 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     And baseline toolpaths have been generated for the setup
     When I add custom font outline text of cap height $cap_height mm to the sketch layer
     Then the sketch layer reports closed lettering regions built from the custom font
-    And the pocket operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
 
   Scenario: Moving a sketch circle shifts its center by the requested offsets and flags dependent, rest machining, and carryover operations out of date
     Given a variable "shift_x" with an arbitrary value between 4.0 and 12.0
@@ -40,9 +40,9 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     And baseline toolpaths have been generated for all setups
     When I move the sketch circle by $shift_x mm in X and $shift_y mm in Y
     Then the sketch circle center shifts by $shift_x mm in X and $shift_y mm in Y
-    And the roughing pocket operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario: Rebinding a face-anchored sketch to another planar CAD face flags dependent operations out of date
     Given a prismatic-block 3D model
@@ -52,7 +52,7 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     And baseline toolpaths have been generated for the setup
     When I rebind the sketch layer anchor to an alternate planar face on the part
     Then the sketch layer reports the updated planar face anchor
-    And the contour operation is flagged out of date
+    And the contour scope is flagged out of date
 
   Scenario: Toggling sketch visibility updates layer visibility without flagging clean dependent operations out of date
     Given a pure-2D project with a visible sketch layer
@@ -71,7 +71,7 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     When I apply a 2D sketch layer transform scaling by $scale_factor and translating by $shift_x mm in X
     Then the sketch entity spacing scales by $scale_factor
     And the sketch centroid shifts by $shift_x mm in X
-    And the contour operation is flagged out of date
+    And the contour scope is flagged out of date
 
   Scenario: Rebuilding sketches refreshes evaluated sketch regions and flags dependent operations out of date
     Given a pure-2D project with a parametric sketch layer
@@ -79,13 +79,13 @@ Feature: 2D Sketch Authoring, Typography, Vector Import, and Layer Transform Com
     And baseline toolpaths have been generated for the setup
     When I rebuild all sketch layers in the project
     Then the parametric sketch reports evaluated closed regions
-    And the contour operation is flagged out of date
+    And the contour scope is flagged out of date
 
   Scenario Outline: Submitting an invalid <fault> sketch authoring request leaves sketch layers unchanged and reports a specific error
     Given a pure-2D project with a sketch containing a named circle entity
     When I submit an invalid <fault> sketch authoring request
     Then the sketch authoring request is rejected with a <fault> error
-    And the project sketch layers remain unchanged
+    And the sketch-layers state remains unchanged
 
     Examples:
       | fault                     |

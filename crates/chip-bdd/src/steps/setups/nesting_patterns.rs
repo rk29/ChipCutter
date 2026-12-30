@@ -121,7 +121,7 @@ pub fn register(reg: &mut StepRegistry) {
     // ── sheet_nesting_and_shared_tabs.feature ───────────────────────────────────────────────────
     reg.given(
         "a multi-model project with multiple part models and requested instance quantities in one 3-axis setup",
-        given_multimodel_project_for_sheet_nesting,
+        |world| seed_two_part_nesting_project(world, [42.0, 30.0, 10.0], [36.0, 26.0, 10.0], 60.0),
     );
     reg.when_template(
         "I nest the setup parts onto a fixed sheet with clearance {clearance:VarNum} mm and border margin {margin:VarNum} mm",
@@ -138,7 +138,10 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.given(
         "a multi-model project with elongated part models in one 3-axis setup",
-        given_elongated_parts_for_grain_nesting,
+        |world| {
+            world.nesting_patterns.grain_mode_outcomes.clear();
+            seed_two_part_nesting_project(world, [72.0, 20.0, 10.0], [60.0, 18.0, 10.0], 85.0)
+        },
     );
     reg.when_param(
         "I nest the setup parts under {mode:GrainRotationMode} grain-direction rotation mode",
@@ -163,7 +166,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "every unplaced overflow part is reported clearly without silently discarding unplaced parts",
-        then_verify_overflow_reported_clearly,
+        then_slot!(nesting_patterns.nest_outcome => verify_overflow_reported_clearly),
     );
 
     reg.given(
@@ -735,24 +738,15 @@ fn then_verify_updated_polar_array(world: &mut BddWorld) -> Result<(), StepError
     verify_polar_array_outcome(out, expected_count, expected_sweep, "updated polar array")
 }
 
-/// Pure read-only verifier that no derived pattern instances remain in the setup.
-pub fn verify_no_derived_pattern_instances(
-    clr: &P47ClearPatternOutcome,
-    expected_removed_min: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        clr.removed_instance_count >= expected_removed_min,
-        "expected >= {expected_removed_min} derived instances removed, got {}",
-        clr.removed_instance_count
-    );
-    ensure_step!(
+define_multi_verifiers! {
+    pub fn verify_no_derived_pattern_instances(clr: &P47ClearPatternOutcome, expected_removed_min: usize) {
+        clr.removed_instance_count >= expected_removed_min => "expected >= {expected_removed_min} derived instances removed, got {}",
+        clr.removed_instance_count;
         !(clr
             .remaining_placements
             .iter()
-            .any(|p| p.pattern_id.is_some())),
-        "remaining placement still carries a derived pattern_id"
-    );
-    Ok(())
+            .any(|p| p.pattern_id.is_some())) => "remaining placement still carries a derived pattern_id";
+    }
 }
 
 /// Pure read-only verifier that the single source part placement remains at its original pose.
@@ -1068,24 +1062,12 @@ fn when_attempt_single_part_pattern_fault(
     Ok(())
 }
 
-/// Pure read-only verifier for rejected invalid pattern/nesting requests.
-pub fn verify_rejected_request_clean(
-    rej: &P47RejectedRequestOutcome,
-    label: &str,
-) -> Result<(), StepError> {
-    ensure_step!(
-        rej.rejected,
-        "{label}: invalid request unexpectedly succeeded"
-    );
-    ensure_step!(
-        !rej.error_message.trim().is_empty(),
-        "{label}: rejected request returned empty error message"
-    );
-    ensure_step!(
-        rej.placements_unchanged,
-        "{label}: rejected request mutated existing setup placements"
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_rejected_request_clean(rej: &P47RejectedRequestOutcome, label: &str) {
+        rej.rejected => "{label}: invalid request unexpectedly succeeded";
+        !rej.error_message.trim().is_empty() => "{label}: rejected request returned empty error message";
+        rej.placements_unchanged => "{label}: rejected request mutated existing setup placements";
+    }
 }
 
 /// Pure read-only verifier checking a single [`PartPatternFault`] rejection message and stability.
@@ -1172,10 +1154,6 @@ fn seed_two_part_nesting_project(
         ..ModelFeatures::default()
     });
     Ok(())
-}
-
-fn given_multimodel_project_for_sheet_nesting(world: &mut BddWorld) -> Result<(), StepError> {
-    seed_two_part_nesting_project(world, [42.0, 30.0, 10.0], [36.0, 26.0, 10.0], 60.0)
 }
 
 fn when_nest_parts_onto_fixed_sheet_with_stock_sync(
@@ -1357,11 +1335,6 @@ fn then_verify_stock_matches_nesting_sheet(world: &mut BddWorld) -> Result<(), S
     );
     let out = require_state!(world.nesting_patterns.nest_outcome.as_ref());
     verify_stock_matches_sheet(out, sheet_w, sheet_h)
-}
-
-fn given_elongated_parts_for_grain_nesting(world: &mut BddWorld) -> Result<(), StepError> {
-    world.nesting_patterns.grain_mode_outcomes.clear();
-    seed_two_part_nesting_project(world, [72.0, 20.0, 10.0], [60.0, 18.0, 10.0], 85.0)
 }
 
 fn when_nest_parts_with_grain_mode(
@@ -1601,11 +1574,6 @@ pub fn verify_overflow_reported_clearly(out: &P47SheetNestOutcome) -> Result<(),
         );
     }
     Ok(())
-}
-
-fn then_verify_overflow_reported_clearly(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = require_state!(world.nesting_patterns.nest_outcome.as_ref());
-    verify_overflow_reported_clearly(out)
 }
 
 fn given_adjacent_nested_parts_setup(world: &mut BddWorld) -> Result<(), StepError> {

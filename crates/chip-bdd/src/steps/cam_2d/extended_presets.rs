@@ -96,7 +96,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "tool reach inspection flags the narrow-slot blockage for the larger cutter",
-        then_reach_flags_narrow_slot_blockage,
+        |world| {
+            let st = require_state!(world.cam_2d.p45_narrow_slot_reach.as_ref());
+            let reach = require_state!(st.reach_result.as_ref(), "reach_result");
+            verify_narrow_slot_reach_blocked(reach)
+        },
     );
     reg.then(
         "the rest machining finishing passes reduce feedrate through tight corners",
@@ -777,12 +781,6 @@ pub fn verify_narrow_slot_reach_blocked(reach: &ReachAnalysisResult) -> Result<(
         );
     }
     Ok(())
-}
-
-fn then_reach_flags_narrow_slot_blockage(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = require_state!(world.cam_2d.p45_narrow_slot_reach.as_ref());
-    let reach = require_state!(st.reach_result.as_ref(), "reach_result");
-    verify_narrow_slot_reach_blocked(reach)
 }
 
 fn then_rest_finishing_slows_corners(world: &mut BddWorld) -> Result<(), StepError> {

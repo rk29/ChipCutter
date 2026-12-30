@@ -476,22 +476,15 @@ pub fn verify_part_gizmo_snapped_translation(
     Ok(())
 }
 
-/// Pure read-only verifier for snapped 3D part gizmo single Undo snapshot recording.
-pub fn verify_part_gizmo_undo_snapshot(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.undo_len_after_drag == cap.undo_len_before_drag + 1,
-        "gizmo drag must record exactly 1 atomic Undo snapshot (before={}, after={})",
+define_capture_verifiers! {
+    pub fn verify_part_gizmo_undo_snapshot(cap: &PartGizmoKeepoutCapture) => cap.undo_len_after_drag == cap.undo_len_before_drag + 1, "gizmo drag must record exactly 1 atomic Undo snapshot (before={}, after={})",
         cap.undo_len_before_drag,
-        cap.undo_len_after_drag
-    );
-    Ok(())
+        cap.undo_len_after_drag;
 }
 
-/// Pure read-only verifier for snapped 3D part gizmo translate drag.
-#[cfg(test)]
-pub fn verify_part_gizmo_snapped_drag(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
-    verify_part_gizmo_snapped_translation(cap)?;
-    verify_part_gizmo_undo_snapshot(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_part_gizmo_snapped_drag(cap: &PartGizmoKeepoutCapture) => [verify_part_gizmo_snapped_translation, verify_part_gizmo_undo_snapshot];
 }
 
 /// Pure read-only verifier for standalone Undo of a snapped 3D part gizmo drag.
@@ -534,29 +527,18 @@ pub fn verify_part_gizmo_rotate_z(cap: &PartGizmoKeepoutCapture) -> Result<(), S
     Ok(())
 }
 
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_part_gizmo_shift_and_rotate(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
-    verify_part_gizmo_shift_bypass(cap)?;
-    verify_part_gizmo_rotate_z(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_part_gizmo_shift_and_rotate(cap: &PartGizmoKeepoutCapture) => [verify_part_gizmo_shift_bypass, verify_part_gizmo_rotate_z];
 }
 
-/// Pure read-only verifier for Keep-Out Inspector clearance edits.
-pub fn verify_keepout_inspector_clearances(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.keepout_inspector_rendered && cap.keepout_clearance_updated,
-        "KeepoutInspector render/clearance edit failed: {cap:?}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_keepout_inspector_clearances(cap: &PartGizmoKeepoutCapture) => cap.keepout_inspector_rendered && cap.keepout_clearance_updated, "KeepoutInspector render/clearance edit failed: {cap:?}";
 }
 
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_part_gizmo_keepout_capture(cap: &PartGizmoKeepoutCapture) -> Result<(), StepError> {
-    verify_part_gizmo_snapped_drag(cap)?;
-    verify_part_gizmo_shift_and_rotate(cap)?;
-    verify_part_gizmo_undo(cap)?;
-    verify_keepout_inspector_clearances(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_part_gizmo_keepout_capture(cap: &PartGizmoKeepoutCapture) => [verify_part_gizmo_snapped_drag, verify_part_gizmo_shift_and_rotate, verify_part_gizmo_undo, verify_keepout_inspector_clearances];
 }
 
 pub(super) fn then_verify_part_gizmo_snapped_translation(
@@ -800,13 +782,8 @@ pub(super) fn when_remove_manual_holding_tab(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-/// Pure read-only verifier for current contour manual holding tab count.
-pub fn verify_manual_holding_tab_count(actual: usize, expected: usize) -> Result<(), StepError> {
-    ensure_step!(
-        actual == expected,
-        "expected {expected} manual holding tab(s) on contour operation, got {actual}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_manual_holding_tab_count(actual: usize, expected: usize) => actual == expected, "expected {expected} manual holding tab(s) on contour operation, got {actual}";
 }
 
 fn current_manual_holding_tab_count(world: &BddWorld) -> Result<usize, StepError> {

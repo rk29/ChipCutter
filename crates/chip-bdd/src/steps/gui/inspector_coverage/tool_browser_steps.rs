@@ -11,7 +11,9 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::params::{
-        BrowserNodeMenuCategoryParam, BrowserSetupMenuCategoryParam, ToolLibraryScopeChoice,
+        BrowserNodeMenuCategoryParam, BrowserNonSetupItemAction, BrowserSetupItemAction,
+        BrowserSetupMenuCategoryParam, ToolLibraryFilterAction, ToolLibraryPresetGuardAction,
+        ToolLibraryScopeChoice,
     },
     template::StepArgs,
     world::BddWorld,
@@ -78,40 +80,44 @@ pub(super) fn register(reg: &mut StepRegistry) {
             dispatch_r3(w, Req::ToolLibrarySwitchScope { scope })
         },
     );
-    reg.when(
-        "I enter an unmatched search query in the Tool Library dialog",
-        |w| dispatch_r3(w, Req::ToolLibrarySearchUnmatched),
+    reg.when_param(
+        "I perform Tool Library catalog action {action:ToolLibraryFilterAction}",
+        |w, action: ToolLibraryFilterAction| {
+            dispatch_r3(
+                w,
+                match action {
+                    ToolLibraryFilterAction::SearchUnmatched => Req::ToolLibrarySearchUnmatched,
+                    ToolLibraryFilterAction::ClearSearchFilter => Req::ToolLibraryClearSearchFilter,
+                    ToolLibraryFilterAction::SwitchMachineScope => {
+                        Req::ToolLibrarySwitchMachineScope
+                    }
+                    ToolLibraryFilterAction::CloneBuiltin => Req::ToolLibraryCloneBuiltin,
+                    ToolLibraryFilterAction::DuplicateSelected => Req::ToolLibraryDuplicateSelected,
+                },
+            )
+        },
     );
-    reg.when("I click Clear filter in the Tool Library dialog", |w| {
-        dispatch_r3(w, Req::ToolLibraryClearSearchFilter)
-    });
-    reg.when(
-        "I switch the active machine in the Tool Library dialog",
-        |w| dispatch_r3(w, Req::ToolLibrarySwitchMachineScope),
-    );
-    reg.when(
-        "I clone a built-in cutter to My Tools in the Tool Library dialog",
-        |w| dispatch_r3(w, Req::ToolLibraryCloneBuiltin),
-    );
-    reg.when(
-        "I duplicate the selected custom cutter in the Tool Library dialog",
-        |w| dispatch_r3(w, Req::ToolLibraryDuplicateSelected),
-    );
-    reg.when(
-        "I add, generate, and edit material presets in the Tool Library dialog",
-        |w| dispatch_r3(w, Req::ToolLibraryAddGenerateEditPresets),
-    );
-    reg.when(
-        "I delete the active material preset in the Tool Library dialog",
-        |w| dispatch_r3(w, Req::ToolLibraryDeletePreset),
-    );
-    reg.when(
-        "I request Delete Tool and choose Cancel in the Tool Library dialog",
-        |w| dispatch_r3(w, Req::ToolLibraryCancelInUseDelete),
-    );
-    reg.when(
-        "I request Delete Tool and choose Confirm Delete Tool in the Tool Library dialog",
-        |w| dispatch_r3(w, Req::ToolLibraryConfirmInUseDelete),
+    reg.when_param(
+        "I perform Tool Library preset or guard action {action:ToolLibraryPresetGuardAction}",
+        |w, action: ToolLibraryPresetGuardAction| {
+            dispatch_r3(
+                w,
+                match action {
+                    ToolLibraryPresetGuardAction::EditMaterialPresets => {
+                        Req::ToolLibraryAddGenerateEditPresets
+                    }
+                    ToolLibraryPresetGuardAction::DeleteMaterialPreset => {
+                        Req::ToolLibraryDeletePreset
+                    }
+                    ToolLibraryPresetGuardAction::CancelInUseDelete => {
+                        Req::ToolLibraryCancelInUseDelete
+                    }
+                    ToolLibraryPresetGuardAction::ConfirmInUseDelete => {
+                        Req::ToolLibraryConfirmInUseDelete
+                    }
+                },
+            )
+        },
     );
     reg.then_template(
         "the Tool Library activates the {scope:ToolLibraryScopeChoice} scope filter pill",
@@ -127,49 +133,59 @@ pub(super) fn register(reg: &mut StepRegistry) {
             Ok(())
         },
     );
-    reg.then(
-        "the Tool Library displays the No matching tools state",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_no_matching_tools),
+    reg.then_param(
+        "the Tool Library confirms catalog action {action:ToolLibraryFilterAction}",
+        |w, action: ToolLibraryFilterAction| {
+            let c = require_state!(
+                w.gui_state
+                    .inspector_coverage
+                    .tool_library_filters_guard
+                    .as_ref()
+            );
+            match action {
+                ToolLibraryFilterAction::SearchUnmatched => {
+                    verify_tool_library_no_matching_tools(c)
+                }
+                ToolLibraryFilterAction::ClearSearchFilter => {
+                    verify_tool_library_search_query_empty(c)
+                }
+                ToolLibraryFilterAction::SwitchMachineScope => {
+                    verify_tool_library_machine_scope_switched(c)
+                }
+                ToolLibraryFilterAction::CloneBuiltin
+                | ToolLibraryFilterAction::DuplicateSelected => {
+                    verify_tool_library_global_count_increased(c)
+                }
+            }
+        },
     );
-    reg.then(
-        "the Tool Library search query is empty",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_search_query_empty),
-    );
-    reg.then(
-        "the active machine changes to the selected profile",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_machine_scope_switched),
-    );
-    reg.then(
-        "the global tool count increases by 1 in the Tool Library",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_global_count_increased),
-    );
-    reg.then(
-        "the selected cutter gains at least 2 material presets",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_presets_gained),
-    );
-    reg.then(
-        "the active material preset has Mist coolant and Optimal Load enabled",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_preset_mist_and_optimal_load),
-    );
-    reg.then(
-        "the selected cutter preset count decreases by 1",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_preset_count_decreased),
-    );
-    reg.then(
-        "the Tool Library displays the in-use cutter confirmation prompt",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_in_use_confirm_prompt),
-    );
-    reg.then(
-        "the in-use custom cutter remains in the global tool library",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_in_use_remains_global),
-    );
-    reg.then(
-        "the in-use custom cutter is absent from the global tool library",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_in_use_absent_global),
-    );
-    reg.then(
-        "the embedded project copy of the custom cutter is retained",
-        then_slot!(gui_state.inspector_coverage.tool_library_filters_guard => verify_tool_library_embedded_copy_retained),
+    reg.then_param(
+        "the Tool Library confirms preset or guard action {action:ToolLibraryPresetGuardAction}",
+        |w, action: ToolLibraryPresetGuardAction| {
+            let c = require_state!(
+                w.gui_state
+                    .inspector_coverage
+                    .tool_library_filters_guard
+                    .as_ref()
+            );
+            match action {
+                ToolLibraryPresetGuardAction::EditMaterialPresets => {
+                    verify_tool_library_presets_gained(c)?;
+                    verify_tool_library_preset_mist_and_optimal_load(c)
+                }
+                ToolLibraryPresetGuardAction::DeleteMaterialPreset => {
+                    verify_tool_library_preset_count_decreased(c)
+                }
+                ToolLibraryPresetGuardAction::CancelInUseDelete => {
+                    verify_tool_library_in_use_confirm_prompt(c)?;
+                    verify_tool_library_in_use_remains_global(c)
+                }
+                ToolLibraryPresetGuardAction::ConfirmInUseDelete => {
+                    verify_tool_library_in_use_absent_global(c)?;
+                    verify_tool_library_embedded_copy_retained(c)
+                }
+            }
+        },
     );
 
     // ── Project Browser Context Menus & Standalone Undo ──────────────────────────────────────────
@@ -236,25 +252,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
             dispatch_r3(w, Req::BrowserNonSetupMenuCategory { category })
         },
     );
-    reg.when(
-        "I delete HoleCircB via the Project Browser context menu",
-        |w| dispatch_r3(w, Req::BrowserDeleteSketchEntity),
-    );
-    reg.when(
-        "I show LayoutSketchA via the Project Browser context menu",
-        |w| dispatch_r3(w, Req::BrowserShowSketch),
-    );
-    reg.when(
-        "I delete the duplicated sketch via the Project Browser context menu",
-        |w| dispatch_r3(w, Req::BrowserDeleteDuplicatedSketch),
-    );
-    reg.when(
-        "I unsuppress ClampKeepOutA via the Project Browser context menu",
-        |w| dispatch_r3(w, Req::BrowserUnsuppressKeepout),
-    );
-    reg.when(
-        "I delete the duplicated keep-out via the Project Browser context menu",
-        |w| dispatch_r3(w, Req::BrowserDeleteDuplicatedKeepout),
+    reg.when_param(
+        "I invoke Project Browser item action {action:BrowserNonSetupItemAction}",
+        |w, action: BrowserNonSetupItemAction| {
+            dispatch_r3(
+                w,
+                match action {
+                    BrowserNonSetupItemAction::DeleteSketchEntity => Req::BrowserDeleteSketchEntity,
+                    BrowserNonSetupItemAction::ShowSketch => Req::BrowserShowSketch,
+                    BrowserNonSetupItemAction::DeleteDuplicatedSketch => {
+                        Req::BrowserDeleteDuplicatedSketch
+                    }
+                    BrowserNonSetupItemAction::UnsuppressKeepout => Req::BrowserUnsuppressKeepout,
+                    BrowserNonSetupItemAction::DeleteDuplicatedKeepout => {
+                        Req::BrowserDeleteDuplicatedKeepout
+                    }
+                },
+            )
+        },
     );
     reg.when_template(
         "I invoke Project Browser context menu actions on the {category:BrowserSetupMenuCategoryParam} hierarchy",
@@ -263,25 +278,28 @@ pub(super) fn register(reg: &mut StepRegistry) {
             dispatch_r3(w, Req::BrowserSetupMenuCategory { category })
         },
     );
-    reg.when(
-        "I delete the duplicated setup via the Project Browser context menu",
-        |w| dispatch_r3(w, Req::BrowserDeleteDuplicatedSetup),
-    );
-    reg.when(
-        "I show path and unsuppress FaceOpAlpha via the Project Browser context menu",
-        |w| dispatch_r3(w, Req::BrowserShowAndUnsuppressOperation),
-    );
-    reg.when(
-        "I delete the duplicated operation via the Project Browser context menu",
-        |w| dispatch_r3(w, Req::BrowserDeleteDuplicatedOperation),
-    );
-    reg.when(
-        "I unsuppress ToeClampAlpha via the Project Browser context menu",
-        |w| dispatch_r3(w, Req::BrowserUnsuppressFixture),
-    );
-    reg.when(
-        "I delete the duplicated fixture via the Project Browser context menu",
-        |w| dispatch_r3(w, Req::BrowserDeleteDuplicatedFixture),
+    reg.when_param(
+        "I invoke Project Browser setup action {action:BrowserSetupItemAction}",
+        |w, action: BrowserSetupItemAction| {
+            dispatch_r3(
+                w,
+                match action {
+                    BrowserSetupItemAction::DeleteDuplicatedSetup => {
+                        Req::BrowserDeleteDuplicatedSetup
+                    }
+                    BrowserSetupItemAction::ShowUnsuppressOperation => {
+                        Req::BrowserShowAndUnsuppressOperation
+                    }
+                    BrowserSetupItemAction::DeleteDuplicatedOperation => {
+                        Req::BrowserDeleteDuplicatedOperation
+                    }
+                    BrowserSetupItemAction::UnsuppressFixture => Req::BrowserUnsuppressFixture,
+                    BrowserSetupItemAction::DeleteDuplicatedFixture => {
+                        Req::BrowserDeleteDuplicatedFixture
+                    }
+                },
+            )
+        },
     );
     reg.then_template(
         "the {category:BrowserNodeMenuCategoryParam} Project Browser context menu updates project state with 0 exotic glyphs",
@@ -291,31 +309,41 @@ pub(super) fn register(reg: &mut StepRegistry) {
             verify_browser_non_setup_category(cap, category)
         },
     );
-    reg.then(
-        "the active sketch entity count decreases by 1",
-        then_verify_browser_non_setup_count_decreased,
-    );
-    reg.then(
-        "LayoutSketchA is currently visible",
-        then_slot!(gui_state.inspector_coverage.browser_non_setup_menus => |c| {
-            ensure_step!(c.sketch_currently_visible && c.frames_audited >= 2, "expected LayoutSketchA visible: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the project sketch count decreases by 1",
-        then_verify_browser_non_setup_count_decreased,
-    );
-    reg.then(
-        "ClampKeepOutA is currently unsuppressed",
-        then_slot!(gui_state.inspector_coverage.browser_non_setup_menus => |c| {
-            ensure_step!(!c.keepout_currently_suppressed && c.frames_audited >= 2, "expected ClampKeepOutA unsuppressed: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the project keep-out count decreases by 1",
-        then_verify_browser_non_setup_count_decreased,
+    reg.then_param(
+        "Project Browser confirms item action {action:BrowserNonSetupItemAction}",
+        |w, action: BrowserNonSetupItemAction| match action {
+            BrowserNonSetupItemAction::DeleteSketchEntity
+            | BrowserNonSetupItemAction::DeleteDuplicatedSketch
+            | BrowserNonSetupItemAction::DeleteDuplicatedKeepout => {
+                then_verify_browser_non_setup_count_decreased(w)
+            }
+            BrowserNonSetupItemAction::ShowSketch => {
+                let c = require_state!(
+                    w.gui_state
+                        .inspector_coverage
+                        .browser_non_setup_menus
+                        .as_ref()
+                );
+                ensure_step!(
+                    c.sketch_currently_visible && c.frames_audited >= 2,
+                    "expected LayoutSketchA visible: {c:?}"
+                );
+                Ok(())
+            }
+            BrowserNonSetupItemAction::UnsuppressKeepout => {
+                let c = require_state!(
+                    w.gui_state
+                        .inspector_coverage
+                        .browser_non_setup_menus
+                        .as_ref()
+                );
+                ensure_step!(
+                    !c.keepout_currently_suppressed && c.frames_audited >= 2,
+                    "expected ClampKeepOutA unsuppressed: {c:?}"
+                );
+                Ok(())
+            }
+        },
     );
     reg.then_template(
         "the {category:BrowserSetupMenuCategoryParam} Project Browser context menu applies every action with 0 exotic glyphs",
@@ -330,31 +358,41 @@ pub(super) fn register(reg: &mut StepRegistry) {
             verify_browser_setup_category(cap, category)
         },
     );
-    reg.then(
-        "the project setup count decreases by 1",
-        then_verify_browser_setup_count_decreased,
-    );
-    reg.then(
-        "FaceOpAlpha is currently unsuppressed",
-        then_slot!(gui_state.inspector_coverage.browser_setup_ops_fixture_menus => |c| {
-            ensure_step!(!c.operation_currently_suppressed && c.frames_audited >= 2, "expected FaceOpAlpha unsuppressed: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the active setup operation count decreases by 1",
-        then_verify_browser_setup_count_decreased,
-    );
-    reg.then(
-        "ToeClampAlpha is currently enabled",
-        then_slot!(gui_state.inspector_coverage.browser_setup_ops_fixture_menus => |c| {
-            ensure_step!(c.fixture_currently_enabled && c.frames_audited >= 2, "expected ToeClampAlpha enabled: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the active setup fixture count decreases by 1",
-        then_verify_browser_setup_count_decreased,
+    reg.then_param(
+        "Project Browser confirms setup action {action:BrowserSetupItemAction}",
+        |w, action: BrowserSetupItemAction| match action {
+            BrowserSetupItemAction::DeleteDuplicatedSetup
+            | BrowserSetupItemAction::DeleteDuplicatedOperation
+            | BrowserSetupItemAction::DeleteDuplicatedFixture => {
+                then_verify_browser_setup_count_decreased(w)
+            }
+            BrowserSetupItemAction::ShowUnsuppressOperation => {
+                let c = require_state!(
+                    w.gui_state
+                        .inspector_coverage
+                        .browser_setup_ops_fixture_menus
+                        .as_ref()
+                );
+                ensure_step!(
+                    !c.operation_currently_suppressed && c.frames_audited >= 2,
+                    "expected FaceOpAlpha unsuppressed: {c:?}"
+                );
+                Ok(())
+            }
+            BrowserSetupItemAction::UnsuppressFixture => {
+                let c = require_state!(
+                    w.gui_state
+                        .inspector_coverage
+                        .browser_setup_ops_fixture_menus
+                        .as_ref()
+                );
+                ensure_step!(
+                    c.fixture_currently_enabled && c.frames_audited >= 2,
+                    "expected ToeClampAlpha enabled: {c:?}"
+                );
+                Ok(())
+            }
+        },
     );
     reg.then(
         "the deleted fixture is restored in the active setup",

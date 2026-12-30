@@ -47,11 +47,14 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given_template(
         "a flat-depth v-carve operation with carve depth {depth:VarNum} mm and a v-bit cutter",
-        given_flat_depth_vcarve_with_var_depth,
+        |world, args| {
+            let depth = args.var_num("depth")?;
+            append_flat_depth_vcarve_op(world, depth)
+        },
     );
     reg.given(
         "a flat-depth v-carve operation with a v-bit cutter",
-        given_flat_depth_vcarve_default,
+        |world| append_flat_depth_vcarve_op(world, 2.0),
     );
     reg.given_template(
         "the active post-processor dialect is {dialect:ArcPostDialect} outputting {units:ArcPostUnits} units",
@@ -63,24 +66,37 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the posted G-code contains zero implicit full-circle arc moves",
-        then_posted_gcode_zero_implicit_full_circles,
+        |world| verify_zero_implicit_full_circle_arcs(&world.posted_files),
     );
     reg.then(
         "every posted cutting move stays within the curved artwork bounds plus cutter radius",
-        then_posted_cutting_moves_within_artwork_bounds,
+        |world| {
+            let bounds = require_state!(world.mesh_features_vcarve.vcarve_artwork_bounds_wcs);
+            let cutter_r = require_state!(world.mesh_features_vcarve.vcarve_cutter_radius_mm);
+            verify_posted_cutting_moves_within_bounds(&world.posted_files, bounds, cutter_r)
+        },
     );
     reg.then(
         "standalone backplot reports zero arc-geometry warnings",
-        then_backplot_reports_zero_arc_warnings,
+        |world| {
+            let obs = world
+                .mesh_features_vcarve
+                .external_backplot_obs
+                .as_ref()
+                .or(world.cross_surface_parity.posted_backplot_obs.as_ref())
+                .ok_or_else(|| {
+                    StepError::MissingState("standalone backplot observation".to_string())
+                })?;
+            verify_backplot_zero_arc_warnings(obs)
+        },
     );
     reg.then(
         "the posted G-code header includes an incremental arc-center mode code G91.1",
-        then_posted_header_includes_g91_1,
+        |world| verify_posted_header_g91_1(&world.posted_files, true),
     );
-    reg.then(
-        "the posted G-code header omits G91.1",
-        then_posted_header_omits_g91_1,
-    );
+    reg.then("the posted G-code header omits G91.1", |world| {
+        verify_posted_header_g91_1(&world.posted_files, false)
+    });
 
     // External G-code arc fault backplot audit
     reg.given_param(
@@ -93,7 +109,10 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_param(
         "standalone backplot reports a {diagnostic:VcarveArcDiagnosticKind} arc warning",
-        then_backplot_reports_arc_warning,
+        |world, diagnostic: VcarveArcDiagnosticKind| {
+            let obs = require_state!(world.mesh_features_vcarve.external_backplot_obs.as_ref());
+            verify_backplot_reports_arc_warning(obs, diagnostic)
+        },
     );
 }
 
@@ -247,18 +266,6 @@ fn append_flat_depth_vcarve_op(world: &mut BddWorld, flat_depth_mm: f64) -> Resu
     Ok(())
 }
 
-fn given_flat_depth_vcarve_with_var_depth(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let depth = args.var_num("depth")?;
-    append_flat_depth_vcarve_op(world, depth)
-}
-
-fn given_flat_depth_vcarve_default(world: &mut BddWorld) -> Result<(), StepError> {
-    append_flat_depth_vcarve_op(world, 2.0)
-}
-
 fn given_active_post_dialect_and_units(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -325,34 +332,6 @@ fn when_post_gcode_for_dialect(
     world.posted_files = files;
     world.record_observation("posted_dialect", profile_id);
     Ok(())
-}
-
-fn then_posted_gcode_zero_implicit_full_circles(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_zero_implicit_full_circle_arcs(&world.posted_files)
-}
-
-fn then_posted_cutting_moves_within_artwork_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let bounds = require_state!(world.mesh_features_vcarve.vcarve_artwork_bounds_wcs);
-    let cutter_r = require_state!(world.mesh_features_vcarve.vcarve_cutter_radius_mm);
-    verify_posted_cutting_moves_within_bounds(&world.posted_files, bounds, cutter_r)
-}
-
-fn then_backplot_reports_zero_arc_warnings(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = world
-        .mesh_features_vcarve
-        .external_backplot_obs
-        .as_ref()
-        .or(world.cross_surface_parity.posted_backplot_obs.as_ref())
-        .ok_or_else(|| StepError::MissingState("standalone backplot observation".to_string()))?;
-    verify_backplot_zero_arc_warnings(obs)
-}
-
-fn then_posted_header_includes_g91_1(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_posted_header_g91_1(&world.posted_files, true)
-}
-
-fn then_posted_header_omits_g91_1(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_posted_header_g91_1(&world.posted_files, false)
 }
 
 fn given_external_gcode_with_arc_fault(
@@ -439,12 +418,4 @@ fn when_run_backplot_on_external_gcode_file(world: &mut BddWorld) -> Result<(), 
     );
     world.mesh_features_vcarve.external_backplot_obs = Some(obs);
     Ok(())
-}
-
-fn then_backplot_reports_arc_warning(
-    world: &mut BddWorld,
-    diagnostic: VcarveArcDiagnosticKind,
-) -> Result<(), StepError> {
-    let obs = require_state!(world.mesh_features_vcarve.external_backplot_obs.as_ref());
-    verify_backplot_reports_arc_warning(obs, diagnostic)
 }

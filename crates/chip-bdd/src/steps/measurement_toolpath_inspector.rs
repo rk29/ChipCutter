@@ -167,10 +167,9 @@ pub fn register(reg: &mut StepRegistry) {
     reg.register_param::<P54ToolpathInspectFault>();
 
     // Given models, setups, and operations
-    reg.given(
-        "a prismatic-pocket-block 3D model",
-        given_prismatic_pocket_block_model,
-    );
+    reg.given("a prismatic-pocket-block 3D model", |world| {
+        build_and_load_prismatic_pocket_block(world, 64.0, 50.0, 18.0, 10.0, 8.0)
+    });
     reg.given_template(
         "a 2d-pocket operation with a flat-endmill cutter using maximum stepdown {stepdown:VarNum} mm",
         given_2d_pocket_with_max_stepdown,
@@ -221,19 +220,66 @@ pub fn register(reg: &mut StepRegistry) {
     // Then quantitative & classification assertions
     reg.then_template(
         "I expect that toolpath distinct Z-level count is >= {min:usize}",
-        then_toolpath_z_level_count_ge,
+        |world, args| {
+            let min = args.usize("min")?;
+            let observed = last_inspection(world)?.distinct_z_level_count;
+            assert_quant_metric(
+                world,
+                "toolpath.distinct_z_level_count",
+                observed as f64,
+                QuantCmp::Ge,
+                min as f64,
+                "",
+            )
+        },
     );
     reg.then_template(
         "I expect that toolpath maximum stepdown is <= {bound:VarNum} mm",
-        then_toolpath_max_stepdown_le,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let max_sd = require_step!(
+                last_inspection(world)?.max_stepdown_mm,
+                "missing max_stepdown_mm in ToolpathInspectionReport"
+            );
+            assert_quant_metric(
+                world,
+                "toolpath.max_stepdown_mm",
+                max_sd,
+                QuantCmp::Le,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that toolpath pass count is >= {min:usize}",
-        then_toolpath_pass_count_ge,
+        |world, args| {
+            let min = args.usize("min")?;
+            let observed = last_inspection(world)?.summary.pass_count;
+            assert_quant_metric(
+                world,
+                "toolpath.pass_count",
+                observed as f64,
+                QuantCmp::Ge,
+                min as f64,
+                "",
+            )
+        },
     );
     reg.then_template(
         "I expect that toolpath cutting distance is > {bound:VarNum} mm",
-        then_toolpath_cutting_distance_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let observed = last_inspection(world)?.summary.cutting_distance_mm;
+            assert_quant_metric(
+                world,
+                "toolpath.cutting_distance_mm",
+                observed,
+                QuantCmp::Gt,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_param(
         "the inspected toolpath reports {entry_mode:P54ToolpathEntryMode} entry classification",
@@ -241,11 +287,41 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that toolpath minimum fixture clearance is >= {bound:VarNum} mm",
-        then_toolpath_min_fixture_clearance_ge,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = last_inspection(world)?;
+            let clr = require_step!(
+                rep.min_fixture_clearance_xy_mm
+                    .or(rep.min_fixture_clearance_3d_mm),
+                "missing min_fixture_clearance_xy_mm/3d_mm in ToolpathInspectionReport"
+            );
+            assert_quant_metric(
+                world,
+                "toolpath.min_fixture_clearance_mm",
+                clr,
+                QuantCmp::Ge,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that toolpath minimum keep-out clearance is >= {bound:VarNum} mm",
-        then_toolpath_min_keepout_clearance_ge,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let clr = require_step!(
+                last_inspection(world)?.min_keepout_clearance_xy_mm,
+                "missing min_keepout_clearance_xy_mm in ToolpathInspectionReport"
+            );
+            assert_quant_metric(
+                world,
+                "toolpath.min_keepout_clearance_xy_mm",
+                clr,
+                QuantCmp::Ge,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then(
         "I expect that toolpath minimum rapid retract Z clears the clamp top height",
@@ -253,11 +329,36 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that toolpath tab marker count is >= {min:usize}",
-        then_toolpath_tab_marker_count_ge,
+        |world, args| {
+            let min = args.usize("min")?;
+            let count = last_inspection(world)?.summary.tab_marker_count;
+            assert_quant_metric(
+                world,
+                "toolpath.tab_marker_count",
+                count as f64,
+                QuantCmp::Ge,
+                min as f64,
+                "",
+            )
+        },
     );
     reg.then_template(
         "I expect that toolpath tab ramp center error is <= {bound:VarNum} mm",
-        then_toolpath_tab_ramp_err_le,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let err = require_step!(
+                last_inspection(world)?.tab_marker_vs_ramp_center_err_mm,
+                "missing tab_marker_vs_ramp_center_err_mm in ToolpathInspectionReport"
+            );
+            assert_quant_metric(
+                world,
+                "toolpath.tab_marker_vs_ramp_center_err_mm",
+                err,
+                QuantCmp::Le,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that toolpath minimum tab bridge Z is >= {bound:VarNum} mm",
@@ -265,7 +366,18 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that toolpath climb cutting share is >= {bound:VarNum} %",
-        then_toolpath_climb_share_ge,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let share = last_inspection(world)?.climb_cutting_share_pct;
+            assert_quant_metric(
+                world,
+                "toolpath.climb_cutting_share_pct",
+                share,
+                QuantCmp::Ge,
+                bound,
+                "%",
+            )
+        },
     );
     reg.then(
         "I expect that toolpath minimum cutting feedrate is < toolpath maximum cutting feedrate",
@@ -273,15 +385,51 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that toolpath corner slowdown count is >= {min:usize}",
-        then_toolpath_corner_slowdown_count_ge,
+        |world, args| {
+            let min = args.usize("min")?;
+            let count = last_inspection(world)?.corner_slowdown_count;
+            assert_quant_metric(
+                world,
+                "toolpath.corner_slowdown_count",
+                count as f64,
+                QuantCmp::Ge,
+                min as f64,
+                "",
+            )
+        },
     );
     reg.then_template(
         "I expect that toolpath rotary angular span is > {bound:VarNum} degrees",
-        then_toolpath_rotary_span_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let span = last_inspection(world)?.rotary_angular_span_deg;
+            assert_quant_metric(
+                world,
+                "toolpath.rotary_angular_span_deg",
+                span,
+                QuantCmp::Gt,
+                bound,
+                "deg",
+            )
+        },
     );
     reg.then_template(
         "I expect that toolpath minimum chuck clearance is > {bound:VarNum} mm",
-        then_toolpath_min_chuck_clearance_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let clr = require_step!(
+                last_inspection(world)?.min_chuck_clearance_mm,
+                "missing min_chuck_clearance_mm in ToolpathInspectionReport"
+            );
+            assert_quant_metric(
+                world,
+                "toolpath.min_chuck_clearance_mm",
+                clr,
+                QuantCmp::Gt,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_param(
         "the toolpath inspection query is rejected with a {fault:P54ToolpathInspectFault} error",
@@ -334,10 +482,6 @@ fn build_and_load_prismatic_pocket_block(
     world.cursor.active_model_id = Some("model_prismatic_pocket".to_string());
     world.cursor.model_features = Some(features);
     Ok(())
-}
-
-fn given_prismatic_pocket_block_model(world: &mut BddWorld) -> Result<(), StepError> {
-    build_and_load_prismatic_pocket_block(world, 64.0, 50.0, 18.0, 10.0, 8.0)
 }
 
 fn find_pocket_floor_binding(
@@ -872,64 +1016,6 @@ fn last_inspection(world: &BddWorld) -> Result<&ToolpathInspectionReport, StepEr
         .ok_or_else(|| StepError::MissingState("p54.last_toolpath_inspection".into()))
 }
 
-fn then_toolpath_z_level_count_ge(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let min = args.usize("min")?;
-    let observed = last_inspection(world)?.distinct_z_level_count;
-    assert_quant_metric(
-        world,
-        "toolpath.distinct_z_level_count",
-        observed as f64,
-        QuantCmp::Ge,
-        min as f64,
-        "",
-    )
-}
-
-fn then_toolpath_max_stepdown_le(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let max_sd = require_step!(
-        last_inspection(world)?.max_stepdown_mm,
-        "missing max_stepdown_mm in ToolpathInspectionReport"
-    );
-    assert_quant_metric(
-        world,
-        "toolpath.max_stepdown_mm",
-        max_sd,
-        QuantCmp::Le,
-        bound,
-        "mm",
-    )
-}
-
-fn then_toolpath_pass_count_ge(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let min = args.usize("min")?;
-    let observed = last_inspection(world)?.summary.pass_count;
-    assert_quant_metric(
-        world,
-        "toolpath.pass_count",
-        observed as f64,
-        QuantCmp::Ge,
-        min as f64,
-        "",
-    )
-}
-
-fn then_toolpath_cutting_distance_gt(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let observed = last_inspection(world)?.summary.cutting_distance_mm;
-    assert_quant_metric(
-        world,
-        "toolpath.cutting_distance_mm",
-        observed,
-        QuantCmp::Gt,
-        bound,
-        "mm",
-    )
-}
-
 fn then_toolpath_reports_entry_mode(
     world: &mut BddWorld,
     entry_mode: P54ToolpathEntryMode,
@@ -942,46 +1028,6 @@ fn then_toolpath_reports_entry_mode(
         "expected detected_entry_modes to contain {expected:?}, got {modes:?}"
     );
     Ok(())
-}
-
-fn then_toolpath_min_fixture_clearance_ge(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = last_inspection(world)?;
-    let clr = require_step!(
-        rep.min_fixture_clearance_xy_mm
-            .or(rep.min_fixture_clearance_3d_mm),
-        "missing min_fixture_clearance_xy_mm/3d_mm in ToolpathInspectionReport"
-    );
-    assert_quant_metric(
-        world,
-        "toolpath.min_fixture_clearance_mm",
-        clr,
-        QuantCmp::Ge,
-        bound,
-        "mm",
-    )
-}
-
-fn then_toolpath_min_keepout_clearance_ge(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let clr = require_step!(
-        last_inspection(world)?.min_keepout_clearance_xy_mm,
-        "missing min_keepout_clearance_xy_mm in ToolpathInspectionReport"
-    );
-    assert_quant_metric(
-        world,
-        "toolpath.min_keepout_clearance_xy_mm",
-        clr,
-        QuantCmp::Ge,
-        bound,
-        "mm",
-    )
 }
 
 fn then_toolpath_min_rapid_retract_clears_clamp(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1019,38 +1065,6 @@ fn then_toolpath_min_rapid_retract_clears_clamp(world: &mut BddWorld) -> Result<
     )
 }
 
-fn then_toolpath_tab_marker_count_ge(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let min = args.usize("min")?;
-    let count = last_inspection(world)?.summary.tab_marker_count;
-    assert_quant_metric(
-        world,
-        "toolpath.tab_marker_count",
-        count as f64,
-        QuantCmp::Ge,
-        min as f64,
-        "",
-    )
-}
-
-fn then_toolpath_tab_ramp_err_le(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let err = require_step!(
-        last_inspection(world)?.tab_marker_vs_ramp_center_err_mm,
-        "missing tab_marker_vs_ramp_center_err_mm in ToolpathInspectionReport"
-    );
-    assert_quant_metric(
-        world,
-        "toolpath.tab_marker_vs_ramp_center_err_mm",
-        err,
-        QuantCmp::Le,
-        bound,
-        "mm",
-    )
-}
-
 fn then_toolpath_min_tab_bridge_z_ge(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -1074,19 +1088,6 @@ fn then_toolpath_min_tab_bridge_z_ge(
     )
 }
 
-fn then_toolpath_climb_share_ge(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let share = last_inspection(world)?.climb_cutting_share_pct;
-    assert_quant_metric(
-        world,
-        "toolpath.climb_cutting_share_pct",
-        share,
-        QuantCmp::Ge,
-        bound,
-        "%",
-    )
-}
-
 fn then_toolpath_min_feed_lt_max_feed(world: &mut BddWorld) -> Result<(), StepError> {
     let rep = last_inspection(world)?;
     let min_f = rep.feed_min_mm_min;
@@ -1098,54 +1099,6 @@ fn then_toolpath_min_feed_lt_max_feed(world: &mut BddWorld) -> Result<(), StepEr
         QuantCmp::Lt,
         max_f,
         "mm/min",
-    )
-}
-
-fn then_toolpath_corner_slowdown_count_ge(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let min = args.usize("min")?;
-    let count = last_inspection(world)?.corner_slowdown_count;
-    assert_quant_metric(
-        world,
-        "toolpath.corner_slowdown_count",
-        count as f64,
-        QuantCmp::Ge,
-        min as f64,
-        "",
-    )
-}
-
-fn then_toolpath_rotary_span_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let span = last_inspection(world)?.rotary_angular_span_deg;
-    assert_quant_metric(
-        world,
-        "toolpath.rotary_angular_span_deg",
-        span,
-        QuantCmp::Gt,
-        bound,
-        "deg",
-    )
-}
-
-fn then_toolpath_min_chuck_clearance_gt(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let clr = require_step!(
-        last_inspection(world)?.min_chuck_clearance_mm,
-        "missing min_chuck_clearance_mm in ToolpathInspectionReport"
-    );
-    assert_quant_metric(
-        world,
-        "toolpath.min_chuck_clearance_mm",
-        clr,
-        QuantCmp::Gt,
-        bound,
-        "mm",
     )
 }
 

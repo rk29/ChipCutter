@@ -88,15 +88,15 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.then(
         "the local automation server tracks each active client session with its identity",
-        then_tracks_active_sessions_with_identities,
+        then_slot!(mcp_http_sessions.multi_session => verify_mcp_http_multi_session_identities),
     );
     reg.then(
         "the disconnected session is removed",
-        then_disconnected_session_removed,
+        then_slot!(mcp_http_sessions.multi_session => verify_mcp_http_disconnected_session_removed),
     );
     reg.then(
         "remaining client sessions stay active",
-        then_remaining_client_sessions_stay_active,
+        then_slot!(mcp_http_sessions.multi_session => verify_mcp_http_remaining_sessions_active),
     );
     reg.then(
         "the active session count is 0",
@@ -108,16 +108,22 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the chunked automation request returns HTTP 200 with the active project name",
-        then_chunked_request_returns_http_200,
+        |world| {
+            let cap = world.mcp_http_sessions.chunked_ping.clone();
+            world.record_observation("chunked_http_status", cap.chunked_http_status.to_string());
+            verify_mcp_http_chunked_request(&cap)
+        },
     );
-    reg.then(
-        "the automation health endpoint returns HTTP 200",
-        then_health_endpoint_returns_http_200,
-    );
-    reg.then(
-        "the automation JSON-RPC ping returns HTTP 200",
-        then_ping_returns_http_200,
-    );
+    reg.then("the automation health endpoint returns HTTP 200", |world| {
+        let cap = world.mcp_http_sessions.chunked_ping.clone();
+        world.record_observation("health_http_status", cap.health_http_status.to_string());
+        verify_mcp_http_health_ok(&cap)
+    });
+    reg.then("the automation JSON-RPC ping returns HTTP 200", |world| {
+        let cap = world.mcp_http_sessions.chunked_ping.clone();
+        world.record_observation("ping_http_status", cap.ping_http_status.to_string());
+        verify_mcp_http_ping_ok(&cap)
+    });
     reg.then(
         "session initialization returns HTTP 202",
         then_session_init_returns_http_202,
@@ -299,173 +305,86 @@ pub fn verify_mcp_http_multi_session_identities(
     Ok(())
 }
 
-/// Verifies explicit `DELETE /mcp` teardown leaves sibling sessions active.
-pub fn verify_mcp_http_disconnected_session_removed(
-    cap: &McpHttpMultiSessionCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.delete_http_status == 204,
-        "expected HTTP 204 No Content on DELETE /mcp, got {}",
-        cap.delete_http_status
-    );
-    ensure_step!(
-        !cap.disconnected_session_id.trim().is_empty(),
-        "disconnected_session_id must be recorded"
-    );
-    ensure_step!(
+define_multi_verifiers! {
+    pub fn verify_mcp_http_disconnected_session_removed(cap: &McpHttpMultiSessionCapture) {
+        cap.delete_http_status == 204 => "expected HTTP 204 No Content on DELETE /mcp, got {}",
+        cap.delete_http_status;
+        !cap.disconnected_session_id.trim().is_empty() => "disconnected_session_id must be recorded";
         !(cap
             .remaining_session_ids
-            .contains(&cap.disconnected_session_id)),
-        "disconnected session '{}' still present in active snapshot",
-        cap.disconnected_session_id
-    );
-    Ok(())
+            .contains(&cap.disconnected_session_id)) => "disconnected session '{}' still present in active snapshot",
+        cap.disconnected_session_id;
+    }
 }
 
-pub fn verify_mcp_http_remaining_sessions_active(
-    cap: &McpHttpMultiSessionCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.active_count_after_delete + 1 == cap.active_count_while_connected
-            && cap.active_count_after_delete != 0,
-        "expected active count to drop by 1 on DELETE (before={}, after={})",
+define_capture_verifiers! {
+    pub fn verify_mcp_http_remaining_sessions_active(cap: &McpHttpMultiSessionCapture) => cap.active_count_after_delete + 1 == cap.active_count_while_connected
+            && cap.active_count_after_delete != 0, "expected active count to drop by 1 on DELETE (before={}, after={})",
         cap.active_count_while_connected,
-        cap.active_count_after_delete
-    );
-    Ok(())
+        cap.active_count_after_delete;
 }
 
-#[cfg(test)]
-pub fn verify_mcp_http_disconnect_teardown(
-    cap: &McpHttpMultiSessionCapture,
-) -> Result<(), StepError> {
-    verify_mcp_http_disconnected_session_removed(cap)?;
-    verify_mcp_http_remaining_sessions_active(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_mcp_http_disconnect_teardown(cap: &McpHttpMultiSessionCapture) => [verify_mcp_http_disconnected_session_removed, verify_mcp_http_remaining_sessions_active];
 }
 
-/// Verifies that an idle HTTP session drops active count to `0` after TTL expiry.
-pub fn verify_mcp_http_idle_expiry_drops_to_zero(
-    cap: &McpHttpIdleExpiryCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.active_count_before_expiry == 1,
-        "expected 1 active session before expiry, got {}",
-        cap.active_count_before_expiry
-    );
-    ensure_step!(
-        cap.active_count_after_expiry == 0,
-        "expected idle session to expire (active_count == 0), got {}",
-        cap.active_count_after_expiry
-    );
-    ensure_step!(
-        cap.expiry_callback_fired,
-        "expected idle expiry sweep to invoke session-change callback"
-    );
-    Ok(())
-}
-
-/// Verifies that a follow-up request revives the expired client identity as `1` active session.
-pub fn verify_mcp_http_idle_followup_revives_identity(
-    cap: &McpHttpIdleExpiryCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.followup_http_status == 200 && cap.followup_returned_session_id == cap.session_id,
-        "expected follow-up request to revive session '{}' with HTTP 200, got status={} sid='{}'",
+define_multi_verifiers! {
+    pub fn verify_mcp_http_idle_expiry_drops_to_zero(cap: &McpHttpIdleExpiryCapture) {
+        cap.active_count_before_expiry == 1 => "expected 1 active session before expiry, got {}",
+        cap.active_count_before_expiry;
+        cap.active_count_after_expiry == 0 => "expected idle session to expire (active_count == 0), got {}",
+        cap.active_count_after_expiry;
+        cap.expiry_callback_fired => "expected idle expiry sweep to invoke session-change callback";
+    }
+    pub fn verify_mcp_http_idle_followup_revives_identity(cap: &McpHttpIdleExpiryCapture) {
+        cap.followup_http_status == 200 && cap.followup_returned_session_id == cap.session_id => "expected follow-up request to revive session '{}' with HTTP 200, got status={} sid='{}'",
         cap.session_id,
         cap.followup_http_status,
-        cap.followup_returned_session_id
-    );
-    ensure_step!(
+        cap.followup_returned_session_id;
         cap.active_count_after_followup == 1
             && cap.revived_client_name == cap.original_client_name
-            && cap.revived_client_version == cap.original_client_version,
-        "revived session identity mismatch: active={}, name='{}' vs '{}', ver={:?} vs {:?}",
+            && cap.revived_client_version == cap.original_client_version => "revived session identity mismatch: active={}, name='{}' vs '{}', ver={:?} vs {:?}",
         cap.active_count_after_followup,
         cap.revived_client_name,
         cap.original_client_name,
         cap.revived_client_version,
-        cap.original_client_version
-    );
-    Ok(())
+        cap.original_client_version;
+    }
 }
 
-/// Verifies idle TTL expiry sweep and identity revival on follow-up request.
-#[cfg(test)]
-pub fn verify_mcp_http_idle_expiry_capture(
-    cap: &McpHttpIdleExpiryCapture,
-) -> Result<(), StepError> {
-    verify_mcp_http_idle_expiry_drops_to_zero(cap)?;
-    verify_mcp_http_idle_followup_revives_identity(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_mcp_http_idle_expiry_capture(cap: &McpHttpIdleExpiryCapture) => [verify_mcp_http_idle_expiry_drops_to_zero, verify_mcp_http_idle_followup_revives_identity];
 }
 
-/// Verifies chunked HTTP `Transfer-Encoding: chunked` JSON-RPC handling.
-pub fn verify_mcp_http_chunked_request(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.chunked_http_status == 200
+define_capture_verifiers! {
+    pub fn verify_mcp_http_chunked_request(cap: &McpHttpChunkedPingCapture) => cap.chunked_http_status == 200
             && cap.chunked_response_has_result
-            && cap.chunked_project_name_matched,
-        "chunked Transfer-Encoding request failed: status={}, has_result={}, name_matched={}",
+            && cap.chunked_project_name_matched, "chunked Transfer-Encoding request failed: status={}, has_result={}, name_matched={}",
         cap.chunked_http_status,
         cap.chunked_response_has_result,
-        cap.chunked_project_name_matched
-    );
-    Ok(())
-}
-
-/// Verifies `GET /health` returns HTTP 200 OK.
-pub fn verify_mcp_http_health_ok(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.health_http_status == 200 && cap.health_status_ok,
-        "GET /health failed: status={}, ok={}",
+        cap.chunked_project_name_matched;
+    pub fn verify_mcp_http_health_ok(cap: &McpHttpChunkedPingCapture) => cap.health_http_status == 200 && cap.health_status_ok, "GET /health failed: status={}, ok={}",
         cap.health_http_status,
-        cap.health_status_ok
-    );
-    Ok(())
-}
-
-/// Verifies JSON-RPC `ping` returns HTTP 200 with a valid result payload.
-pub fn verify_mcp_http_ping_ok(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.ping_http_status == 200 && cap.ping_has_result && cap.stateless_ping_count != 0,
-        "JSON-RPC ping failed: status={}, has_result={}, stateless_count={}",
+        cap.health_status_ok;
+    pub fn verify_mcp_http_ping_ok(cap: &McpHttpChunkedPingCapture) => cap.ping_http_status == 200 && cap.ping_has_result && cap.stateless_ping_count != 0, "JSON-RPC ping failed: status={}, has_result={}, stateless_count={}",
         cap.ping_http_status,
         cap.ping_has_result,
-        cap.stateless_ping_count
-    );
-    Ok(())
-}
-
-/// Verifies `initialize` mints a session ID and `notifications/initialized` returns HTTP 202.
-pub fn verify_mcp_http_init_accepted(cap: &McpHttpChunkedPingCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.init_http_status == 200
+        cap.stateless_ping_count;
+    pub fn verify_mcp_http_init_accepted(cap: &McpHttpChunkedPingCapture) => cap.init_http_status == 200
             && cap.init_minted_session_id.starts_with("chipmcp-")
-            && cap.initialized_notif_http_status == 202,
-        "initialize/initialized handshake failed: init_status={}, sid='{}', notif_status={}",
+            && cap.initialized_notif_http_status == 202, "initialize/initialized handshake failed: init_status={}, sid='{}', notif_status={}",
         cap.init_http_status,
         cap.init_minted_session_id,
-        cap.initialized_notif_http_status
-    );
-    Ok(())
+        cap.initialized_notif_http_status;
 }
 
-/// Verifies `/health`, JSON-RPC `ping`, and `initialize` / `notifications/initialized` statuses.
-#[cfg(test)]
-pub fn verify_mcp_http_health_ping_and_init(
-    cap: &McpHttpChunkedPingCapture,
-) -> Result<(), StepError> {
-    verify_mcp_http_health_ok(cap)?;
-    verify_mcp_http_ping_ok(cap)?;
-    verify_mcp_http_init_accepted(cap)
-}
-
-/// Verifies chunked transfer framing, `/health`, `ping`, and `notifications/initialized`.
-#[cfg(test)]
-pub fn verify_mcp_http_chunked_ping_capture(
-    cap: &McpHttpChunkedPingCapture,
-) -> Result<(), StepError> {
-    verify_mcp_http_chunked_request(cap)?;
-    verify_mcp_http_health_ping_and_init(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_mcp_http_health_ping_and_init(cap: &McpHttpChunkedPingCapture) => [verify_mcp_http_health_ok, verify_mcp_http_ping_ok, verify_mcp_http_init_accepted];
+    #[cfg(test)]
+    pub fn verify_mcp_http_chunked_ping_capture(cap: &McpHttpChunkedPingCapture) => [verify_mcp_http_chunked_request, verify_mcp_http_health_ping_and_init];
 }
 
 /// Verifies a single HTTP security or JSON-RPC protocol rejection probe.
@@ -540,30 +459,18 @@ pub fn verify_mcp_http_rejections_capture(cap: &McpHttpRejectionsCapture) -> Res
     Ok(())
 }
 
-/// Verifies a single structured MCP executor/resource/prompt negative error probe.
-pub fn verify_single_mcp_executor_error(
-    case: McpExecutorErrorCase,
-    rec: &crate::driver::McpExecutorErrorRecord,
-) -> Result<(), StepError> {
-    ensure_step!(
-        rec.total_probes != 0 && rec.rejected_count == rec.total_probes,
-        "MCP executor error case '{}' did not reject all probes ({}/{})",
+define_multi_verifiers! {
+    pub fn verify_single_mcp_executor_error(case: McpExecutorErrorCase, rec: &crate::driver::McpExecutorErrorRecord) {
+        rec.total_probes != 0 && rec.rejected_count == rec.total_probes => "MCP executor error case '{}' did not reject all probes ({}/{})",
         case.as_str(),
         rec.rejected_count,
-        rec.total_probes
-    );
-    ensure_step!(
-        !rec.error_messages.iter().any(|m| m.trim().is_empty()),
-        "MCP executor error case '{}' returned an empty error message: {:?}",
+        rec.total_probes;
+        !rec.error_messages.iter().any(|m| m.trim().is_empty()) => "MCP executor error case '{}' returned an empty error message: {:?}",
         case.as_str(),
-        rec.error_messages
-    );
-    ensure_step!(
-        rec.state_unchanged,
-        "MCP executor error case '{}' altered project state",
-        case.as_str()
-    );
-    Ok(())
+        rec.error_messages;
+        rec.state_unchanged => "MCP executor error case '{}' altered project state",
+        case.as_str();
+    }
 }
 
 /// Verifies structured MCP executor/resource/prompt negative errors across all 5 cases.
@@ -581,21 +488,6 @@ pub fn verify_mcp_executor_errors_capture(cap: &McpExecutorErrorsCapture) -> Res
 }
 
 // ── Then Steps (strictly read-only) ──────────────────────────────────────────────────────────────
-
-fn then_tracks_active_sessions_with_identities(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_http_sessions.multi_session.as_ref());
-    verify_mcp_http_multi_session_identities(cap)
-}
-
-fn then_disconnected_session_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_http_sessions.multi_session.as_ref());
-    verify_mcp_http_disconnected_session_removed(cap)
-}
-
-fn then_remaining_client_sessions_stay_active(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_http_sessions.multi_session.as_ref());
-    verify_mcp_http_remaining_sessions_active(cap)
-}
 
 fn then_idle_session_count_drops_to_zero(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_state!(world.mcp_http_sessions.idle_expiry.clone());
@@ -618,24 +510,6 @@ fn then_followup_reregisters_original_client_identity(
         ),
     );
     verify_mcp_http_idle_followup_revives_identity(&cap)
-}
-
-fn then_chunked_request_returns_http_200(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world.mcp_http_sessions.chunked_ping.clone();
-    world.record_observation("chunked_http_status", cap.chunked_http_status.to_string());
-    verify_mcp_http_chunked_request(&cap)
-}
-
-fn then_health_endpoint_returns_http_200(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world.mcp_http_sessions.chunked_ping.clone();
-    world.record_observation("health_http_status", cap.health_http_status.to_string());
-    verify_mcp_http_health_ok(&cap)
-}
-
-fn then_ping_returns_http_200(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = world.mcp_http_sessions.chunked_ping.clone();
-    world.record_observation("ping_http_status", cap.ping_http_status.to_string());
-    verify_mcp_http_ping_ok(&cap)
 }
 
 fn then_session_init_returns_http_202(world: &mut BddWorld) -> Result<(), StepError> {

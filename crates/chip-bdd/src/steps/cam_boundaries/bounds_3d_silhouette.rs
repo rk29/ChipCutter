@@ -35,22 +35,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_param(
         "{behavior:ThroughHoleFillBehavior} the central through-hole void",
-        then_hollow_ring_through_hole_behavior,
+        |world, behavior: ThroughHoleFillBehavior| match behavior {
+            ThroughHoleFillBehavior::FilledMachinesInside => {
+                then_hollow_ring_filled_machines_interior_void(world)
+            }
+            ThroughHoleFillBehavior::UnfilledSkips => {
+                then_hollow_ring_unfilled_skips_interior_void(world)
+            }
+        },
     );
-}
-
-fn then_hollow_ring_through_hole_behavior(
-    world: &mut BddWorld,
-    behavior: ThroughHoleFillBehavior,
-) -> Result<(), StepError> {
-    match behavior {
-        ThroughHoleFillBehavior::FilledMachinesInside => {
-            then_hollow_ring_filled_machines_interior_void(world)
-        }
-        ThroughHoleFillBehavior::UnfilledSkips => {
-            then_hollow_ring_unfilled_skips_interior_void(world)
-        }
-    }
 }
 
 // ── Circular Dome ModelSilhouette ────────────────────────────────────────────────────────────────

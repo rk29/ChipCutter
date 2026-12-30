@@ -35,7 +35,16 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_param(
         "standalone backplot resolves the {feature:BackplotDialectFeature} dialect geometry with zero parse diagnostics",
-        then_dialect_feature_verified,
+        |world, feature: BackplotDialectFeature| {
+let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
+    verify_single_backplot_dialect_feature(
+        obs,
+        feature,
+        world.simulation.backplot.expected_arc_sweep_mm,
+        &world.simulation.backplot.expected_header_tool_numbers,
+        world.simulation.backplot.expected_section_count,
+    )
+},
     );
     reg.given_template(
         "an external G-code file containing a {fault:BackplotSyntaxFault} parse fault on line {line:usize}",
@@ -333,20 +342,6 @@ pub fn verify_single_backplot_dialect_feature(
         }
     }
     Ok(())
-}
-
-fn then_dialect_feature_verified(
-    world: &mut BddWorld,
-    feature: BackplotDialectFeature,
-) -> Result<(), StepError> {
-    let obs = require_state!(world.simulation.backplot.single_observation.as_ref());
-    verify_single_backplot_dialect_feature(
-        obs,
-        feature,
-        world.simulation.backplot.expected_arc_sweep_mm,
-        &world.simulation.backplot.expected_header_tool_numbers,
-        world.simulation.backplot.expected_section_count,
-    )
 }
 
 /// Legacy multi-feature verifier kept exported for existing negative unit tests.
@@ -966,34 +961,17 @@ M30
     Ok(())
 }
 
-/// Verifies `G93` inverse-time rotary integration produces finite cycle time and accurate cutting
-/// travel along the detected rotary axis.
-pub fn verify_incremental_and_g93_rotary(
-    obs: &BackplotRunObservation,
-    min_expected_cut_mm: f64,
-    min_expected_time_sec: f64,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.detected_rotary_axis == Some('A'),
-        "expected detected_rotary_axis == Some('A'), got {:?}",
-        obs.detected_rotary_axis
-    );
-    ensure_step!(
-        obs.parse_diagnostics.is_empty(),
-        "valid G91/G93 rotary program produced unexpected parse diagnostics: {:?}",
-        obs.parse_diagnostics
-    );
-    ensure_step!(
-        obs.total_time_sec.is_finite() && obs.total_time_sec >= min_expected_time_sec,
-        "G93 inverse-time rotary cycle time {:.3} s must be finite and >= {min_expected_time_sec:.2} s",
-        obs.total_time_sec
-    );
-    ensure_step!(
-        obs.cutting_distance_mm >= min_expected_cut_mm - 0.5,
-        "G91/G93 cutting distance {:.3} mm below expected >= {min_expected_cut_mm:.3} mm",
-        obs.cutting_distance_mm
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_incremental_and_g93_rotary(obs: &BackplotRunObservation, min_expected_cut_mm: f64, min_expected_time_sec: f64) {
+        obs.detected_rotary_axis == Some('A') => "expected detected_rotary_axis == Some('A'), got {:?}",
+        obs.detected_rotary_axis;
+        obs.parse_diagnostics.is_empty() => "valid G91/G93 rotary program produced unexpected parse diagnostics: {:?}",
+        obs.parse_diagnostics;
+        obs.total_time_sec.is_finite() && obs.total_time_sec >= min_expected_time_sec => "G93 inverse-time rotary cycle time {:.3} s must be finite and >= {min_expected_time_sec:.2} s",
+        obs.total_time_sec;
+        obs.cutting_distance_mm >= min_expected_cut_mm - 0.5 => "G91/G93 cutting distance {:.3} mm below expected >= {min_expected_cut_mm:.3} mm",
+        obs.cutting_distance_mm;
+    }
 }
 
 fn then_inverse_time_g93_rotary_verified(world: &mut BddWorld) -> Result<(), StepError> {

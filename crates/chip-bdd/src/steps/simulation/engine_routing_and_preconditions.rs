@@ -34,7 +34,25 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "I inspect the generated toolpath summary for the setup",
-        when_inspect_generated_toolpath_summary,
+        |world| {
+            let setup_idx = world.active_setup_idx;
+            let precondition_snaps = collect_setup_toolpath_snapshots(world, setup_idx)?;
+            world.simulation.precondition_toolpath_summaries = precondition_snaps;
+
+            // Clear cache and run direct generation through the identical user driver path to capture
+            // direct counts & cutting bounds for read-only parity assertions in `Then`.
+            world.toolpath_cache.clear();
+            let outcome = crate::steps::common::run_setup_toolpath_generation(world, None, None)?;
+            if !outcome.is_ok() {
+                return Err(StepError::Execution(format!(
+                    "direct toolpath generation failed: {:?}",
+                    outcome.errors
+                )));
+            }
+            let direct_snaps = collect_setup_toolpath_snapshots(world, setup_idx)?;
+            world.simulation.direct_toolpath_summaries = direct_snaps;
+            Ok(())
+        },
     );
     reg.when_param(
         "I apply invalid simulation configuration {fault:InvalidSimConfigFault}",
@@ -47,7 +65,10 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "configured stock simulation reports zero critical diagnostics",
-        then_configured_sim_reports_zero_critical,
+        |world| {
+            let metrics = query_active_sim_metrics(world)?;
+            verify_configured_sim_zero_critical(&metrics)
+        },
     );
     reg.then_template(
         "stock simulation executed on the {backend:UserSimBackend} compute backend at {tier:SimResolutionTier} resolution",
@@ -55,7 +76,10 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "stock simulation reports positive material removal and zero critical errors",
-        then_sim_reports_positive_removal_and_zero_critical,
+        |world| {
+            let metrics = query_active_sim_metrics(world)?;
+            verify_positive_removal_and_zero_critical(&metrics)
+        },
     );
     reg.then_template(
         "stock simulation recorded exactly {count:usize} simulation pass",
@@ -67,15 +91,20 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the toolpath generation precondition matches direct toolpath generation counts and bounds",
-        then_precondition_matches_direct_generation,
+        |world| {
+            verify_precondition_matches_direct_generation(
+                &world.simulation.precondition_toolpath_summaries,
+                &world.simulation.direct_toolpath_summaries,
+            )
+        },
     );
     reg.then(
         "toolpath generation completes with zero generated toolpaths",
-        then_generation_zero_generated_toolpaths,
+        |world| verify_zero_generated_toolpaths(world.last_generate_outcome.as_ref()),
     );
     reg.then(
         "toolpath generation reports zero execution errors",
-        then_generation_zero_execution_errors,
+        |world| verify_zero_generation_errors(world.last_generate_outcome.as_ref()),
     );
     reg.then_param(
         "the simulation configuration command is rejected with error code {fault:InvalidSimConfigFault}",
@@ -219,26 +248,6 @@ fn collect_setup_toolpath_snapshots(
     Ok(out)
 }
 
-fn when_inspect_generated_toolpath_summary(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let precondition_snaps = collect_setup_toolpath_snapshots(world, setup_idx)?;
-    world.simulation.precondition_toolpath_summaries = precondition_snaps;
-
-    // Clear cache and run direct generation through the identical user driver path to capture
-    // direct counts & cutting bounds for read-only parity assertions in `Then`.
-    world.toolpath_cache.clear();
-    let outcome = crate::steps::common::run_setup_toolpath_generation(world, None, None)?;
-    if !outcome.is_ok() {
-        return Err(StepError::Execution(format!(
-            "direct toolpath generation failed: {:?}",
-            outcome.errors
-        )));
-    }
-    let direct_snaps = collect_setup_toolpath_snapshots(world, setup_idx)?;
-    world.simulation.direct_toolpath_summaries = direct_snaps;
-    Ok(())
-}
-
 fn when_apply_invalid_sim_config(
     world: &mut BddWorld,
     fault: InvalidSimConfigFault,
@@ -326,16 +335,9 @@ pub fn verify_finite_sim_metrology(metrics: &SimulationMetricsReport) -> Result<
     Ok(())
 }
 
-/// Verifies that configured stock simulation reported zero critical diagnostics.
-pub fn verify_configured_sim_zero_critical(
-    metrics: &SimulationMetricsReport,
-) -> Result<(), StepError> {
-    ensure_step!(
-        metrics.critical_error_count == 0,
-        "expected 0 critical diagnostics, got {}",
-        metrics.critical_error_count
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_configured_sim_zero_critical(metrics: &SimulationMetricsReport) => metrics.critical_error_count == 0, "expected 0 critical diagnostics, got {}",
+        metrics.critical_error_count;
 }
 
 /// Verifies that stock simulation executed on `expected_backend` at `expected_tier` resolution.
@@ -386,13 +388,8 @@ pub fn verify_positive_removal_and_zero_critical(
     verify_configured_sim_zero_critical(metrics)
 }
 
-/// Verifies the recorded number of simulation passes matches `expected` exactly.
-pub fn verify_recorded_sim_pass_count(actual: usize, expected: usize) -> Result<(), StepError> {
-    ensure_step!(
-        actual == expected,
-        "expected exactly {expected} recorded simulation pass(es), got {actual}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_recorded_sim_pass_count(actual: usize, expected: usize) => actual == expected, "expected exactly {expected} recorded simulation pass(es), got {actual}";
 }
 
 /// Verifies every enabled operation in `expected_enabled_op_ids` has a generated toolpath with
@@ -541,11 +538,6 @@ fn then_sim_completes_with_expected_engine(
     verify_expected_sim_engine(&metrics, engine)
 }
 
-fn then_configured_sim_reports_zero_critical(world: &mut BddWorld) -> Result<(), StepError> {
-    let metrics = query_active_sim_metrics(world)?;
-    verify_configured_sim_zero_critical(&metrics)
-}
-
 fn then_sim_executed_on_backend_at_resolution(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -560,13 +552,6 @@ fn then_sim_executed_on_backend_at_resolution(
         expected_backend,
         expected_tier,
     )
-}
-
-fn then_sim_reports_positive_removal_and_zero_critical(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let metrics = query_active_sim_metrics(world)?;
-    verify_positive_removal_and_zero_critical(&metrics)
 }
 
 fn then_sim_recorded_exact_pass_count(
@@ -596,21 +581,6 @@ fn then_every_enabled_op_has_positive_cutting_distance(
         &enabled_op_ids,
         &world.simulation.precondition_toolpath_summaries,
     )
-}
-
-fn then_precondition_matches_direct_generation(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_precondition_matches_direct_generation(
-        &world.simulation.precondition_toolpath_summaries,
-        &world.simulation.direct_toolpath_summaries,
-    )
-}
-
-fn then_generation_zero_generated_toolpaths(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_zero_generated_toolpaths(world.last_generate_outcome.as_ref())
-}
-
-fn then_generation_zero_execution_errors(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_zero_generation_errors(world.last_generate_outcome.as_ref())
 }
 
 fn then_sim_config_rejected_with_code(

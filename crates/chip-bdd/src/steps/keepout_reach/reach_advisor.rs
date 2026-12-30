@@ -28,7 +28,6 @@ use crate::{
         cam_3d::MachinabilityAdvisorState,
         params::{DeepPocketReachCutter, MachinePowerTier, SpindleStallOutcome, ToolReachFinding},
     },
-    template::StepArgs,
     world::BddWorld,
 };
 
@@ -54,7 +53,17 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_param(
         "tool reach inspection reports {finding:ToolReachFinding}",
-        then_reach_inspection_reports_finding,
+        |world, finding: ToolReachFinding| {
+            let st = require_state!(world.keepout_reach.single_tool_reach.as_ref());
+            let reach = require_state!(st.result.as_ref(), "single_tool_reach.result");
+            verify_single_tool_reach_finding(
+                reach,
+                finding,
+                st.fillet_face_id,
+                st.fillet_r_mm,
+                st.pocket_depth_mm,
+            )
+        },
     );
 
     // Machinability Advisor facing deflection, spindle power tier, & deep helical bore
@@ -70,17 +79,28 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the helical bore uses uncompensated deep-bore parameters",
         given_helical_bore_uncompensated_deep_params,
     );
-    reg.when(
-        "I reduce the facing cut depth",
-        when_reduce_facing_cut_depth,
-    );
+    reg.when("I reduce the facing cut depth", |world| {
+        let red = require_state!(world.keepout_reach.facing_depth_reduction);
+        let mut op = active_op_mut(world)?;
+        op.passes.max_stepdown = ParamLength::from_mm(red.reduced_stepdown_mm);
+        if let StrategyParams::Facing(p) = op.strategy_mut() {
+            p.stepover = ParamLength::from_mm(red.reduced_stepover_mm);
+        }
+        Ok(())
+    });
     reg.then_template(
         "the {tier:MachinePowerTier} {outcome:SpindleStallOutcome}",
-        then_machine_power_tier_stall_outcome,
+        |world, args| {
+            let tier: MachinePowerTier = args.param("tier")?;
+            let outcome: SpindleStallOutcome = args.param("outcome")?;
+            let st = require_state!(world.cam_3d.advisor.as_ref(), "advisor");
+            let op_report = require_state!(st.initial_report.as_ref(), "advisor.initial_report");
+            verify_spindle_power_tier_outcome(op_report, tier, outcome)
+        },
     );
     reg.then(
         "the Machinability Advisor flags helical inner-arc overload, full-depth finish, and deep-hole chip evacuation hazards",
-        then_advisor_flags_deep_helical_bore_three_hazards,
+        |world| { let st = require_state!(world.cam_3d.advisor.as_ref(), "advisor"); let initial = require_state!(st.initial_report.as_ref(), "advisor.initial_report"); verify_deep_helical_bore_three_hazards(initial) },
     );
 }
 
@@ -394,21 +414,6 @@ pub fn verify_single_tool_reach_finding(
     }
 }
 
-fn then_reach_inspection_reports_finding(
-    world: &mut BddWorld,
-    finding: ToolReachFinding,
-) -> Result<(), StepError> {
-    let st = require_state!(world.keepout_reach.single_tool_reach.as_ref());
-    let reach = require_state!(st.result.as_ref(), "single_tool_reach.result");
-    verify_single_tool_reach_finding(
-        reach,
-        finding,
-        st.fillet_face_id,
-        st.fillet_r_mm,
-        st.pocket_depth_mm,
-    )
-}
-
 // ── Machinability Advisor: Facing Deflection, Spindle Power Tier & Deep Helical Bore ─────────────
 
 fn given_facing_excessive_router_cut_depth(world: &mut BddWorld) -> Result<(), StepError> {
@@ -473,16 +478,6 @@ fn given_facing_excessive_router_cut_depth(world: &mut BddWorld) -> Result<(), S
         initial_setup_report: None,
         after_setup_report: None,
     });
-    Ok(())
-}
-
-fn when_reduce_facing_cut_depth(world: &mut BddWorld) -> Result<(), StepError> {
-    let red = require_state!(world.keepout_reach.facing_depth_reduction);
-    let mut op = active_op_mut(world)?;
-    op.passes.max_stepdown = ParamLength::from_mm(red.reduced_stepdown_mm);
-    if let StrategyParams::Facing(p) = op.strategy_mut() {
-        p.stepover = ParamLength::from_mm(red.reduced_stepover_mm);
-    }
     Ok(())
 }
 
@@ -568,17 +563,6 @@ pub fn verify_spindle_power_tier_outcome(
             Ok(())
         }
     }
-}
-
-fn then_machine_power_tier_stall_outcome(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let tier: MachinePowerTier = args.param("tier")?;
-    let outcome: SpindleStallOutcome = args.param("outcome")?;
-    let st = require_state!(world.cam_3d.advisor.as_ref(), "advisor");
-    let op_report = require_state!(st.initial_report.as_ref(), "advisor.initial_report");
-    verify_spindle_power_tier_outcome(op_report, tier, outcome)
 }
 
 fn given_helical_bore_uncompensated_deep_params(world: &mut BddWorld) -> Result<(), StepError> {
@@ -689,12 +673,4 @@ pub fn verify_deep_helical_bore_three_hazards(
         "missing expected helical bore hazards (inner_arc={has_inner_arc}, full_finish={has_full_finish}, chip_evac={has_chip_evac}): {findings:?}"
     );
     Ok(())
-}
-
-fn then_advisor_flags_deep_helical_bore_three_hazards(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let st = require_state!(world.cam_3d.advisor.as_ref(), "advisor");
-    let initial = require_state!(st.initial_report.as_ref(), "advisor.initial_report");
-    verify_deep_helical_bore_three_hazards(initial)
 }

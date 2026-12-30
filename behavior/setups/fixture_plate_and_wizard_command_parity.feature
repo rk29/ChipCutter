@@ -27,8 +27,8 @@ Feature: Fixture Plate Hardware and Workholding Wizard Command Parity Across Sur
     And baseline toolpaths have been generated for all setups
     When I move the fixture plate locating pin to grid column $pin_col and row $pin_row
     Then the locating pin sits at grid column $pin_col and row $pin_row
-    And every operation in the upstream setup is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the upstream-setup scope is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario: Removing a fixture plate locating pin clears any work origin referencing that pin and flags carryover operations out of date
     Given a prismatic-block 3D model
@@ -41,8 +41,8 @@ Feature: Fixture Plate Hardware and Workholding Wizard Command Parity Across Sur
     When I remove the locating pin from the modular fixture plate
     Then the fixture plate contains 0 locating pins
     And the upstream setup work origin reverts from the removed locating pin to stock box origin
-    And every operation in the upstream setup is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the upstream-setup scope is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario Outline: Running the <wizard_kind> workholding wizard allocates unique identifiers and assigns compatible tools across surfaces
     Given a prismatic-block 3D model
@@ -71,7 +71,7 @@ Feature: Fixture Plate Hardware and Workholding Wizard Command Parity Across Sur
     And a metric modular fixture plate with 1 locating pin and 1 hold-down clamp
     When I submit an invalid <fault> fixture plate hardware request
     Then the fixture plate hardware request is rejected with a <fault> error
-    And the fixture plate hardware list remains unchanged
+    And the fixture-plate-hardware state remains unchanged
 
     Examples:
       | fault                   |

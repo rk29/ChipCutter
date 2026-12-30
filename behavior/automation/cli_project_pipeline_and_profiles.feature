@@ -8,43 +8,43 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I create a pure-2D project via the command-line
-    Then the command-line project JSON reports pure-2D mode enabled
+    When I run project command new-pure-2d via the command-line
+    Then the command-line confirms project command new-pure-2d
 
   Scenario: Command-line project set-properties persists material updates
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I update the project material to aluminum-6061-t6 via the command-line
-    Then the command-line project JSON reports material aluminum-6061-t6
+    When I run project command set-material-al6061 via the command-line
+    Then the command-line confirms project command set-material-al6061
 
   Scenario: Command-line project save writes a canonical schema-version-1 manifest
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I run canonical project save via the command-line
-    Then the command-line save JSON reports schema version at least 1
+    When I run project command canonical-save via the command-line
+    Then the command-line confirms project command canonical-save
 
   Scenario: Command-line machine swap dry-run previews changes in human-readable format
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I preview a command-line machine swap in dry-run mode
-    Then the command-line dry-run prints human preview output
+    When I run project command machine-swap-dry-run via the command-line
+    Then the command-line confirms project command machine-swap-dry-run
 
   Scenario: Command-line machine swap applies target machine generic
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I apply a command-line machine swap to generic
-    Then the command-line swap JSON reports target machine generic
+    When I run project command machine-swap-apply via the command-line
+    Then the command-line confirms project command machine-swap-apply
 
   Scenario: Command-line shared keep-out add authors a named region
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I author a shared box keep-out region via the command-line
-    Then the reloaded project contains the shared box keep-out region
+    When I run project command keepout-add-box via the command-line
+    Then the command-line confirms project command keepout-add-box
 
   Scenario: Command-line shared keep-out edit updates clearance on an existing region
     Given a variable "radial_clearance" with an arbitrary value between 1.0 and 4.0
@@ -60,22 +60,22 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
     And a shared box keep-out region exists in the project
-    When I apply the shared box keep-out region to setup 0 via the command-line
-    Then the command-line keep-out JSON confirms setup application
+    When I run project command keepout-apply-setup via the command-line
+    Then the command-line confirms project command keepout-apply-setup
 
   Scenario: Command-line shared keep-out remove deletes an existing region
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
     And a shared box keep-out region exists in the project
-    When I remove the shared box keep-out region via the command-line
-    Then the shared box keep-out region is absent from the reloaded project
+    When I run project command keepout-remove-box via the command-line
+    Then the command-line confirms project command keepout-remove-box
 
   Scenario Outline: Command-line custom <domain> profile clone creates an editable profile
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I clone a custom <domain> profile via the command-line
-    Then the custom <domain> profile is listed in the catalog
+    When I run custom <domain> profile clone via the command-line
+    Then the command-line confirms custom <domain> profile clone
 
     Examples:
       | domain             |
@@ -86,8 +86,8 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom <domain> profile has been cloned via the command-line
-    When I edit the custom <domain> profile via the command-line
-    Then the command-line <domain> profile JSON reports action edit
+    When I run custom <domain> profile edit via the command-line
+    Then the command-line confirms custom <domain> profile edit
 
     Examples:
       | domain             |
@@ -98,8 +98,8 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom <domain> profile has been cloned via the command-line
-    When I export the custom <domain> profile via the command-line
-    Then the exported <domain> profile file exists on disk
+    When I run custom <domain> profile export via the command-line
+    Then the command-line confirms custom <domain> profile export
 
     Examples:
       | domain             |
@@ -110,8 +110,8 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom <domain> profile has been cloned via the command-line
-    When I delete the custom <domain> profile via the command-line
-    Then the custom <domain> profile is absent from the catalog
+    When I run custom <domain> profile delete via the command-line
+    Then the command-line confirms custom <domain> profile delete
 
     Examples:
       | domain             |
@@ -122,8 +122,8 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And an exported custom <domain> profile file exists on disk
-    When I import the custom <domain> profile file via the command-line
-    Then the custom <domain> profile is listed in the catalog
+    When I run custom <domain> profile import via the command-line
+    Then the command-line confirms custom <domain> profile import
 
     Examples:
       | domain             |
@@ -133,7 +133,7 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
   Scenario Outline: Command-line built-in <domain> profile rejects direct edits
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I attempt to edit a built-in <domain> profile via the command-line
+    When I attempt built-in <domain> profile edit via the command-line
     Then the command-line mutation on the built-in <domain> profile exits non-zero
 
     Examples:
@@ -144,7 +144,7 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
   Scenario Outline: Command-line built-in <domain> profile rejects deletion
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I attempt to delete a built-in <domain> profile via the command-line
+    When I attempt built-in <domain> profile delete via the command-line
     Then the command-line mutation on the built-in <domain> profile exits non-zero
 
     Examples:
@@ -177,16 +177,16 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
     And the facing operation has aggressive cutting parameters
-    When I run strict advisor check on the operation via the command-line
-    Then the strict command-line advisor check exits non-zero
+    When I run pipeline command advisor-strict-check via the command-line
+    Then the command-line confirms pipeline command advisor-strict-check
 
   Scenario: Command-line machinability advisor auto-fix applies corrective overrides
     Given a through-hole-plate 3D model
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
     And the facing operation has aggressive cutting parameters
-    When I run advisor auto-fix on the project via the command-line
-    Then the command-line advisor fix JSON reports at least 1 applied fix
+    When I run pipeline command advisor-auto-fix via the command-line
+    Then the command-line confirms pipeline command advisor-auto-fix
 
   Scenario: Command-line cutter reach analysis reports tool diameter and setup metadata
     Given a through-hole-plate 3D model
@@ -207,8 +207,8 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
   Scenario: Command-line standalone G-code verification fails strict mode on a rapid crash
     Given a through-hole-plate 3D model
     And a 3-axis setup with facing-allowance-box stock
-    When I run strict standalone G-code verification on a program with a rapid plunge crash via the command-line
-    Then the strict command-line G-code verification exits non-zero with a human-readable collision report
+    When I run pipeline command verify-gcode-strict-crash via the command-line
+    Then the command-line confirms pipeline command verify-gcode-strict-crash
 
   Scenario: Command-line project validation reports toolpath generation and cutting physics
     Given a prismatic-block 3D model
@@ -223,24 +223,24 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
     And the facing operation references a missing tool ID
-    When I run command-line project validation
-    Then the command-line validation exits non-zero with error diagnostics
+    When I run pipeline command validate-missing-tool via the command-line
+    Then the command-line confirms pipeline command validate-missing-tool
 
   Scenario: Command-line project validation rejects an aggressive cut under strict physics
     Given a prismatic-block 3D model
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
     And the facing operation has aggressive cutting parameters
-    When I run strict-physics command-line project validation
-    Then the command-line validation exits non-zero with error diagnostics
+    When I run pipeline command validate-strict-physics via the command-line
+    Then the command-line confirms pipeline command validate-strict-physics
 
   Scenario: Command-line tri-dexel stock simulation reports ray probes, smooth preview, and surface finish metrology
     Given a prismatic-block 3D model
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
-    When I run command-line tri-dexel stock simulation with metrology reports
+    When I run command-line tri-dexel stock simulation with metrology probes
     Then the command-line tri-dexel simulation reports hit ray probes
-    And the command-line tri-dexel simulation reports smooth preview metrics
+    And the command-line simulation reports smooth preview metrics
     And the command-line tri-dexel simulation reports surface finish metrics
     And the command-line simulation exports a final stock STL
 
@@ -248,9 +248,9 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     Given a prismatic-block 3D model
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
-    When I run command-line heightmap stock simulation with ray probes
+    When I run command-line heightmap stock simulation with metrology probes
     Then the command-line heightmap simulation reports hit ray probes
-    And the command-line heightmap simulation reports smooth preview metrics
+    And the command-line simulation reports smooth preview metrics
 
   Scenario: Command-line cumulative carryover build exports G-code summaries for multi-setup projects
     Given a prismatic-block 3D model
@@ -272,13 +272,13 @@ Feature: Command-Line Project Authoring, Custom Machine and Post Profiles, and C
     Given a prismatic-block 3D model
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
-    When I pack the project into a portable chipz archive via the command-line
-    Then the portable chipz archive exists on disk
+    When I run pipeline command bundle-pack via the command-line
+    Then the command-line confirms pipeline command bundle-pack
 
   Scenario: Command-line portable bundle unpack restores project setups from a chipz archive
     Given a prismatic-block 3D model
     And a 3-axis setup with facing-allowance-box stock
     And a facing operation with a flat-endmill cutter
     And a packed portable chipz archive exists on disk
-    When I unpack the portable chipz archive via the command-line
-    Then the unpacked project reloads with matching setup count
+    When I run pipeline command bundle-unpack via the command-line
+    Then the command-line confirms pipeline command bundle-unpack

@@ -68,32 +68,13 @@ pub(super) fn when_import_second_part_model(world: &mut BddWorld) -> Result<(), 
     }
 }
 
-/// Verifies `effective_setup_part_placements` marks the newly imported second part model as excluded.
-/// Exposed publicly for negative unit testing.
-pub fn verify_second_part_effective_excluded(
-    obs: &P50SecondPartImportObs,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.effective_included == Some(false),
-        "expected effective setup part resolution for '{}' to be Some(false) (excluded), got {:?}",
+define_capture_verifiers! {
+    pub fn verify_second_part_effective_excluded(obs: &P50SecondPartImportObs) => obs.effective_included == Some(false), "expected effective setup part resolution for '{}' to be Some(false) (excluded), got {:?}",
         obs.second_model_id,
-        obs.effective_included
-    );
-    Ok(())
-}
-
-/// Verifies the setup part placement list shows the newly imported second part model as excluded.
-/// Exposed publicly for negative unit testing.
-pub fn verify_second_part_placement_list_excluded(
-    obs: &P50SecondPartImportObs,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.placement_list_included == Some(false),
-        "expected setup part placement list for '{}' to show Some(false) (excluded), got {:?}",
+        obs.effective_included;
+    pub fn verify_second_part_placement_list_excluded(obs: &P50SecondPartImportObs) => obs.placement_list_included == Some(false), "expected setup part placement list for '{}' to show Some(false) (excluded), got {:?}",
         obs.second_model_id,
-        obs.placement_list_included
-    );
-    Ok(())
+        obs.placement_list_included;
 }
 
 pub(super) fn then_effective_resolution_marks_second_excluded(

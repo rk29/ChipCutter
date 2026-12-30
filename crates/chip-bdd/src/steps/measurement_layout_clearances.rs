@@ -55,65 +55,261 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I measure setup layout clearances for the active setup",
-        when_measure_setup_layout_clearances,
+        |world| {
+            let setup_idx = world.active_setup_idx;
+            let rep = query_setup_clearances_ok(world, setup_idx)?;
+            world.record_observation(
+                "layout_clearances.placed_instance_count",
+                format!("{}", rep.placed_instance_count),
+            );
+            if let Some(gap) = rep.min_part_to_part_gap_mm {
+                world.record_observation("layout_clearances.min_part_gap_mm", format!("{gap:.4}"));
+            }
+            world.record_observation(
+                "layout_clearances.min_xy_stock_margin_mm",
+                format!("{:.4}", rep.stock_border_margins.min_xy_margin_mm),
+            );
+            Ok(())
+        },
     );
     reg.when(
         "I submit an out-of-range setup index layout clearance query",
-        when_submit_oob_layout_clearance_query,
+        |world| {
+            let outcome =
+                world.query_with_driver(|drv, env| drv.query_setup_clearances(env, 99))?;
+            match outcome {
+                Ok(rep) => {
+                    world.measurement_queries.last_setup_clearances = Some(rep);
+                    world.measurement_queries.last_query_error = None;
+                }
+                Err(qerr) => {
+                    world.record_observation("layout_clearances.rejected_code", qerr.error_code());
+                    world.measurement_queries.last_query_error = Some(qerr);
+                }
+            }
+            Ok(())
+        },
     );
 
     // Then verifiers (Part A3 setup inspection + Tool B3 layout clearances)
     reg.then_template(
         "I expect that setup stock size X exceeds model size X by {delta:VarNum} mm within {tol:VarNum} mm",
-        then_setup_stock_exceeds_model_x,
+        |world, args| {
+let delta = args.var_num("delta")?;
+    let tol = args.var_num("tol")?;
+    let rep = require_last_setup_inspection(world)?;
+    let observed = verify_setup_stock_exceeds_model_axis(&rep, 0, delta, tol)?;
+    world.record_observation(
+        "setup.stock_minus_model_x_mm",
+        format!("{observed:.4} (expected {delta:.4} ± {tol:.4})"),
+    );
+    Ok(())
+},
     );
     reg.then_template(
         "I expect that setup stock size Y exceeds model size Y by {delta:VarNum} mm within {tol:VarNum} mm",
-        then_setup_stock_exceeds_model_y,
+        |world, args| {
+let delta = args.var_num("delta")?;
+    let tol = args.var_num("tol")?;
+    let rep = require_last_setup_inspection(world)?;
+    let observed = verify_setup_stock_exceeds_model_axis(&rep, 1, delta, tol)?;
+    world.record_observation(
+        "setup.stock_minus_model_y_mm",
+        format!("{observed:.4} (expected {delta:.4} ± {tol:.4})"),
+    );
+    Ok(())
+},
     );
     reg.then(
         "I expect that setup clearance height is > setup retract height",
-        then_setup_clearance_gt_retract,
+        |world| {
+            let rep = require_last_setup_inspection(world)?;
+            verify_setup_clearance_gt_retract(&rep)?;
+            assert_quant_metric(
+                world,
+                "setup.clearance_z_wcs",
+                rep.clearance_z_wcs,
+                QuantCmp::Gt,
+                rep.retract_z_wcs,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that layout minimum part-to-part gap is >= {bound:VarNum} mm",
-        then_layout_min_part_gap_ge,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = require_last_setup_clearances(world)?;
+            let gap = require_step!(
+                rep.min_part_to_part_gap_mm,
+                "SetupClearanceReport missing min_part_to_part_gap_mm"
+            );
+            assert_quant_metric(
+                world,
+                "layout.min_part_to_part_gap_mm",
+                gap,
+                QuantCmp::Ge,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that layout minimum stock border margin is >= {bound:VarNum} mm",
-        then_layout_min_stock_border_margin_ge,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = require_last_setup_clearances(world)?;
+            assert_quant_metric(
+                world,
+                "layout.min_stock_border_margin_mm",
+                rep.stock_border_margins.min_xy_margin_mm,
+                QuantCmp::Ge,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that layout placed instance count is {count:VarInt}",
-        then_layout_placed_instance_count_eq,
+        |world, args| {
+            let expected = args.var_int("count")? as usize;
+            let rep = require_last_setup_clearances(world)?;
+            world.record_observation(
+                "layout.placed_instance_count",
+                format!("{} (expected {expected})", rep.placed_instance_count),
+            );
+            ensure_step!(
+                rep.placed_instance_count == expected,
+                "layout placed_instance_count = {}, expected {expected}",
+                rep.placed_instance_count
+            );
+            Ok(())
+        },
     );
     reg.then_template(
         "I expect that layout polar angular spacing is between {low:VarNum} and {high:VarNum} degrees",
-        then_layout_polar_angular_spacing_between,
+        |world, args| {
+let low = args.var_num("low")?;
+    let high = args.var_num("high")?;
+    let rep = require_last_setup_clearances(world)?;
+    let spacing = require_step!(
+        rep.polar_angular_spacing_deg,
+        "SetupClearanceReport missing polar_angular_spacing_deg"
+    );
+    assert_quant_between(
+        world,
+        "layout.polar_angular_spacing_deg",
+        spacing,
+        low,
+        high,
+        "deg",
+    )
+},
     );
     reg.then_template(
         "I expect that layout vise jaw engagement height is > {bound:VarNum} mm",
-        then_layout_vise_jaw_engagement_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = require_last_setup_clearances(world)?;
+            let vise = require_step!(
+                rep.vise_readouts.first(),
+                "SetupClearanceReport contains no vise_readouts"
+            );
+            assert_quant_metric(
+                world,
+                "layout.vise_jaw_engagement_height_mm",
+                vise.jaw_engagement_height_mm,
+                QuantCmp::Gt,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that layout parallels open channel width is > {bound:VarNum} mm",
-        then_layout_parallels_channel_width_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = require_last_setup_clearances(world)?;
+            let par = require_step!(
+                rep.parallels_readouts.first(),
+                "SetupClearanceReport contains no parallels_readouts"
+            );
+            assert_quant_metric(
+                world,
+                "layout.parallels_open_channel_width_mm",
+                par.clear_channel_width_mm,
+                QuantCmp::Gt,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that layout minimum fixture-to-fixture gap is > {bound:VarNum} mm",
-        then_layout_min_fixture_gap_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = require_last_setup_clearances(world)?;
+            let gap = require_step!(
+                rep.min_fixture_to_fixture_gap_mm,
+                "SetupClearanceReport missing min_fixture_to_fixture_gap_mm"
+            );
+            assert_quant_metric(
+                world,
+                "layout.min_fixture_to_fixture_gap_mm",
+                gap,
+                QuantCmp::Gt,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that layout flip-jig dowel symmetry error is <= {bound:VarNum} mm",
-        then_layout_flip_jig_dowel_symmetry_le,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = require_last_setup_clearances(world)?;
+            let fj = require_step!(
+                rep.flip_jig_dowel_readouts.first(),
+                "SetupClearanceReport contains no flip_jig_dowel_readouts"
+            );
+            assert_quant_metric(
+                world,
+                "layout.flip_jig_dowel_symmetry_error_mm",
+                fj.symmetry_error_mm,
+                QuantCmp::Le,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that layout minimum dowel-to-part clearance is > {bound:VarNum} mm",
-        then_layout_min_dowel_part_clearance_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = require_last_setup_clearances(world)?;
+            let fj = require_step!(
+                rep.flip_jig_dowel_readouts.first(),
+                "SetupClearanceReport contains no flip_jig_dowel_readouts"
+            );
+            assert_quant_metric(
+                world,
+                "layout.min_dowel_to_part_clearance_mm",
+                fj.min_dowel_to_part_clearance_mm,
+                QuantCmp::Gt,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then(
         "the layout clearance query is rejected with an out-of-range-setup-index error",
-        then_layout_clearance_query_rejected_oob,
+        |world| {
+            let code = verify_layout_clearance_oob_error(
+                world.measurement_queries.last_query_error.as_ref(),
+            )?;
+            world.record_observation("layout_clearances.error_code", code);
+            Ok(())
+        },
     );
 }
 
@@ -422,38 +618,6 @@ fn when_inspect_resolved_active_setup(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-fn when_measure_setup_layout_clearances(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let rep = query_setup_clearances_ok(world, setup_idx)?;
-    world.record_observation(
-        "layout_clearances.placed_instance_count",
-        format!("{}", rep.placed_instance_count),
-    );
-    if let Some(gap) = rep.min_part_to_part_gap_mm {
-        world.record_observation("layout_clearances.min_part_gap_mm", format!("{gap:.4}"));
-    }
-    world.record_observation(
-        "layout_clearances.min_xy_stock_margin_mm",
-        format!("{:.4}", rep.stock_border_margins.min_xy_margin_mm),
-    );
-    Ok(())
-}
-
-fn when_submit_oob_layout_clearance_query(world: &mut BddWorld) -> Result<(), StepError> {
-    let outcome = world.query_with_driver(|drv, env| drv.query_setup_clearances(env, 99))?;
-    match outcome {
-        Ok(rep) => {
-            world.measurement_queries.last_setup_clearances = Some(rep);
-            world.measurement_queries.last_query_error = None;
-        }
-        Err(qerr) => {
-            world.record_observation("layout_clearances.rejected_code", qerr.error_code());
-            world.measurement_queries.last_query_error = Some(qerr);
-        }
-    }
-    Ok(())
-}
-
 // ── Public Pure Verifiers (Negative-Tested) & Then Handlers ──────────────────────────────────────
 
 /// Verifies `stock_size_mm[axis] - model_size_mm[axis]` equals `expected_delta` within `tol`.
@@ -479,17 +643,12 @@ pub fn verify_setup_stock_exceeds_model_axis(
     Ok(diff)
 }
 
-/// Verifies `clearance_z_wcs > retract_z_wcs`.
-pub fn verify_setup_clearance_gt_retract(rep: &SetupInspectionReport) -> Result<(), StepError> {
-    ensure_step!(
-        rep.clearance_z_wcs.is_finite()
+define_capture_verifiers! {
+    pub fn verify_setup_clearance_gt_retract(rep: &SetupInspectionReport) => rep.clearance_z_wcs.is_finite()
             && rep.retract_z_wcs.is_finite()
-            && rep.clearance_z_wcs > rep.retract_z_wcs,
-        "setup clearance Z ({:.4} mm) must be > retract Z ({:.4} mm)",
+            && rep.clearance_z_wcs > rep.retract_z_wcs, "setup clearance Z ({:.4} mm) must be > retract Z ({:.4} mm)",
         rep.clearance_z_wcs,
-        rep.retract_z_wcs
-    );
-    Ok(())
+        rep.retract_z_wcs;
 }
 
 /// Verifies layout clearance report error rejection matches `"out-of-range-setup-index"`.
@@ -520,225 +679,6 @@ fn require_last_setup_clearances(world: &mut BddWorld) -> Result<SetupClearanceR
         return Ok(rep);
     }
     query_setup_clearances_ok(world, world.active_setup_idx)
-}
-
-fn then_setup_stock_exceeds_model_x(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let delta = args.var_num("delta")?;
-    let tol = args.var_num("tol")?;
-    let rep = require_last_setup_inspection(world)?;
-    let observed = verify_setup_stock_exceeds_model_axis(&rep, 0, delta, tol)?;
-    world.record_observation(
-        "setup.stock_minus_model_x_mm",
-        format!("{observed:.4} (expected {delta:.4} ± {tol:.4})"),
-    );
-    Ok(())
-}
-
-fn then_setup_stock_exceeds_model_y(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let delta = args.var_num("delta")?;
-    let tol = args.var_num("tol")?;
-    let rep = require_last_setup_inspection(world)?;
-    let observed = verify_setup_stock_exceeds_model_axis(&rep, 1, delta, tol)?;
-    world.record_observation(
-        "setup.stock_minus_model_y_mm",
-        format!("{observed:.4} (expected {delta:.4} ± {tol:.4})"),
-    );
-    Ok(())
-}
-
-fn then_setup_clearance_gt_retract(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = require_last_setup_inspection(world)?;
-    verify_setup_clearance_gt_retract(&rep)?;
-    assert_quant_metric(
-        world,
-        "setup.clearance_z_wcs",
-        rep.clearance_z_wcs,
-        QuantCmp::Gt,
-        rep.retract_z_wcs,
-        "mm",
-    )
-}
-
-fn then_layout_min_part_gap_ge(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = require_last_setup_clearances(world)?;
-    let gap = require_step!(
-        rep.min_part_to_part_gap_mm,
-        "SetupClearanceReport missing min_part_to_part_gap_mm"
-    );
-    assert_quant_metric(
-        world,
-        "layout.min_part_to_part_gap_mm",
-        gap,
-        QuantCmp::Ge,
-        bound,
-        "mm",
-    )
-}
-
-fn then_layout_min_stock_border_margin_ge(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = require_last_setup_clearances(world)?;
-    assert_quant_metric(
-        world,
-        "layout.min_stock_border_margin_mm",
-        rep.stock_border_margins.min_xy_margin_mm,
-        QuantCmp::Ge,
-        bound,
-        "mm",
-    )
-}
-
-fn then_layout_placed_instance_count_eq(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected = args.var_int("count")? as usize;
-    let rep = require_last_setup_clearances(world)?;
-    world.record_observation(
-        "layout.placed_instance_count",
-        format!("{} (expected {expected})", rep.placed_instance_count),
-    );
-    ensure_step!(
-        rep.placed_instance_count == expected,
-        "layout placed_instance_count = {}, expected {expected}",
-        rep.placed_instance_count
-    );
-    Ok(())
-}
-
-fn then_layout_polar_angular_spacing_between(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let low = args.var_num("low")?;
-    let high = args.var_num("high")?;
-    let rep = require_last_setup_clearances(world)?;
-    let spacing = require_step!(
-        rep.polar_angular_spacing_deg,
-        "SetupClearanceReport missing polar_angular_spacing_deg"
-    );
-    assert_quant_between(
-        world,
-        "layout.polar_angular_spacing_deg",
-        spacing,
-        low,
-        high,
-        "deg",
-    )
-}
-
-fn then_layout_vise_jaw_engagement_gt(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = require_last_setup_clearances(world)?;
-    let vise = require_step!(
-        rep.vise_readouts.first(),
-        "SetupClearanceReport contains no vise_readouts"
-    );
-    assert_quant_metric(
-        world,
-        "layout.vise_jaw_engagement_height_mm",
-        vise.jaw_engagement_height_mm,
-        QuantCmp::Gt,
-        bound,
-        "mm",
-    )
-}
-
-fn then_layout_parallels_channel_width_gt(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = require_last_setup_clearances(world)?;
-    let par = require_step!(
-        rep.parallels_readouts.first(),
-        "SetupClearanceReport contains no parallels_readouts"
-    );
-    assert_quant_metric(
-        world,
-        "layout.parallels_open_channel_width_mm",
-        par.clear_channel_width_mm,
-        QuantCmp::Gt,
-        bound,
-        "mm",
-    )
-}
-
-fn then_layout_min_fixture_gap_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = require_last_setup_clearances(world)?;
-    let gap = require_step!(
-        rep.min_fixture_to_fixture_gap_mm,
-        "SetupClearanceReport missing min_fixture_to_fixture_gap_mm"
-    );
-    assert_quant_metric(
-        world,
-        "layout.min_fixture_to_fixture_gap_mm",
-        gap,
-        QuantCmp::Gt,
-        bound,
-        "mm",
-    )
-}
-
-fn then_layout_flip_jig_dowel_symmetry_le(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = require_last_setup_clearances(world)?;
-    let fj = require_step!(
-        rep.flip_jig_dowel_readouts.first(),
-        "SetupClearanceReport contains no flip_jig_dowel_readouts"
-    );
-    assert_quant_metric(
-        world,
-        "layout.flip_jig_dowel_symmetry_error_mm",
-        fj.symmetry_error_mm,
-        QuantCmp::Le,
-        bound,
-        "mm",
-    )
-}
-
-fn then_layout_min_dowel_part_clearance_gt(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = require_last_setup_clearances(world)?;
-    let fj = require_step!(
-        rep.flip_jig_dowel_readouts.first(),
-        "SetupClearanceReport contains no flip_jig_dowel_readouts"
-    );
-    assert_quant_metric(
-        world,
-        "layout.min_dowel_to_part_clearance_mm",
-        fj.min_dowel_to_part_clearance_mm,
-        QuantCmp::Gt,
-        bound,
-        "mm",
-    )
-}
-
-fn then_layout_clearance_query_rejected_oob(world: &mut BddWorld) -> Result<(), StepError> {
-    let code =
-        verify_layout_clearance_oob_error(world.measurement_queries.last_query_error.as_ref())?;
-    world.record_observation("layout_clearances.error_code", code);
-    Ok(())
 }
 
 #[cfg(test)]

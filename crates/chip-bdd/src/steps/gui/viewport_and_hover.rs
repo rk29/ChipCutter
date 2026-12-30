@@ -47,7 +47,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "per-frame viewport redraw time stays within smooth interactive frame-rate bounds on a hardware GPU",
-        then_viewport_frame_time_within_interactive_bounds,
+        then_slot!(viewport_perf, "viewport_perf" => verify_viewport_responsiveness),
     );
 }
 
@@ -169,21 +169,11 @@ pub fn verify_visibility_icon_stationary(
     Ok(())
 }
 
-/// Verifies the hover-only delete control does not overlap the unhovered visibility icon's rect.
-/// Exposed publicly for negative unit testing.
-pub fn verify_delete_control_no_overlap(
-    unhovered_eye: Rect,
-    hovered_trash: Rect,
-) -> Result<(), StepError> {
-    ensure_step!(
-        !hovered_trash.intersects(unhovered_eye),
-        "hover-only delete control {hovered_trash:?} overlaps unhovered visibility icon {unhovered_eye:?}"
-    );
-    ensure_step!(
-        hovered_trash.right() < unhovered_eye.left(),
-        "hover-only delete control {hovered_trash:?} is not strictly left of visibility icon {unhovered_eye:?}"
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_delete_control_no_overlap(unhovered_eye: Rect, hovered_trash: Rect) {
+        !hovered_trash.intersects(unhovered_eye) => "hover-only delete control {hovered_trash:?} overlaps unhovered visibility icon {unhovered_eye:?}";
+        hovered_trash.right() < unhovered_eye.left() => "hover-only delete control {hovered_trash:?} is not strictly left of visibility icon {unhovered_eye:?}";
+    }
 }
 
 pub(super) fn then_sketch_hover_stationary_and_no_overlap(
@@ -737,11 +727,4 @@ pub fn verify_viewport_responsiveness(perf: &ViewportPerfState) -> Result<(), St
         )));
     }
     Ok(())
-}
-
-fn then_viewport_frame_time_within_interactive_bounds(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let perf = require_state!(world.viewport_perf.as_ref(), "viewport_perf");
-    verify_viewport_responsiveness(perf)
 }

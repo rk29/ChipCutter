@@ -22,47 +22,108 @@ pub fn register(reg: &mut StepRegistry) {
     // Shared built-in profile guard & cloning steps (post-processor & machine profiles)
     reg.when(
         "I attempt to modify, delete, or overwrite the built-in profile",
-        when_attempt_modify_delete_or_overwrite_builtin_profile,
+        |world| {
+            if world.post_state.builtin_machine.is_some() {
+                return when_attempt_modify_delete_or_overwrite_builtin_machine_profile(world);
+            }
+            when_attempt_modify_delete_or_overwrite_builtin_post_profile(world)
+        },
     );
     reg.when(
         "I clone the built-in profile to a custom profile and update its settings",
-        when_clone_and_update_custom_profile,
+        |world| {
+            if world.post_state.builtin_machine.is_some() {
+                return when_clone_and_update_custom_machine_profile(world);
+            }
+            when_clone_and_update_custom_post_profile(world)
+        },
     );
     reg.then(
         "direct modification, deletion, and overwriting of the built-in profile are rejected",
-        then_builtin_profile_guards_reject_mutations,
+        |world| {
+            if world.post_state.builtin_machine.is_some() {
+                return then_builtin_machine_profile_guards_reject_mutations(world);
+            }
+            then_builtin_post_profile_guards_reject_mutations(world)
+        },
     );
     reg.then(
         "the cloned custom profile persists its updated settings",
-        then_cloned_custom_profile_persists_updates,
+        |world| {
+            if world.post_state.builtin_machine.is_some() {
+                return then_cloned_custom_machine_persists_limits_and_tools(world);
+            }
+            then_cloned_custom_post_profile_reloads_with_updates(world)
+        },
     );
 
     // Built-in post-processor & machine read-only guards & custom cloning
     reg.given_param(
         "a built-in read-only {profile:ProfileKind} profile",
-        given_builtin_readonly_profile,
+        |world, profile: ProfileKind| match profile {
+            ProfileKind::Machine => given_builtin_readonly_machine_profile(world),
+            ProfileKind::PostProcessor => given_builtin_readonly_post_profile(world),
+        },
     );
-    reg.given(
-        "a cloned custom post-processor profile",
-        given_cloned_custom_post_profile,
-    );
+    reg.given("a cloned custom post-processor profile", |world| {
+        given_builtin_readonly_post_profile(world)?;
+        when_clone_and_update_custom_post_profile(world)
+    });
     reg.given(
         "a custom post-processor profile with injected control characters in the header",
-        given_custom_post_profile_with_injected_control_chars,
+        |world| {
+            let ctrl_char = *world
+                .rng
+                .pick("unsafe_ctrl_char", &['\n', '\r'])
+                .ok_or_else(|| StepError::Execution("failed to pick control char".to_string()))?;
+            let base = resolve_post_profile("grbl", None)
+                .map_err(|e| StepError::Execution(format!("resolve grbl: {e}")))?;
+            let mut bad_profile = clone_post_profile(&base, "bdd_ctrl_inject", "BDD Injected Ctrl")
+                .map_err(|e| StepError::Execution(format!("clone ctrl profile: {e}")))?;
+            bad_profile
+                .program_header
+                .push(format!("G90 G17{ctrl_char}M30"));
+            world.post_state.unsafe_ctrl_profile = Some(bad_profile);
+            Ok(())
+        },
     );
-    reg.when(
-        "I delete the custom post-processor profile",
-        when_delete_custom_post_profile,
-    );
+    reg.when("I delete the custom post-processor profile", |world| {
+        let cfg_dir = require_state!(world.post_state.post_guard_cfg_dir.clone());
+        let custom_id = world.post_state.post_guard_custom_id.clone();
+
+        let custom_deleted = crate::workflows::profile_guards::delete_custom_post_profile(
+            &mut *world.driver,
+            &cfg_dir,
+            &custom_id,
+        )?;
+        world.mark_driver_exercised();
+
+        world.post_state.post_guard_custom_deleted = custom_deleted;
+        Ok(())
+    });
     reg.then(
         "the deleted custom post-processor profile is no longer listed",
-        then_deleted_custom_post_profile_no_longer_listed,
+        |world| {
+            ensure_step!(
+                world.post_state.post_guard_custom_deleted,
+                "custom post profile still discovered after deletion"
+            );
+            Ok(())
+        },
     );
 
     // Empty setup & unsafe control characters
     reg.then_param(
         "G-code posting rejects with {reason:PostRejectReason} error",
-        then_post_rejects_reason,
+        |world, reason: PostRejectReason| match reason {
+            PostRejectReason::EmptySetup => then_post_rejects_empty_setup(world),
+            PostRejectReason::UnsafeInjectedControlChars => {
+                then_post_rejects_unsafe_control_chars(world)
+            }
+            PostRejectReason::ExtendedWcsUnsupported => {
+                super::extended_controls::then_post_rejects_extended_wcs_unsupported(world)
+            }
+        },
     );
 
     // CLI build pre-post crash gate
@@ -84,31 +145,6 @@ pub fn register(reg: &mut StepRegistry) {
 
 // ── Built-in post-processor & machine guards & custom cloning ────────────────────────────────────
 
-fn given_builtin_readonly_profile(
-    world: &mut BddWorld,
-    profile: ProfileKind,
-) -> Result<(), StepError> {
-    match profile {
-        ProfileKind::Machine => given_builtin_readonly_machine_profile(world),
-        ProfileKind::PostProcessor => given_builtin_readonly_post_profile(world),
-    }
-}
-
-fn then_post_rejects_reason(
-    world: &mut BddWorld,
-    reason: PostRejectReason,
-) -> Result<(), StepError> {
-    match reason {
-        PostRejectReason::EmptySetup => then_post_rejects_empty_setup(world),
-        PostRejectReason::UnsafeInjectedControlChars => {
-            then_post_rejects_unsafe_control_chars(world)
-        }
-        PostRejectReason::ExtendedWcsUnsupported => {
-            super::extended_controls::then_post_rejects_extended_wcs_unsupported(world)
-        }
-    }
-}
-
 fn given_builtin_readonly_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
     let builtins = builtin_post_profiles();
     let picked = require_exec!(
@@ -127,45 +163,6 @@ fn given_builtin_readonly_post_profile(world: &mut BddWorld) -> Result<(), StepE
     world.post_state.post_guard_custom_name = format!("Shop Custom {suffix}");
     world.post_state.post_guard_expected_decimals = custom_decimals;
     Ok(())
-}
-
-fn given_cloned_custom_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    given_builtin_readonly_post_profile(world)?;
-    when_clone_and_update_custom_post_profile(world)
-}
-
-fn given_custom_post_profile_with_injected_control_chars(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let ctrl_char = *world
-        .rng
-        .pick("unsafe_ctrl_char", &['\n', '\r'])
-        .ok_or_else(|| StepError::Execution("failed to pick control char".to_string()))?;
-    let base = resolve_post_profile("grbl", None)
-        .map_err(|e| StepError::Execution(format!("resolve grbl: {e}")))?;
-    let mut bad_profile = clone_post_profile(&base, "bdd_ctrl_inject", "BDD Injected Ctrl")
-        .map_err(|e| StepError::Execution(format!("clone ctrl profile: {e}")))?;
-    bad_profile
-        .program_header
-        .push(format!("G90 G17{ctrl_char}M30"));
-    world.post_state.unsafe_ctrl_profile = Some(bad_profile);
-    Ok(())
-}
-
-fn when_attempt_modify_delete_or_overwrite_builtin_profile(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    if world.post_state.builtin_machine.is_some() {
-        return when_attempt_modify_delete_or_overwrite_builtin_machine_profile(world);
-    }
-    when_attempt_modify_delete_or_overwrite_builtin_post_profile(world)
-}
-
-fn when_clone_and_update_custom_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.post_state.builtin_machine.is_some() {
-        return when_clone_and_update_custom_machine_profile(world);
-    }
-    when_clone_and_update_custom_post_profile(world)
 }
 
 pub(super) fn when_attempt_post_active_setup(world: &mut BddWorld) -> Result<(), StepError> {
@@ -218,21 +215,6 @@ fn when_clone_and_update_custom_post_profile(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-fn when_delete_custom_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    let cfg_dir = require_state!(world.post_state.post_guard_cfg_dir.clone());
-    let custom_id = world.post_state.post_guard_custom_id.clone();
-
-    let custom_deleted = crate::workflows::profile_guards::delete_custom_post_profile(
-        &mut *world.driver,
-        &cfg_dir,
-        &custom_id,
-    )?;
-    world.mark_driver_exercised();
-
-    world.post_state.post_guard_custom_deleted = custom_deleted;
-    Ok(())
-}
-
 fn then_builtin_post_profile_guards_reject_mutations(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -263,20 +245,6 @@ fn then_builtin_post_profile_guards_reject_mutations(
     Ok(())
 }
 
-fn then_builtin_profile_guards_reject_mutations(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.post_state.builtin_machine.is_some() {
-        return then_builtin_machine_profile_guards_reject_mutations(world);
-    }
-    then_builtin_post_profile_guards_reject_mutations(world)
-}
-
-fn then_cloned_custom_profile_persists_updates(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.post_state.builtin_machine.is_some() {
-        return then_cloned_custom_machine_persists_limits_and_tools(world);
-    }
-    then_cloned_custom_post_profile_reloads_with_updates(world)
-}
-
 fn then_cloned_custom_post_profile_reloads_with_updates(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -294,16 +262,6 @@ fn then_cloned_custom_post_profile_reloads_with_updates(
         "reloaded custom post coord_decimals {} != expected {}",
         reloaded.coord_decimals,
         world.post_state.post_guard_expected_decimals
-    );
-    Ok(())
-}
-
-fn then_deleted_custom_post_profile_no_longer_listed(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    ensure_step!(
-        world.post_state.post_guard_custom_deleted,
-        "custom post profile still discovered after deletion"
     );
     Ok(())
 }

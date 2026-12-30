@@ -17,9 +17,9 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     And the facing operation stepover has been modified without regenerating toolpaths
     When I update the roughing pocket maximum stepdown to $stepdown mm
     Then the roughing pocket maximum stepdown equals $stepdown mm
-    And the roughing pocket operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
-    And the unrelated facing operation remains out of date
+    And the facing scope is flagged out of date
 
   Scenario: Assigning a compatible cutter embeds the cutter, matches the workpiece material preset, and flags downstream rest operations out of date
     Given a prismatic-block 3D model
@@ -32,7 +32,7 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     When I assign a compatible alternate flat-endmill cutter from the global library to the roughing pocket operation
     Then the roughing pocket operation uses the assigned cutter embedded in the project
     And the roughing pocket operation cutting preset matches the project workpiece material
-    And the roughing pocket operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
 
   Scenario: Replacing an operation machining selection flags the operation and downstream rest operations out of date
@@ -45,7 +45,7 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     And baseline toolpaths have been generated for the setup
     When I replace the roughing pocket machining selection with an alternate pocket boundary
     Then the roughing pocket operation holds the updated machining selection
-    And the roughing pocket operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
 
   Scenario: Placing a manual holding tab on an outer contour flags the contour operation out of date
@@ -56,7 +56,7 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     And baseline toolpaths have been generated for the setup
     When I place a manual holding tab along the outer contour at normalized position $tab_position
     Then the contour operation contains 1 manual holding tab at normalized position $tab_position
-    And the contour operation is flagged out of date
+    And the contour scope is flagged out of date
 
   Scenario: Applying safe machinability advisor fixes updates active operations, flags downstream rest operations out of date, and skips suppressed operations
     Given a prismatic-block 3D model
@@ -68,7 +68,7 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     And baseline toolpaths have been generated for the setup
     When I apply safe machinability advisor fixes to the project
     Then the active roughing operation receives the safe machinability fix
-    And the active roughing operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
     And the suppressed contour operation cutting parameters remain unchanged
 
@@ -81,7 +81,7 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     Then the operation embedded cutter stores a concrete preset for the project workpiece material
     And the operation selects the saved concrete material preset
     And the operation feed overrides are cleared
-    And the operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
 
   Scenario Outline: Submitting an invalid <fault> operation configuration request leaves the operation unchanged and reports a specific error
     Given a prismatic-block 3D model
@@ -89,7 +89,7 @@ Feature: Operation Configuration, Selections, Holding Tabs, and Advisor Command 
     And a 2d-pocket operation with a flat-endmill cutter
     When I submit an invalid <fault> operation configuration request
     Then the operation configuration request is rejected with a <fault> error
-    And the active operation configuration remains unchanged
+    And the operation-config state remains unchanged
 
     Examples:
       | fault                        |

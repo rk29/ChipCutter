@@ -177,43 +177,186 @@ pub fn register(reg: &mut StepRegistry) {
     // Reusable quantitative simulation metrology Then templates
     reg.then_template(
         "I expect that simulation removed volume is > {bound:VarNum} mm3",
-        then_sim_removed_volume_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
+            assert_quant_metric(
+                world,
+                "simulation.removed_volume_mm3",
+                rep.removed_volume_mm3,
+                QuantCmp::Gt,
+                bound,
+                "mm3",
+            )
+        },
     );
     reg.then(
         "I expect that simulation remaining volume is < simulation initial volume",
-        then_sim_remaining_lt_initial,
+        |world| {
+            let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
+            assert_quant_metric(
+                world,
+                "simulation.remaining_volume_mm3",
+                rep.remaining_stock_volume_mm3,
+                QuantCmp::Lt,
+                rep.initial_stock_volume_mm3,
+                "mm3",
+            )
+        },
     );
     reg.then_template(
         "I expect that simulation max gouge is <= {bound:VarNum} mm",
-        then_sim_max_gouge_le,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
+            let max_gouge = rep
+                .error_report
+                .as_ref()
+                .ok_or_else(|| {
+                    StepError::Assertion("missing error_report for max gouge check".into())
+                })?
+                .max_gouge_mm;
+            assert_quant_metric(
+                world,
+                "simulation.max_gouge_mm",
+                max_gouge,
+                QuantCmp::Le,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that simulation RMS deviation is <= {bound:VarNum} mm",
-        then_sim_rms_deviation_le,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
+            let rms = rep
+                .error_report
+                .as_ref()
+                .ok_or_else(|| StepError::Assertion("missing error_report for RMS check".into()))?
+                .rms_error_mm;
+            assert_quant_metric(
+                world,
+                "simulation.rms_error_mm",
+                rms,
+                QuantCmp::Le,
+                bound,
+                "mm",
+            )
+        },
     );
     reg.then_template(
         "I expect that simulation in-tolerance surface coverage is >= {bound:VarNum} %",
-        then_sim_in_tol_coverage_ge,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
+            let pct = require_step!(
+                rep.error_report.as_ref(),
+                "missing error_report for in-tolerance coverage check"
+            )
+            .in_tolerance_surface_pct;
+            assert_quant_metric(
+                world,
+                "simulation.in_tolerance_surface_pct",
+                pct,
+                QuantCmp::Ge,
+                bound,
+                "%",
+            )
+        },
     );
     reg.then_template(
         "I expect that simulation cycle time is > {bound:VarNum} s",
-        then_sim_cycle_time_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
+            assert_quant_metric(
+                world,
+                "simulation.total_time_sec",
+                rep.total_time_sec,
+                QuantCmp::Gt,
+                bound,
+                "s",
+            )
+        },
     );
     reg.then_template(
         "I expect that simulation median surface speed is > {bound:VarNum} m/min",
-        then_sim_median_vc_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, true)?;
+            let sf = require_step!(
+                rep.surface_finish_report.as_ref(),
+                "missing surface_finish_report for median Vc check"
+            );
+            assert_quant_metric(
+                world,
+                "simulation.median_vc_m_min",
+                sf.median_vc_m_min,
+                QuantCmp::Gt,
+                bound,
+                "m/min",
+            )
+        },
     );
     reg.then_template(
         "I expect that simulation center-tip rubbing area is > {bound:VarNum} %",
-        then_sim_center_rubbing_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, true)?;
+            let sf = require_step!(
+                rep.surface_finish_report.as_ref(),
+                "missing surface_finish_report for center-tip rubbing check"
+            );
+            assert_quant_metric(
+                world,
+                "simulation.rubbing_area_pct",
+                sf.rubbing_area_pct,
+                QuantCmp::Gt,
+                bound,
+                "%",
+            )
+        },
     );
     reg.then_template(
         "I expect that simulation finish score is between {low:VarNum} and {high:VarNum}",
-        then_sim_finish_score_between,
+        |world, args| {
+            let low = args.var_num("low")?;
+            let high = args.var_num("high")?;
+            let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, true)?;
+            let sf = require_step!(
+                rep.surface_finish_report.as_ref(),
+                "missing surface_finish_report for finish score check"
+            );
+            assert_quant_between(
+                world,
+                "simulation.estimated_finish_score",
+                sf.estimated_finish_score,
+                low,
+                high,
+                "",
+            )
+        },
     );
     reg.then(
         "I expect that cumulative removed volume is > single-setup removed volume",
-        then_cumulative_removed_gt_single,
+        |world| {
+            let single = query_sim_metrics_ok(world, Some(0), false, false)?;
+            let cum_rep = query_sim_metrics_ok(world, None, true, false)?;
+            let multi = require_step!(
+                cum_rep.multi_setup.as_ref(),
+                "missing multi_setup summary in SimulationMetricsReport"
+            );
+            assert_quant_metric(
+                world,
+                "simulation.cumulative_removed_volume_mm3",
+                multi.cumulative_removed_volume_mm3,
+                QuantCmp::Gt,
+                single.removed_volume_mm3,
+                "mm3",
+            )
+        },
     );
     reg.then_template(
         "I expect that cumulative max gouge is <= {bound:VarNum} mm",
@@ -225,7 +368,24 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that simulation holding stub volume is > {bound:VarNum} mm3",
-        then_sim_holding_stub_volume_gt,
+        |world, args| {
+            let bound = args.var_num("bound")?;
+            let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
+            let stub_vol = require_step!(
+                rep.error_report
+                    .as_ref()
+                    .and_then(|e| e.holding_stub_volume_mm3),
+                "missing holding_stub_volume_mm3 in SimulationMetricsReport"
+            );
+            assert_quant_metric(
+                world,
+                "simulation.holding_stub_volume_mm3",
+                stub_vol,
+                QuantCmp::Gt,
+                bound,
+                "mm3",
+            )
+        },
     );
     reg.then_param(
         "the simulation metrology query is rejected with a {fault:SimMetrologyFault} error",
@@ -530,167 +690,6 @@ fn when_submit_invalid_sim_metrology_query(
 
 // ── Quantitative Then verifiers ──────────────────────────────────────────────────────────────────
 
-fn then_sim_removed_volume_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
-    assert_quant_metric(
-        world,
-        "simulation.removed_volume_mm3",
-        rep.removed_volume_mm3,
-        QuantCmp::Gt,
-        bound,
-        "mm3",
-    )
-}
-
-fn then_sim_remaining_lt_initial(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
-    assert_quant_metric(
-        world,
-        "simulation.remaining_volume_mm3",
-        rep.remaining_stock_volume_mm3,
-        QuantCmp::Lt,
-        rep.initial_stock_volume_mm3,
-        "mm3",
-    )
-}
-
-fn then_sim_max_gouge_le(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
-    let max_gouge = rep
-        .error_report
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion("missing error_report for max gouge check".into()))?
-        .max_gouge_mm;
-    assert_quant_metric(
-        world,
-        "simulation.max_gouge_mm",
-        max_gouge,
-        QuantCmp::Le,
-        bound,
-        "mm",
-    )
-}
-
-fn then_sim_rms_deviation_le(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
-    let rms = rep
-        .error_report
-        .as_ref()
-        .ok_or_else(|| StepError::Assertion("missing error_report for RMS check".into()))?
-        .rms_error_mm;
-    assert_quant_metric(
-        world,
-        "simulation.rms_error_mm",
-        rms,
-        QuantCmp::Le,
-        bound,
-        "mm",
-    )
-}
-
-fn then_sim_in_tol_coverage_ge(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
-    let pct = require_step!(
-        rep.error_report.as_ref(),
-        "missing error_report for in-tolerance coverage check"
-    )
-    .in_tolerance_surface_pct;
-    assert_quant_metric(
-        world,
-        "simulation.in_tolerance_surface_pct",
-        pct,
-        QuantCmp::Ge,
-        bound,
-        "%",
-    )
-}
-
-fn then_sim_cycle_time_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
-    assert_quant_metric(
-        world,
-        "simulation.total_time_sec",
-        rep.total_time_sec,
-        QuantCmp::Gt,
-        bound,
-        "s",
-    )
-}
-
-fn then_sim_median_vc_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, true)?;
-    let sf = require_step!(
-        rep.surface_finish_report.as_ref(),
-        "missing surface_finish_report for median Vc check"
-    );
-    assert_quant_metric(
-        world,
-        "simulation.median_vc_m_min",
-        sf.median_vc_m_min,
-        QuantCmp::Gt,
-        bound,
-        "m/min",
-    )
-}
-
-fn then_sim_center_rubbing_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, true)?;
-    let sf = require_step!(
-        rep.surface_finish_report.as_ref(),
-        "missing surface_finish_report for center-tip rubbing check"
-    );
-    assert_quant_metric(
-        world,
-        "simulation.rubbing_area_pct",
-        sf.rubbing_area_pct,
-        QuantCmp::Gt,
-        bound,
-        "%",
-    )
-}
-
-fn then_sim_finish_score_between(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let low = args.var_num("low")?;
-    let high = args.var_num("high")?;
-    let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, true)?;
-    let sf = require_step!(
-        rep.surface_finish_report.as_ref(),
-        "missing surface_finish_report for finish score check"
-    );
-    assert_quant_between(
-        world,
-        "simulation.estimated_finish_score",
-        sf.estimated_finish_score,
-        low,
-        high,
-        "",
-    )
-}
-
-fn then_cumulative_removed_gt_single(world: &mut BddWorld) -> Result<(), StepError> {
-    let single = query_sim_metrics_ok(world, Some(0), false, false)?;
-    let cum_rep = query_sim_metrics_ok(world, None, true, false)?;
-    let multi = require_step!(
-        cum_rep.multi_setup.as_ref(),
-        "missing multi_setup summary in SimulationMetricsReport"
-    );
-    assert_quant_metric(
-        world,
-        "simulation.cumulative_removed_volume_mm3",
-        multi.cumulative_removed_volume_mm3,
-        QuantCmp::Gt,
-        single.removed_volume_mm3,
-        "mm3",
-    )
-}
-
 fn then_cumulative_max_gouge_le(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let bound = args.var_num("bound")?;
     let cum_rep = query_sim_metrics_ok(world, None, true, false)?;
@@ -733,25 +732,6 @@ fn then_cumulative_in_tol_coverage_ge(
         QuantCmp::Ge,
         bound,
         "%",
-    )
-}
-
-fn then_sim_holding_stub_volume_gt(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let bound = args.var_num("bound")?;
-    let rep = query_sim_metrics_ok(world, Some(world.active_setup_idx), false, false)?;
-    let stub_vol = require_step!(
-        rep.error_report
-            .as_ref()
-            .and_then(|e| e.holding_stub_volume_mm3),
-        "missing holding_stub_volume_mm3 in SimulationMetricsReport"
-    );
-    assert_quant_metric(
-        world,
-        "simulation.holding_stub_volume_mm3",
-        stub_vol,
-        QuantCmp::Gt,
-        bound,
-        "mm3",
     )
 }
 

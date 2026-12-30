@@ -19,11 +19,8 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::{
-        common::fixed_box_stock,
-        params::SketchAuthoringFault,
-        project_tools_sketch_command_parity::project_properties::{
-            sync_shared_op_cursors, verify_op_dirty,
-        },
+        common::fixed_box_stock, params::SketchAuthoringFault,
+        project_tools_sketch_command_parity::project_properties::sync_shared_op_cursors,
     },
     template::StepArgs,
     world::BddWorld,
@@ -35,13 +32,25 @@ const SIMPLE_BOX_DXF_SIDE_MM: f64 = 20.0;
 /// Registers all D6 2D Sketch Authoring, Typography, Vector Import, & Transform parity steps.
 pub fn register(reg: &mut StepRegistry) {
     // Given
-    reg.given(
-        "a pure-2D project with two parametric sketches",
-        given_pure2d_with_two_sketches,
-    );
+    reg.given("a pure-2D project with two parametric sketches", |world| {
+        init_pure2d_base(world, "P57 Two Sketches");
+        for (id, name) in [("sketch_1", "Sketch 1"), ("sketch_2", "Sketch 2")] {
+            let sk = make_rect_sketch(id, name, "setup_1", 30.0, 20.0);
+            let _ = world.execute_project_command_with_context(ProjectCommand::AddSketch {
+                sketch: Box::new(sk),
+                initial_transform: None,
+                undo_label: None,
+            })?;
+        }
+        Ok(())
+    });
     reg.given(
         "the first sketch layer has been removed from the project",
-        given_first_sketch_removed,
+        |world| {
+            let _ =
+                world.execute_project_command(ProjectCommand::RemoveSketch { sketch_idx: 0 })?;
+            Ok(())
+        },
     );
     reg.given(
         "a pure-2D project with an existing sketch layer",
@@ -49,7 +58,14 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "a pure-2D project with a sketch layer and a custom font loaded",
-        given_pure2d_with_sketch_and_custom_font,
+        |world| {
+            given_pure2d_with_existing_sketch(world)?;
+            world.project_tools_sketch_commands.custom_font_file_name =
+                Some("p57_custom_sans.ttf".to_string());
+            world.project_tools_sketch_commands.custom_font_bytes =
+                Some(BUILTIN_DEJAVU_SANS_BOLD_TTF.to_vec());
+            Ok(())
+        },
     );
     reg.given(
         "a 2d-pocket operation referencing the sketch layer",
@@ -87,15 +103,37 @@ pub fn register(reg: &mut StepRegistry) {
         "a pure-2D project with a sketch containing a named circle entity",
         given_pure2d_with_named_circle_sketch,
     );
-    reg.given(
-        "the sketch layer has been hidden",
-        given_sketch_layer_hidden,
-    );
+    reg.given("the sketch layer has been hidden", |world| {
+        world.prefix_cache_eligible = false;
+        let _ = world.dispatch_project_tools_sketch_command(
+            ProjectToolsSketchCommandRequest::SetSketchVisibility {
+                sketch_idx: 0,
+                visible: false,
+            },
+        )?;
+        world.project_tools_sketch_commands.has_pending_undo = true;
+        Ok(())
+    });
 
     // When
     reg.when(
         "I add a new empty sketch layer to the active setup",
-        when_add_empty_sketch_layer,
+        |world| {
+            let setup_id = require_state!(
+                world
+                    .project_doc()
+                    .and_then(|p| p.setups.get(world.active_setup_idx))
+                    .map(|s| s.id.clone()),
+                "active setup"
+            );
+            let _ = world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::AddEmptySketch {
+                    setup_id,
+                    name: "Fresh Empty Sketch".to_string(),
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when_template(
         "I import a 2D vector drawing into a new sketch layer scaled by {scale:VarNum}",
@@ -107,21 +145,58 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_template(
         "I move the sketch circle by {dx:VarNum} mm in X and {dy:VarNum} mm in Y",
-        when_move_sketch_circle,
+        |world, args| {
+            sync_shared_op_cursors(world);
+            let dx_mm = args.var_num("dx")?;
+            let dy_mm = args.var_num("dy")?;
+            let _ = world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::MoveSketchCircle {
+                    sketch_idx: 0,
+                    entity_idx: 0,
+                    dx_mm,
+                    dy_mm,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I rebind the sketch layer anchor to an alternate planar face on the part",
         when_rebind_sketch_to_alternate_face,
     );
-    reg.when("I hide the sketch layer", when_hide_sketch_layer);
+    reg.when("I hide the sketch layer", |world| {
+        sync_shared_op_cursors(world);
+        let _ = world.dispatch_project_tools_sketch_command(
+            ProjectToolsSketchCommandRequest::SetSketchVisibility {
+                sketch_idx: 0,
+                visible: false,
+            },
+        )?;
+        Ok(())
+    });
     reg.when_template(
         "I apply a 2D sketch layer transform scaling by {scale:VarNum} and translating by {dx:VarNum} mm in X",
-        when_transform_sketch_scale_and_shift_x,
+        |world, args| {
+sync_shared_op_cursors(world);
+    let scale_factor = args.var_num("scale")?;
+    let shift_x_mm = args.var_num("dx")?;
+    let _ = world.dispatch_project_tools_sketch_command(
+        ProjectToolsSketchCommandRequest::TransformSketchLayer {
+            sketch_idx: 0,
+            scale_factor,
+            shift_x_mm,
+        },
+    )?;
+    Ok(())
+},
     );
-    reg.when(
-        "I rebuild all sketch layers in the project",
-        when_rebuild_all_sketches,
-    );
+    reg.when("I rebuild all sketch layers in the project", |world| {
+        sync_shared_op_cursors(world);
+        let _ = world.dispatch_project_tools_sketch_command(
+            ProjectToolsSketchCommandRequest::RebuildAllSketches,
+        )?;
+        Ok(())
+    });
     reg.when_param(
         "I submit an invalid {fault:SketchAuthoringFault} sketch authoring request",
         when_submit_invalid_sketch_fault,
@@ -130,59 +205,104 @@ pub fn register(reg: &mut StepRegistry) {
     // Then
     reg.then_template(
         "the project contains {count:usize} sketch layers with distinct identifiers",
-        then_project_contains_n_distinct_sketches,
+        |world, args| {
+            let expected = args.usize("count")?;
+            let proj = world.require_project()?;
+            verify_distinct_sketch_count(proj, expected)
+        },
     );
     reg.then_template(
         "the imported sketch layer reports at least {min:usize} closed machinable region scaled by {scale:VarNum}",
-        then_imported_sketch_has_scaled_regions,
+        |world, args| {
+let min_regions = args.usize("min")?;
+    let scale = args.var_num("scale")?;
+    let proj = world.require_project()?;
+    let baseline_area = world
+        .project_tools_sketch_commands
+        .imported_baseline_area_mm2
+        .unwrap_or(SIMPLE_BOX_DXF_SIDE_MM * SIMPLE_BOX_DXF_SIDE_MM);
+    let imported_idx = proj.sketches.len().saturating_sub(1);
+    verify_imported_sketch_scaled_regions(proj, imported_idx, min_regions, baseline_area, scale)
+},
     );
     reg.then(
         "the sketch layer reports closed lettering regions built from the custom font",
-        then_sketch_has_custom_font_lettering_regions,
-    );
-    reg.then(
-        "the pocket operation is flagged out of date",
-        then_pocket_op_flagged_out_of_date,
+        then_project!(|p, _w| verify_sketch_custom_font_regions(p, 0)),
     );
     reg.then_template(
         "the sketch circle center shifts by {dx:VarNum} mm in X and {dy:VarNum} mm in Y",
-        then_sketch_circle_center_shifted,
+        |world, args| {
+            let dx = args.var_num("dx")?;
+            let dy = args.var_num("dy")?;
+            let proj = world.require_project()?;
+            let before =
+                require_state!(world.project_tools_sketch_commands.circle_center_before_xy);
+            verify_sketch_circle_shifted(proj, 0, 0, before, dx, dy)
+        },
     );
     reg.then(
         "the sketch layer reports the updated planar face anchor",
-        then_sketch_reports_updated_planar_face_anchor,
+        |world| {
+            let proj = world.require_project()?;
+            let target = require_state!(world.project_tools_sketch_commands.alternate_face_id);
+            verify_sketch_face_anchor(proj, 0, FaceId(target))
+        },
     );
     reg.then(
         "the sketch layer is marked hidden",
-        then_sketch_marked_hidden,
+        then_project!(|p, _w| verify_sketch_visibility(p, 0, false)),
     );
-    reg.then(
-        "the contour operation remains up to date",
-        then_contour_op_remains_clean,
-    );
+    reg.then("the contour operation remains up to date", |world| {
+        let proj = world.require_project()?;
+        let op_idx = world.cam_config_commands.contour_op_idx.unwrap_or(0);
+        verify_op_clean(proj, 0, op_idx, "contour")
+    });
     reg.then_template(
         "the sketch entity spacing scales by {scale:VarNum}",
-        then_sketch_entity_spacing_scaled,
+        |world, args| {
+            let scale = args.var_num("scale")?;
+            let proj = world.require_project()?;
+            let before_spacing = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .two_circles_spacing_before_mm,
+                "two_circles_spacing_before_mm"
+            );
+            verify_two_circle_spacing_scaled(proj, 0, before_spacing, scale)
+        },
     );
     reg.then_template(
         "the sketch centroid shifts by {dx:VarNum} mm in X",
-        then_sketch_centroid_shifted_x,
+        |world, args| {
+            let dx = args.var_num("dx")?;
+            let proj = world.require_project()?;
+            let before = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .two_circles_centroid_before_xy
+            );
+            verify_two_circle_centroid_shifted_x(proj, 0, before[0], dx)
+        },
     );
     reg.then(
         "the parametric sketch reports evaluated closed regions",
-        then_parametric_sketch_has_closed_regions,
+        then_project!(|p, _w| verify_sketch_has_closed_regions(p, 0, 1)),
     );
     reg.then_param(
         "the sketch authoring request is rejected with a {fault:SketchAuthoringFault} error",
-        then_sketch_fault_rejected,
-    );
-    reg.then(
-        "the project sketch layers remain unchanged",
-        then_project_sketches_unchanged,
+        |world, fault: SketchAuthoringFault| {
+            let obs = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .last_sketch_fault
+                    .as_ref()
+            );
+            verify_sketch_fault_rejected(obs, fault)
+        },
     );
     reg.then(
         "the sketch layer is marked visible",
-        then_sketch_marked_visible,
+        then_project!(|p, _w| verify_sketch_visibility(p, 0, true)),
     );
 }
 
@@ -232,24 +352,6 @@ fn circle_center(entity: &SketchEntity) -> Option<[f64; 2]> {
 
 // ── Given ────────────────────────────────────────────────────────────────────────────────────────
 
-fn given_pure2d_with_two_sketches(world: &mut BddWorld) -> Result<(), StepError> {
-    init_pure2d_base(world, "P57 Two Sketches");
-    for (id, name) in [("sketch_1", "Sketch 1"), ("sketch_2", "Sketch 2")] {
-        let sk = make_rect_sketch(id, name, "setup_1", 30.0, 20.0);
-        let _ = world.execute_project_command_with_context(ProjectCommand::AddSketch {
-            sketch: Box::new(sk),
-            initial_transform: None,
-            undo_label: None,
-        })?;
-    }
-    Ok(())
-}
-
-fn given_first_sketch_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    let _ = world.execute_project_command(ProjectCommand::RemoveSketch { sketch_idx: 0 })?;
-    Ok(())
-}
-
 fn given_pure2d_with_existing_sketch(world: &mut BddWorld) -> Result<(), StepError> {
     init_pure2d_base(world, "P57 Existing Sketch");
     let sk = make_rect_sketch("sketch_1", "Base Sketch", "setup_1", 40.0, 24.0);
@@ -258,15 +360,6 @@ fn given_pure2d_with_existing_sketch(world: &mut BddWorld) -> Result<(), StepErr
         initial_transform: None,
         undo_label: None,
     })?;
-    Ok(())
-}
-
-fn given_pure2d_with_sketch_and_custom_font(world: &mut BddWorld) -> Result<(), StepError> {
-    given_pure2d_with_existing_sketch(world)?;
-    world.project_tools_sketch_commands.custom_font_file_name =
-        Some("p57_custom_sans.ttf".to_string());
-    world.project_tools_sketch_commands.custom_font_bytes =
-        Some(BUILTIN_DEJAVU_SANS_BOLD_TTF.to_vec());
     Ok(())
 }
 
@@ -366,17 +459,19 @@ fn given_pocket_op_larger_flat_referencing_sketch(world: &mut BddWorld) -> Resul
             .map(|s| s.id.clone())
     );
     let starter = default_starter_tool_library();
-    let larger_flat = starter
-        .tools
-        .iter()
-        .filter(|t| matches!(t.geometry, chip_tools::CutterGeometry::FlatEndmill { .. }))
-        .max_by(|a, b| {
-            a.geometry
-                .cutting_diameter_mm()
-                .total_cmp(&b.geometry.cutting_diameter_mm())
-        })
-        .cloned()
-        .ok_or_else(|| StepError::Execution("starter larger flat endmill missing".to_string()))?;
+    let larger_flat = require_exec!(
+        starter
+            .tools
+            .iter()
+            .filter(|t| matches!(t.geometry, chip_tools::CutterGeometry::FlatEndmill { .. }))
+            .max_by(|a, b| {
+                a.geometry
+                    .cutting_diameter_mm()
+                    .total_cmp(&b.geometry.cutting_diameter_mm())
+            })
+            .cloned(),
+        "starter larger flat endmill missing"
+    );
     let out = world.execute_project_command(ProjectCommand::AddOperation {
         setup_idx,
         kind: OperationKind::Pocket2D,
@@ -528,42 +623,17 @@ fn given_pure2d_with_named_circle_sketch(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn given_sketch_layer_hidden(world: &mut BddWorld) -> Result<(), StepError> {
-    world.prefix_cache_eligible = false;
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::SetSketchVisibility {
-            sketch_idx: 0,
-            visible: false,
-        },
-    )?;
-    world.project_tools_sketch_commands.has_pending_undo = true;
-    Ok(())
-}
-
 // ── When ─────────────────────────────────────────────────────────────────────────────────────────
-
-fn when_add_empty_sketch_layer(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(world.active_setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::AddEmptySketch {
-            setup_id,
-            name: "Fresh Empty Sketch".to_string(),
-        },
-    )?;
-    Ok(())
-}
 
 fn when_import_2d_vector_scaled(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let scale = args.var_num("scale")?;
-    let setup_id = world
-        .project_doc()
-        .and_then(|p| p.setups.get(world.active_setup_idx))
-        .map(|s| s.id.clone())
-        .ok_or_else(|| StepError::MissingState("active setup".to_string()))?;
+    let setup_id = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(world.active_setup_idx))
+            .map(|s| s.id.clone()),
+        "active setup"
+    );
     let dxf_bytes = build_simple_closed_box_dxf(SIMPLE_BOX_DXF_SIDE_MM);
     world
         .project_tools_sketch_commands
@@ -602,21 +672,6 @@ fn when_add_custom_font_text(world: &mut BddWorld, args: &StepArgs) -> Result<()
     Ok(())
 }
 
-fn when_move_sketch_circle(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    sync_shared_op_cursors(world);
-    let dx_mm = args.var_num("dx")?;
-    let dy_mm = args.var_num("dy")?;
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::MoveSketchCircle {
-            sketch_idx: 0,
-            entity_idx: 0,
-            dx_mm,
-            dy_mm,
-        },
-    )?;
-    Ok(())
-}
-
 fn when_rebind_sketch_to_alternate_face(world: &mut BddWorld) -> Result<(), StepError> {
     sync_shared_op_cursors(world);
     let current_face = world
@@ -627,12 +682,11 @@ fn when_rebind_sketch_to_alternate_face(world: &mut BddWorld) -> Result<(), Step
             _ => None,
         });
     let cad = require_state!(world.cad_doc.as_ref());
-    let target_face_id = cad
+    let target_face_id = require_exec!(cad
         .faces
         .iter()
         .find(|f| matches!(f.surface, SurfaceKind::Plane { .. }) && Some(f.id.0) != current_face)
-        .map(|f| f.id.0)
-        .ok_or_else(|| StepError::Execution("no alternate planar face in CAD".to_string()))?;
+        .map(|f| f.id.0), "no alternate planar face in CAD");
     world.project_tools_sketch_commands.initial_face_id = current_face;
     world.project_tools_sketch_commands.alternate_face_id = Some(target_face_id);
     let _ = world.dispatch_project_tools_sketch_command(
@@ -640,42 +694,6 @@ fn when_rebind_sketch_to_alternate_face(world: &mut BddWorld) -> Result<(), Step
             sketch_idx: 0,
             target_face_id,
         },
-    )?;
-    Ok(())
-}
-
-fn when_hide_sketch_layer(world: &mut BddWorld) -> Result<(), StepError> {
-    sync_shared_op_cursors(world);
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::SetSketchVisibility {
-            sketch_idx: 0,
-            visible: false,
-        },
-    )?;
-    Ok(())
-}
-
-fn when_transform_sketch_scale_and_shift_x(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    sync_shared_op_cursors(world);
-    let scale_factor = args.var_num("scale")?;
-    let shift_x_mm = args.var_num("dx")?;
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::TransformSketchLayer {
-            sketch_idx: 0,
-            scale_factor,
-            shift_x_mm,
-        },
-    )?;
-    Ok(())
-}
-
-fn when_rebuild_all_sketches(world: &mut BddWorld) -> Result<(), StepError> {
-    sync_shared_op_cursors(world);
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::RebuildAllSketches,
     )?;
     Ok(())
 }
@@ -710,126 +728,6 @@ fn when_submit_invalid_sketch_fault(
 }
 
 // ── Then ─────────────────────────────────────────────────────────────────────────────────────────
-
-fn then_project_contains_n_distinct_sketches(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected = args.usize("count")?;
-    let proj = world.require_project()?;
-    verify_distinct_sketch_count(proj, expected)
-}
-
-fn then_imported_sketch_has_scaled_regions(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let min_regions = args.usize("min")?;
-    let scale = args.var_num("scale")?;
-    let proj = world.require_project()?;
-    let baseline_area = world
-        .project_tools_sketch_commands
-        .imported_baseline_area_mm2
-        .unwrap_or(SIMPLE_BOX_DXF_SIDE_MM * SIMPLE_BOX_DXF_SIDE_MM);
-    let imported_idx = proj.sketches.len().saturating_sub(1);
-    verify_imported_sketch_scaled_regions(proj, imported_idx, min_regions, baseline_area, scale)
-}
-
-fn then_sketch_has_custom_font_lettering_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_sketch_custom_font_regions(proj, 0)
-}
-
-fn then_pocket_op_flagged_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let op_idx = world.cam_config_commands.rough_op_idx.unwrap_or(0);
-    verify_op_dirty(proj, 0, op_idx, "pocket")
-}
-
-fn then_sketch_circle_center_shifted(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let dx = args.var_num("dx")?;
-    let dy = args.var_num("dy")?;
-    let proj = world.require_project()?;
-    let before = require_state!(world.project_tools_sketch_commands.circle_center_before_xy);
-    verify_sketch_circle_shifted(proj, 0, 0, before, dx, dy)
-}
-
-fn then_sketch_reports_updated_planar_face_anchor(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let target = require_state!(world.project_tools_sketch_commands.alternate_face_id);
-    verify_sketch_face_anchor(proj, 0, FaceId(target))
-}
-
-fn then_sketch_marked_hidden(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_sketch_visibility(proj, 0, false)
-}
-
-fn then_contour_op_remains_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let op_idx = world.cam_config_commands.contour_op_idx.unwrap_or(0);
-    verify_op_clean(proj, 0, op_idx, "contour")
-}
-
-fn then_sketch_entity_spacing_scaled(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let scale = args.var_num("scale")?;
-    let proj = world.require_project()?;
-    let before_spacing = world
-        .project_tools_sketch_commands
-        .two_circles_spacing_before_mm
-        .ok_or_else(|| StepError::MissingState("two_circles_spacing_before_mm".to_string()))?;
-    verify_two_circle_spacing_scaled(proj, 0, before_spacing, scale)
-}
-
-fn then_sketch_centroid_shifted_x(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let dx = args.var_num("dx")?;
-    let proj = world.require_project()?;
-    let before = require_state!(
-        world
-            .project_tools_sketch_commands
-            .two_circles_centroid_before_xy
-    );
-    verify_two_circle_centroid_shifted_x(proj, 0, before[0], dx)
-}
-
-fn then_parametric_sketch_has_closed_regions(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_sketch_has_closed_regions(proj, 0, 1)
-}
-
-fn then_sketch_fault_rejected(
-    world: &mut BddWorld,
-    fault: SketchAuthoringFault,
-) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .project_tools_sketch_commands
-            .last_sketch_fault
-            .as_ref()
-    );
-    verify_sketch_fault_rejected(obs, fault)
-}
-
-fn then_project_sketches_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .project_tools_sketch_commands
-            .last_sketch_fault
-            .as_ref()
-    );
-    verify_sketches_unchanged(obs)
-}
-
-fn then_sketch_marked_visible(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_sketch_visibility(proj, 0, true)
-}
 
 // ── Public Falsifiable Verifiers (tested by `p57_negative_tests.rs`) ─────────────────────────────
 
@@ -1168,14 +1066,9 @@ pub fn verify_sketch_fault_rejected(
     Ok(())
 }
 
-/// Verifies `obs.before_sketches == obs.after_sketches` after a rejected sketch fault.
-pub fn verify_sketches_unchanged(obs: &P57SketchFaultObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.before_sketches == obs.after_sketches,
-        "project sketch layers mutated after rejected {:?} fault ({} -> {} sketches)",
+define_capture_verifiers! {
+    pub fn verify_sketches_unchanged(obs: &P57SketchFaultObs) => obs.before_sketches == obs.after_sketches, "project sketch layers mutated after rejected {:?} fault ({} -> {} sketches)",
         obs.fault,
         obs.before_sketches.len(),
-        obs.after_sketches.len()
-    );
-    Ok(())
+        obs.after_sketches.len();
 }

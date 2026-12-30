@@ -32,10 +32,11 @@ const TOL_MM: f64 = 1e-4;
 /// Registers all D3 Keep-Out Region parity steps.
 pub fn register(reg: &mut StepRegistry) {
     // Given
-    reg.given(
-        "a sketched keep-out boundary on the part",
-        given_sketched_keepout_boundary,
-    );
+    reg.given("a sketched keep-out boundary on the part", |world| {
+        let sk_id = ensure_keepout_sketch(world)?;
+        world.record_observation("keepout_sketch_id", sk_id);
+        Ok(())
+    });
     reg.given(
         "a shared keep-out region linked to the roughing operation",
         given_shared_keepout_linked_to_roughing,
@@ -66,7 +67,15 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "the shared keep-out region has been removed from the project",
-        given_shared_keepout_removed,
+        |world| {
+            world.prefix_cache_eligible = false;
+            let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
+            let _ = world.dispatch_cam_config_command(
+                CamConfigCommandRequest::RemoveSharedKeepOut { region_id },
+            )?;
+            world.cam_config_commands.has_pending_undo = true;
+            Ok(())
+        },
     );
 
     // When
@@ -76,11 +85,35 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_param(
         "I apply the {change:KeepOutChange} shared keep-out action",
-        when_apply_shared_keepout_change,
+        |world, change: KeepOutChange| {
+            let setup_idx = world.active_setup_idx;
+            let rough_op_idx = world.cam_config_commands.rough_op_idx.unwrap_or(0);
+            let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
+            let _ = world.dispatch_cam_config_command(
+                CamConfigCommandRequest::ApplySharedKeepOutChange {
+                    setup_idx,
+                    rough_op_idx,
+                    region_id,
+                    change,
+                },
+            )?;
+            world.record_observation("keepout_change", format!("{change:?}"));
+            Ok(())
+        },
     );
     reg.when(
         "I apply the shared keep-out region to all operations in the active setup",
-        when_apply_shared_keepout_to_all_ops,
+        |world| {
+            let setup_idx = world.active_setup_idx;
+            let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
+            let _ = world.dispatch_cam_config_command(
+                CamConfigCommandRequest::ApplySharedKeepOutToAllSetupOps {
+                    setup_idx,
+                    region_id,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I promote the contour operation local keep-out to a shared keep-out region",
@@ -88,11 +121,41 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I detach the shared keep-out region into a local keep-out on the contour operation",
-        when_detach_shared_keepout_to_contour,
+        |world| {
+            let setup_idx = world.active_setup_idx;
+            let op_idx = world.cam_config_commands.contour_op_idx.unwrap_or(0);
+            let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
+            let _ = world.dispatch_cam_config_command(
+                CamConfigCommandRequest::DetachSharedKeepOutToLocal {
+                    setup_idx,
+                    op_idx,
+                    region_id,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when_param(
         "I submit an invalid {fault:KeepOutFault} shared keep-out request",
-        when_submit_invalid_keepout_fault,
+        |world, fault: KeepOutFault| {
+            let existing_region_id =
+                require_state!(world.cam_config_commands.keepout_region_id.clone());
+            match world.dispatch_cam_config_command(
+                CamConfigCommandRequest::SubmitInvalidKeepOutFault {
+                    existing_region_id,
+                    fault,
+                },
+            )? {
+                CamConfigCommandOutcome::KeepOutFaultRejected(obs) => {
+                    world.record_observation("keepout_fault_error", obs.error_message.clone());
+                    world.cam_config_commands.keepout_fault = Some(obs);
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!(
+                    "unexpected keepout fault outcome: {other:?}"
+                ))),
+            }
+        },
     );
 
     // Then
@@ -117,15 +180,6 @@ pub fn register(reg: &mut StepRegistry) {
         },
     );
     reg.then(
-        "the linked roughing operation is flagged out of date",
-        then_project!(|p, w| verify_op_dirty(
-            p,
-            w.active_setup_idx,
-            w.cam_config_commands.rough_op_idx.unwrap_or(0),
-            "linked roughing",
-        )),
-    );
-    reg.then(
         "the operation in the unrelated setup remains up to date",
         then_project!(|p, w| verify_setup_ops_clean(
             p,
@@ -139,14 +193,6 @@ pub fn register(reg: &mut StepRegistry) {
             let rid = require_state!(w.cam_config_commands.keepout_region_id.as_deref());
             verify_every_setup_op_links_keepout(p, w.active_setup_idx, rid)
         }),
-    );
-    reg.then(
-        "every operation in the active setup is flagged out of date",
-        then_project!(|p, w| super::setup_config::verify_setup_ops_dirty(
-            p,
-            w.active_setup_idx,
-            "active"
-        )),
     );
     reg.then(
         "the contour operation links the promoted shared keep-out region",
@@ -197,10 +243,6 @@ pub fn register(reg: &mut StepRegistry) {
             let obs = require_state!(w.cam_config_commands.keepout_fault.as_ref());
             verify_keepout_fault_rejected(obs, fault)
         },
-    );
-    reg.then(
-        "the project shared keep-out list remains unchanged",
-        then_slot!(cam_config_commands.keepout_fault => verify_keepout_list_unchanged),
     );
     reg.then(
         "the facing operation links the restored shared keep-out region",
@@ -254,12 +296,6 @@ fn find_op_idx_by_kind(
 }
 
 // ── Given ────────────────────────────────────────────────────────────────────────────────────────
-
-fn given_sketched_keepout_boundary(world: &mut BddWorld) -> Result<(), StepError> {
-    let sk_id = ensure_keepout_sketch(world)?;
-    world.record_observation("keepout_sketch_id", sk_id);
-    Ok(())
-}
 
 fn given_shared_keepout_linked_to_roughing(world: &mut BddWorld) -> Result<(), StepError> {
     let sk_id = ensure_keepout_sketch(world)?;
@@ -464,15 +500,6 @@ fn given_shared_keepout_linked_to_facing(world: &mut BddWorld) -> Result<(), Ste
     Ok(())
 }
 
-fn given_shared_keepout_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    world.prefix_cache_eligible = false;
-    let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
-    let _ = world
-        .dispatch_cam_config_command(CamConfigCommandRequest::RemoveSharedKeepOut { region_id })?;
-    world.cam_config_commands.has_pending_undo = true;
-    Ok(())
-}
-
 // ── When ─────────────────────────────────────────────────────────────────────────────────────────
 
 fn when_create_shared_keepout(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -499,36 +526,6 @@ fn when_create_shared_keepout(world: &mut BddWorld, args: &StepArgs) -> Result<(
     }
 }
 
-fn when_apply_shared_keepout_change(
-    world: &mut BddWorld,
-    change: KeepOutChange,
-) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let rough_op_idx = world.cam_config_commands.rough_op_idx.unwrap_or(0);
-    let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
-    let _ =
-        world.dispatch_cam_config_command(CamConfigCommandRequest::ApplySharedKeepOutChange {
-            setup_idx,
-            rough_op_idx,
-            region_id,
-            change,
-        })?;
-    world.record_observation("keepout_change", format!("{change:?}"));
-    Ok(())
-}
-
-fn when_apply_shared_keepout_to_all_ops(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
-    let _ = world.dispatch_cam_config_command(
-        CamConfigCommandRequest::ApplySharedKeepOutToAllSetupOps {
-            setup_idx,
-            region_id,
-        },
-    )?;
-    Ok(())
-}
-
 fn when_promote_contour_local_keepout(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let op_idx = world.cam_config_commands.contour_op_idx.unwrap_or(0);
@@ -550,52 +547,11 @@ fn when_promote_contour_local_keepout(world: &mut BddWorld) -> Result<(), StepEr
     }
 }
 
-fn when_detach_shared_keepout_to_contour(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let op_idx = world.cam_config_commands.contour_op_idx.unwrap_or(0);
-    let region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
-    let _ =
-        world.dispatch_cam_config_command(CamConfigCommandRequest::DetachSharedKeepOutToLocal {
-            setup_idx,
-            op_idx,
-            region_id,
-        })?;
-    Ok(())
-}
-
-fn when_submit_invalid_keepout_fault(
-    world: &mut BddWorld,
-    fault: KeepOutFault,
-) -> Result<(), StepError> {
-    let existing_region_id = require_state!(world.cam_config_commands.keepout_region_id.clone());
-    match world.dispatch_cam_config_command(CamConfigCommandRequest::SubmitInvalidKeepOutFault {
-        existing_region_id,
-        fault,
-    })? {
-        CamConfigCommandOutcome::KeepOutFaultRejected(obs) => {
-            world.record_observation("keepout_fault_error", obs.error_message.clone());
-            world.cam_config_commands.keepout_fault = Some(obs);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected keepout fault outcome: {other:?}"
-        ))),
-    }
-}
-
 // ── Verifiers (public for deterministic negative unit tests) ─────────────────────────────────────
 
-/// Verifies `project.avoid_regions.len() == expected_count`.
-pub fn verify_keepout_count(
-    project: &ProjectDocument,
-    expected_count: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        project.avoid_regions.len() == expected_count,
-        "project has {} shared keep-out region(s), expected {expected_count}",
-        project.avoid_regions.len()
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_keepout_count(project: &ProjectDocument, expected_count: usize) => project.avoid_regions.len() == expected_count, "project has {} shared keep-out region(s), expected {expected_count}",
+        project.avoid_regions.len();
 }
 
 /// Verifies `region_id` has radial clearance equal to `expected_mm`.
@@ -604,9 +560,10 @@ pub fn verify_keepout_radial_clearance(
     region_id: &str,
     expected_mm: f64,
 ) -> Result<(), StepError> {
-    let region = project
-        .avoid_region(region_id)
-        .ok_or_else(|| StepError::Assertion(format!("missing shared keep-out '{region_id}'")))?;
+    let region = require_step!(
+        project.avoid_region(region_id),
+        "missing shared keep-out '{region_id}'"
+    );
     let actual = require_step!(
         region.radial_clearance.as_ref().map(|p| p.value_mm),
         "keep-out '{region_id}' missing radial_clearance"
@@ -626,9 +583,10 @@ pub fn verify_keepout_axial_clearance(
     region_id: &str,
     expected_mm: f64,
 ) -> Result<(), StepError> {
-    let region = project
-        .avoid_region(region_id)
-        .ok_or_else(|| StepError::Assertion(format!("missing shared keep-out '{region_id}'")))?;
+    let region = require_step!(
+        project.avoid_region(region_id),
+        "missing shared keep-out '{region_id}'"
+    );
     let actual = require_step!(
         region.axial_clearance.as_ref().map(|p| p.value_mm),
         "keep-out '{region_id}' missing axial_clearance"
@@ -823,12 +781,7 @@ pub fn verify_keepout_fault_rejected(
     Ok(())
 }
 
-/// Verifies a rejected D3 keep-out request left `project.avoid_regions` unchanged.
-pub fn verify_keepout_list_unchanged(obs: &P55KeepOutFaultObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.before == obs.after,
-        "project shared keep-out list mutated after rejected {:?} request",
-        obs.fault
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_keepout_list_unchanged(obs: &P55KeepOutFaultObs) => obs.before == obs.after, "project shared keep-out list mutated after rejected {:?} request",
+        obs.fault;
 }

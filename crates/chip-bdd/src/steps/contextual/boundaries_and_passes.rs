@@ -32,18 +32,25 @@ use crate::{
             UndercutDeburrModifier, VCarveAndSetupRegionModifier,
         },
     },
-    template::StepArgs,
     world::BddWorld,
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.given_template(
         "a {mode:BoundaryMode} boundary with {modifier:BoundaryContainmentModifier}",
-        given_boundary_with_containment_modifier,
+        |world, args| {
+            let mode: BoundaryMode = args.param("mode")?;
+            let modifier: BoundaryContainmentModifier = args.param("modifier")?;
+            apply_boundary_containment_modifier(world, mode, modifier)
+        },
     );
     reg.given_template(
         "a {mode:BoundaryMode} boundary with {modifier:BoundaryRegionModifier}",
-        given_boundary_with_region_modifier,
+        |world, args| {
+            let mode: BoundaryMode = args.param("mode")?;
+            let modifier: BoundaryRegionModifier = args.param("modifier")?;
+            apply_boundary_region_modifier(world, mode, modifier)
+        },
     );
     reg.given_param(
         "the operation uses {modifier:Adaptive3DRoughingModifier}",
@@ -55,11 +62,33 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.given_param(
         "the operation uses {modifier:FinishingPassModifier}",
-        given_finishing_pass_modifier,
+        |world, modifier: FinishingPassModifier| match modifier {
+            FinishingPassModifier::WaterlineRampedWithStockAllowance
+            | FinishingPassModifier::PositiveGougeTolerance
+            | FinishingPassModifier::LifecyclePregeneratedExtra
+            | FinishingPassModifier::CornerAndConcaveArcPocket
+            | FinishingPassModifier::AggressiveLowPowerCut => {
+                super::passes_3d::apply_finishing_3d_pass_modifier(world, modifier)
+            }
+            FinishingPassModifier::PencilValleyCleanupFromReference
+            | FinishingPassModifier::ParallelCrossPassOneWayClimbSlope
+            | FinishingPassModifier::ScallopConstantCuspInsideOut => {
+                crate::steps::cam_3d::apply_extended_finishing_modifier(world, modifier)
+            }
+        },
     );
     reg.given_param(
         "the operation uses {modifier:PocketBoundaryModifier}",
-        given_pocket_boundary_modifier,
+        |world, modifier: PocketBoundaryModifier| match modifier {
+            PocketBoundaryModifier::ClosedOuterBoundary => {
+                apply_2d_pocket_outer_boundary(world, false)
+            }
+            PocketBoundaryModifier::OpenOuterBoundary => {
+                apply_2d_pocket_outer_boundary(world, true)
+            }
+            PocketBoundaryModifier::InsideOutIslandSliver => apply_inside_out_island_sliver(world),
+            other => super::passes_2d::apply_pocket_boundary_modifier(world, other),
+        },
     );
     reg.given_param(
         "the operation uses {modifier:PocketStrategyModifier}",
@@ -71,23 +100,83 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.given_param(
         "the operation uses {modifier:ContourAndAllowanceModifier}",
-        given_contour_and_allowance_modifier,
+        |world, modifier: ContourAndAllowanceModifier| match modifier {
+            ContourAndAllowanceModifier::RadialStockToLeave => apply_radial_stock_to_leave(world),
+            ContourAndAllowanceModifier::RestMachiningFromPrevious => {
+                apply_rest_machining_from_previous(world)
+            }
+            ContourAndAllowanceModifier::OpenChainTangentialExtension => {
+                apply_contour_open_chain(world, false)
+            }
+            ContourAndAllowanceModifier::ClipToStockBounds => apply_contour_open_chain(world, true),
+            other => super::passes_2d::apply_contour_modifier(world, other),
+        },
     );
     reg.given_param(
         "the operation uses {modifier:VCarveAndSetupRegionModifier}",
-        given_vcarve_and_setup_region_modifier,
+        |world, modifier: VCarveAndSetupRegionModifier| match modifier {
+            VCarveAndSetupRegionModifier::FixtureAvoidanceClearance
+            | VCarveAndSetupRegionModifier::TwoStageFlatClearing
+            | VCarveAndSetupRegionModifier::MaleInlayPlug => {
+                super::passes_2d::apply_vcarve_region_modifier(world, modifier)
+            }
+            VCarveAndSetupRegionModifier::SharedFacePocketRegion
+            | VCarveAndSetupRegionModifier::TwoZoneAcrossStockPockets
+            | VCarveAndSetupRegionModifier::CentralThroughCutPocket => {
+                super::passes_setups_post::apply_setups_post_pass_modifier(world, modifier)
+            }
+        },
     );
     reg.given_param(
         "the operation uses {modifier:DrillingThreadingModifier}",
-        given_drilling_threading_modifier,
+        |world, modifier: DrillingThreadingModifier| match modifier {
+            DrillingThreadingModifier::DeepPeckBreakthrough
+            | DrillingThreadingModifier::ChipBreakingBreakthrough
+            | DrillingThreadingModifier::InnerArcFeedAndChipClear
+            | DrillingThreadingModifier::CenterlineFeedCompensation => {
+                super::passes_2d::apply_drilling_threading_2d_modifier(world, modifier)
+            }
+            DrillingThreadingModifier::PilotHoleThroughPlate
+            | DrillingThreadingModifier::PreDrilledInternalThread
+            | DrillingThreadingModifier::ThreadMillFaultTarget => {
+                super::passes_reach::apply_drilling_threading_reach_modifier(world, modifier)
+            }
+            DrillingThreadingModifier::LeftHandMultiPassSpringMetricThread => {
+                crate::steps::cam_3d::apply_left_hand_metric_thread_modifier(world)
+            }
+        },
     );
     reg.given_param(
         "the operation uses {modifier:UndercutDeburrModifier}",
-        given_undercut_deburr_modifier,
+        |world, modifier: UndercutDeburrModifier| match modifier {
+            UndercutDeburrModifier::ShelfWallClearance
+            | UndercutDeburrModifier::OpenEndedUndercut
+            | UndercutDeburrModifier::UndersideBackChamfer => {
+                super::passes_3d::apply_undercut_deburr_3d_modifier(world, modifier)
+            }
+            UndercutDeburrModifier::AutoDetectSharpUpperEdges
+            | UndercutDeburrModifier::PositiveNeckClearance
+            | UndercutDeburrModifier::MissingPreslotUndercut => {
+                super::passes_reach::apply_undercut_deburr_reach_modifier(world, modifier)
+            }
+            UndercutDeburrModifier::MultiPassSpringDeburrExtensions
+            | UndercutDeburrModifier::CuspDrivenUndercutLeadoutClearance => {
+                crate::steps::cam_3d::apply_extended_undercut_deburr_modifier(world, modifier)
+            }
+        },
     );
     reg.given_param(
         "the operation uses {modifier:GrooveAndDovetailModifier}",
-        given_groove_and_dovetail_modifier,
+        |world, modifier: GrooveAndDovetailModifier| match modifier {
+            GrooveAndDovetailModifier::OverhangingRoofTslotUndercut => {
+                super::passes_rotary::apply_overhanging_roof_tslot_undercut(world)
+            }
+            GrooveAndDovetailModifier::KeywayEntryBoreCenter
+            | GrooveAndDovetailModifier::SideGrooveUndercut
+            | GrooveAndDovetailModifier::ExternalDovetailRail => {
+                crate::steps::cam_3d::apply_extended_groove_dovetail_modifier(world, modifier)
+            }
+        },
     );
     reg.given_param(
         "the operation uses {modifier:RotaryIndexedModifier}",
@@ -95,26 +184,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.given_param(
         "the operation uses {modifier:RotaryWrappedModifier}",
-        given_rotary_wrapped_modifier,
+        |world, modifier: RotaryWrappedModifier| match modifier {
+            RotaryWrappedModifier::WrappedCylindricalSketchPocket => {
+                crate::steps::cam_3d::apply_wrapped_cylindrical_sketch_modifier(world)
+            }
+            other => super::passes_rotary::apply_rotary_wrapped_modifier(world, other),
+        },
     );
-}
-
-fn given_boundary_with_containment_modifier(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let mode: BoundaryMode = args.param("mode")?;
-    let modifier: BoundaryContainmentModifier = args.param("modifier")?;
-    apply_boundary_containment_modifier(world, mode, modifier)
-}
-
-fn given_boundary_with_region_modifier(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let mode: BoundaryMode = args.param("mode")?;
-    let modifier: BoundaryRegionModifier = args.param("modifier")?;
-    apply_boundary_region_modifier(world, mode, modifier)
 }
 
 /// Applies a `(BoundaryMode, BoundaryContainmentModifier)` pair to the active operation in
@@ -600,145 +676,6 @@ fn apply_inset_boss_selected_region(world: &mut BddWorld) -> Result<(), StepErro
 }
 
 // ── 2.5D & 3D Operation Pass Modifiers ───────────────────────────────────────────────────────────
-
-fn given_finishing_pass_modifier(
-    world: &mut BddWorld,
-    modifier: FinishingPassModifier,
-) -> Result<(), StepError> {
-    match modifier {
-        FinishingPassModifier::WaterlineRampedWithStockAllowance
-        | FinishingPassModifier::PositiveGougeTolerance
-        | FinishingPassModifier::LifecyclePregeneratedExtra
-        | FinishingPassModifier::CornerAndConcaveArcPocket
-        | FinishingPassModifier::AggressiveLowPowerCut => {
-            super::passes_3d::apply_finishing_3d_pass_modifier(world, modifier)
-        }
-        FinishingPassModifier::PencilValleyCleanupFromReference
-        | FinishingPassModifier::ParallelCrossPassOneWayClimbSlope
-        | FinishingPassModifier::ScallopConstantCuspInsideOut => {
-            crate::steps::cam_3d::apply_extended_finishing_modifier(world, modifier)
-        }
-    }
-}
-
-fn given_pocket_boundary_modifier(
-    world: &mut BddWorld,
-    modifier: PocketBoundaryModifier,
-) -> Result<(), StepError> {
-    match modifier {
-        PocketBoundaryModifier::ClosedOuterBoundary => apply_2d_pocket_outer_boundary(world, false),
-        PocketBoundaryModifier::OpenOuterBoundary => apply_2d_pocket_outer_boundary(world, true),
-        PocketBoundaryModifier::InsideOutIslandSliver => apply_inside_out_island_sliver(world),
-        other => super::passes_2d::apply_pocket_boundary_modifier(world, other),
-    }
-}
-
-fn given_contour_and_allowance_modifier(
-    world: &mut BddWorld,
-    modifier: ContourAndAllowanceModifier,
-) -> Result<(), StepError> {
-    match modifier {
-        ContourAndAllowanceModifier::RadialStockToLeave => apply_radial_stock_to_leave(world),
-        ContourAndAllowanceModifier::RestMachiningFromPrevious => {
-            apply_rest_machining_from_previous(world)
-        }
-        ContourAndAllowanceModifier::OpenChainTangentialExtension => {
-            apply_contour_open_chain(world, false)
-        }
-        ContourAndAllowanceModifier::ClipToStockBounds => apply_contour_open_chain(world, true),
-        other => super::passes_2d::apply_contour_modifier(world, other),
-    }
-}
-
-fn given_vcarve_and_setup_region_modifier(
-    world: &mut BddWorld,
-    modifier: VCarveAndSetupRegionModifier,
-) -> Result<(), StepError> {
-    match modifier {
-        VCarveAndSetupRegionModifier::FixtureAvoidanceClearance
-        | VCarveAndSetupRegionModifier::TwoStageFlatClearing
-        | VCarveAndSetupRegionModifier::MaleInlayPlug => {
-            super::passes_2d::apply_vcarve_region_modifier(world, modifier)
-        }
-        VCarveAndSetupRegionModifier::SharedFacePocketRegion
-        | VCarveAndSetupRegionModifier::TwoZoneAcrossStockPockets
-        | VCarveAndSetupRegionModifier::CentralThroughCutPocket => {
-            super::passes_setups_post::apply_setups_post_pass_modifier(world, modifier)
-        }
-    }
-}
-
-fn given_drilling_threading_modifier(
-    world: &mut BddWorld,
-    modifier: DrillingThreadingModifier,
-) -> Result<(), StepError> {
-    match modifier {
-        DrillingThreadingModifier::DeepPeckBreakthrough
-        | DrillingThreadingModifier::ChipBreakingBreakthrough
-        | DrillingThreadingModifier::InnerArcFeedAndChipClear
-        | DrillingThreadingModifier::CenterlineFeedCompensation => {
-            super::passes_2d::apply_drilling_threading_2d_modifier(world, modifier)
-        }
-        DrillingThreadingModifier::PilotHoleThroughPlate
-        | DrillingThreadingModifier::PreDrilledInternalThread
-        | DrillingThreadingModifier::ThreadMillFaultTarget => {
-            super::passes_reach::apply_drilling_threading_reach_modifier(world, modifier)
-        }
-        DrillingThreadingModifier::LeftHandMultiPassSpringMetricThread => {
-            crate::steps::cam_3d::apply_left_hand_metric_thread_modifier(world)
-        }
-    }
-}
-
-fn given_undercut_deburr_modifier(
-    world: &mut BddWorld,
-    modifier: UndercutDeburrModifier,
-) -> Result<(), StepError> {
-    match modifier {
-        UndercutDeburrModifier::ShelfWallClearance
-        | UndercutDeburrModifier::OpenEndedUndercut
-        | UndercutDeburrModifier::UndersideBackChamfer => {
-            super::passes_3d::apply_undercut_deburr_3d_modifier(world, modifier)
-        }
-        UndercutDeburrModifier::AutoDetectSharpUpperEdges
-        | UndercutDeburrModifier::PositiveNeckClearance
-        | UndercutDeburrModifier::MissingPreslotUndercut => {
-            super::passes_reach::apply_undercut_deburr_reach_modifier(world, modifier)
-        }
-        UndercutDeburrModifier::MultiPassSpringDeburrExtensions
-        | UndercutDeburrModifier::CuspDrivenUndercutLeadoutClearance => {
-            crate::steps::cam_3d::apply_extended_undercut_deburr_modifier(world, modifier)
-        }
-    }
-}
-
-fn given_groove_and_dovetail_modifier(
-    world: &mut BddWorld,
-    modifier: GrooveAndDovetailModifier,
-) -> Result<(), StepError> {
-    match modifier {
-        GrooveAndDovetailModifier::OverhangingRoofTslotUndercut => {
-            super::passes_rotary::apply_overhanging_roof_tslot_undercut(world)
-        }
-        GrooveAndDovetailModifier::KeywayEntryBoreCenter
-        | GrooveAndDovetailModifier::SideGrooveUndercut
-        | GrooveAndDovetailModifier::ExternalDovetailRail => {
-            crate::steps::cam_3d::apply_extended_groove_dovetail_modifier(world, modifier)
-        }
-    }
-}
-
-fn given_rotary_wrapped_modifier(
-    world: &mut BddWorld,
-    modifier: RotaryWrappedModifier,
-) -> Result<(), StepError> {
-    match modifier {
-        RotaryWrappedModifier::WrappedCylindricalSketchPocket => {
-            crate::steps::cam_3d::apply_wrapped_cylindrical_sketch_modifier(world)
-        }
-        other => super::passes_rotary::apply_rotary_wrapped_modifier(world, other),
-    }
-}
 
 fn apply_2d_pocket_outer_boundary(world: &mut BddWorld, open_outer: bool) -> Result<(), StepError> {
     let (setup_idx, op_idx) = world.cursor.require_op_coords()?;

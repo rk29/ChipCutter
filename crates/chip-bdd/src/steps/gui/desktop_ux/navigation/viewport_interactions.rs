@@ -336,58 +336,30 @@ pub(super) fn when_pick_lay_flat_face_and_align_edge(
     Ok(())
 }
 
-/// Pure read-only verifier for interactive Lay Flat face alignment.
-pub fn verify_lay_flat_only(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.lay_flat_mode_entered,
-        "clicking 'Lay Flat on Face...' did not enter PickSetupLayFlat mode"
-    );
-    ensure_step!(
-        cap.lay_flat_face_aligned_dot >= 0.999,
-        "Lay Flat did not align picked face normal with +Z (dot={:.6})",
-        cap.lay_flat_face_aligned_dot
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_lay_flat_only(cap: &FaceEdgeOrientCapture) {
+        cap.lay_flat_mode_entered => "clicking 'Lay Flat on Face...' did not enter PickSetupLayFlat mode";
+        cap.lay_flat_face_aligned_dot >= 0.999 => "Lay Flat did not align picked face normal with +Z (dot={:.6})",
+        cap.lay_flat_face_aligned_dot;
+    }
+    pub fn verify_align_edge_axis(cap: &FaceEdgeOrientCapture) {
+        cap.align_edge_mode_entered => "clicking 'Align Edge -> +X...' did not enter PickSetupAlignEdge mode";
+        cap.align_edge_axis_dot >= 0.999 => "Align Edge did not align picked edge with target +X axis (|dot|={:.6})",
+        cap.align_edge_axis_dot;
+        cap.stock_align_edge_mode_entered && cap.stock_align_edge_rotated => "Stock Align Edge interactive pick did not enter mode or rotate stock: {cap:?}";
+    }
 }
 
-/// Pure read-only verifier for interactive Align Edge alignment.
-pub fn verify_align_edge_axis(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.align_edge_mode_entered,
-        "clicking 'Align Edge -> +X...' did not enter PickSetupAlignEdge mode"
-    );
-    ensure_step!(
-        cap.align_edge_axis_dot >= 0.999,
-        "Align Edge did not align picked edge with target +X axis (|dot|={:.6})",
-        cap.align_edge_axis_dot
-    );
-    ensure_step!(
-        cap.stock_align_edge_mode_entered && cap.stock_align_edge_rotated,
-        "Stock Align Edge interactive pick did not enter mode or rotate stock: {cap:?}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_align_edge_preserves_z(cap: &FaceEdgeOrientCapture) => cap.align_edge_preserved_z_dot >= 0.999, "Align Edge broke prior Lay Flat Z orientation (dot={:.6})",
+        cap.align_edge_preserved_z_dot;
 }
 
-pub fn verify_align_edge_preserves_z(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.align_edge_preserved_z_dot >= 0.999,
-        "Align Edge broke prior Lay Flat Z orientation (dot={:.6})",
-        cap.align_edge_preserved_z_dot
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_align_edge_only(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
-    verify_align_edge_axis(cap)?;
-    verify_align_edge_preserves_z(cap)
-}
-
-/// Pure read-only verifier for (interactive Lay Flat & Align Edge).
-#[cfg(test)]
-pub fn verify_face_edge_orient_capture(cap: &FaceEdgeOrientCapture) -> Result<(), StepError> {
-    verify_lay_flat_only(cap)?;
-    verify_align_edge_only(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_align_edge_only(cap: &FaceEdgeOrientCapture) => [verify_align_edge_axis, verify_align_edge_preserves_z];
+    #[cfg(test)]
+    pub fn verify_face_edge_orient_capture(cap: &FaceEdgeOrientCapture) => [verify_lay_flat_only, verify_align_edge_only];
 }
 
 pub(super) fn then_verify_lay_flat_only(world: &mut BddWorld) -> Result<(), StepError> {
@@ -593,13 +565,9 @@ pub fn verify_cylinder_keepout_placed_only(
     Ok(())
 }
 
-/// Pure read-only verifier for (interactive toe-clamp & cylinder keep-out placement).
-#[cfg(test)]
-pub fn verify_fixture_interactive_place_capture(
-    cap: &FixtureInteractivePlaceCapture,
-) -> Result<(), StepError> {
-    verify_toe_clamp_placed_only(cap)?;
-    verify_cylinder_keepout_placed_only(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_fixture_interactive_place_capture(cap: &FixtureInteractivePlaceCapture) => [verify_toe_clamp_placed_only, verify_cylinder_keepout_placed_only];
 }
 
 pub(super) fn then_verify_toe_clamp_only(world: &mut BddWorld) -> Result<(), StepError> {

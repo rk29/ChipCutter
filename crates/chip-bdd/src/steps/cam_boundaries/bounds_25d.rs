@@ -49,7 +49,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the clipped 2D contour cutting pass trims to the raw stock footprint without overtravel",
-        then_contour2d_clips_to_stock_bounds,
+        |world| {
+            let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
+            let lx = world.cursor.require_model_features()?.size_mm.x;
+            let rep = query_toolpath_inspection_ok(world, s_idx, o_idx, false)?;
+            let (obs_min, obs_max) = verify_report_cut_x_span_within(
+                &rep,
+                -1e-3,
+                lx + 1e-3,
+                "Contour2D clip_to_stock_bounds",
+            )?;
+            ensure_approx_eq!(
+                obs_max - obs_min,
+                lx,
+                1e-2,
+                "clip_to_stock_bounds expected span [0..{lx:.2}], got [{obs_min:.4}..{obs_max:.4}]"
+            );
+            Ok(())
+        },
     );
 }
 
@@ -327,21 +344,6 @@ fn then_contour2d_extends_tangentially(world: &mut BddWorld) -> Result<(), StepE
     ensure_step!(
         (obs_min - expected_min).abs() <= 1e-3 && (obs_max - expected_max).abs() <= 1e-3,
         "open-chain extension expected [{expected_min:.3}, {expected_max:.3}], got [{obs_min:.3}, {obs_max:.3}]"
-    );
-    Ok(())
-}
-
-fn then_contour2d_clips_to_stock_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
-    let lx = world.cursor.require_model_features()?.size_mm.x;
-    let rep = query_toolpath_inspection_ok(world, s_idx, o_idx, false)?;
-    let (obs_min, obs_max) =
-        verify_report_cut_x_span_within(&rep, -1e-3, lx + 1e-3, "Contour2D clip_to_stock_bounds")?;
-    ensure_approx_eq!(
-        obs_max - obs_min,
-        lx,
-        1e-2,
-        "clip_to_stock_bounds expected span [0..{lx:.2}], got [{obs_min:.4}..{obs_max:.4}]"
     );
     Ok(())
 }

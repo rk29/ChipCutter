@@ -320,16 +320,10 @@ fn given_rotary_pocket_intruding_chuck(
 
 // ── WrapCylinder > 360° overlap warning ──────────────────────────────────────────────────────────
 
-/// Verifies a wrapped-contour toolpath emitted a full-circumference (`360°`) overlap warning.
-/// Exposed publicly for negative unit testing.
-#[cfg(test)]
-pub fn verify_wrap_over_360_warning(tp: &GeneratedToolpath) -> Result<(), StepError> {
-    ensure_step!(
-        tp.warnings.iter().any(|w| w.contains("360°")),
-        "expected full-circumference (360°) overlap warning, got: {:?}",
-        tp.warnings
-    );
-    Ok(())
+define_capture_verifiers! {
+    #[cfg(test)]
+    pub fn verify_wrap_over_360_warning(tp: &GeneratedToolpath) => tp.warnings.iter().any(|w| w.contains("360°")), "expected full-circumference (360°) overlap warning, got: {:?}",
+        tp.warnings;
 }
 
 pub(crate) fn then_wrap_over_360_warns(world: &mut BddWorld) -> Result<(), StepError> {

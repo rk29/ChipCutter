@@ -31,67 +31,64 @@ Feature: Tool Library Cutter Geometry Profiles, Material Presets, and Project Br
   Scenario: Entering an unmatched Tool Library search query displays empty search results
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
-    When I enter an unmatched search query in the Tool Library dialog
+    When I perform Tool Library catalog action search-unmatched
     Then the Tool Library dialog stays within 1 px drift across 10 frames
-    And the Tool Library displays the No matching tools state
+    And the Tool Library confirms catalog action search-unmatched
 
   Scenario: Clearing an unmatched Tool Library search filter empties the search query
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
     And an unmatched search query is active in the Tool Library dialog
-    When I click Clear filter in the Tool Library dialog
-    Then the Tool Library search query is empty
+    When I perform Tool Library catalog action clear-search-filter
+    Then the Tool Library confirms catalog action clear-search-filter
 
   Scenario: Switching the active machine in the Tool Library dialog updates the machine scope
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
-    When I switch the active machine in the Tool Library dialog
-    Then the active machine changes to the selected profile
+    When I perform Tool Library catalog action switch-machine-scope
+    Then the Tool Library confirms catalog action switch-machine-scope
 
   Scenario: Cloning a built-in cutter to My Tools increments global tool count
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
-    When I clone a built-in cutter to My Tools in the Tool Library dialog
+    When I perform Tool Library catalog action clone-builtin
     Then the Tool Library dialog stays within 1 px drift across 10 frames
-    And the global tool count increases by 1 in the Tool Library
+    And the Tool Library confirms catalog action clone-builtin
 
   Scenario: Duplicating a custom cutter in the Tool Library dialog appends a copy
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
     And a built-in cutter has been cloned to My Tools in the Tool Library dialog
-    When I duplicate the selected custom cutter in the Tool Library dialog
-    Then the global tool count increases by 1 in the Tool Library
+    When I perform Tool Library catalog action duplicate-selected
+    Then the Tool Library confirms catalog action duplicate-selected
 
   Scenario: Adding, generating, and editing material presets updates the selected custom cutter
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
     And a built-in cutter has been cloned to My Tools in the Tool Library dialog
-    When I add, generate, and edit material presets in the Tool Library dialog
-    Then the selected cutter gains at least 2 material presets
-    And the active material preset has Mist coolant and Optimal Load enabled
+    When I perform Tool Library preset or guard action edit-material-presets
+    Then the Tool Library confirms preset or guard action edit-material-presets
 
   Scenario: Deleting a material preset from a custom cutter removes it
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
     And a custom cutter with generated material presets is selected in the Tool Library dialog
-    When I delete the active material preset in the Tool Library dialog
-    Then the selected cutter preset count decreases by 1
+    When I perform Tool Library preset or guard action delete-material-preset
+    Then the Tool Library confirms preset or guard action delete-material-preset
 
   Scenario: Canceling deletion of an in-use custom cutter keeps it in the global Tool Library
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
     And a cloned custom cutter is synced and referenced by the active operation
-    When I request Delete Tool and choose Cancel in the Tool Library dialog
-    Then the Tool Library displays the in-use cutter confirmation prompt
-    And the in-use custom cutter remains in the global tool library
+    When I perform Tool Library preset or guard action cancel-in-use-delete
+    Then the Tool Library confirms preset or guard action cancel-in-use-delete
 
   Scenario: Confirming deletion of an in-use custom cutter removes it globally while keeping the project copy
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
     And a cloned custom cutter is synced and referenced by the active operation
-    When I request Delete Tool and choose Confirm Delete Tool in the Tool Library dialog
-    Then the in-use custom cutter is absent from the global tool library
-    And the embedded project copy of the custom cutter is retained
+    When I perform Tool Library preset or guard action confirm-in-use-delete
+    Then the Tool Library confirms preset or guard action confirm-in-use-delete
 
   Scenario Outline: Invoking Project Browser context menu actions on the <category> node updates project state
     Given an open desktop workspace
@@ -111,36 +108,36 @@ Feature: Tool Library Cutter Geometry Profiles, Material Presets, and Project Br
   Scenario: Deleting a sketch entity via the Project Browser context menu removes it
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
-    When I delete HoleCircB via the Project Browser context menu
-    Then the active sketch entity count decreases by 1
+    When I invoke Project Browser item action delete-sketch-entity
+    Then Project Browser confirms item action delete-sketch-entity
 
   Scenario: Showing a hidden sketch via the Project Browser context menu makes it visible
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
     And LayoutSketchA is hidden via the Project Browser context menu
-    When I show LayoutSketchA via the Project Browser context menu
-    Then LayoutSketchA is currently visible
+    When I invoke Project Browser item action show-sketch
+    Then Project Browser confirms item action show-sketch
 
   Scenario: Deleting a duplicated sketch via the Project Browser context menu removes it
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
     And LayoutSketchA has been duplicated via the Project Browser context menu
-    When I delete the duplicated sketch via the Project Browser context menu
-    Then the project sketch count decreases by 1
+    When I invoke Project Browser item action delete-duplicated-sketch
+    Then Project Browser confirms item action delete-duplicated-sketch
 
   Scenario: Unsuppressing a suppressed keep-out via the Project Browser context menu re-enables it
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
     And ClampKeepOutA is suppressed via the Project Browser context menu
-    When I unsuppress ClampKeepOutA via the Project Browser context menu
-    Then ClampKeepOutA is currently unsuppressed
+    When I invoke Project Browser item action unsuppress-keepout
+    Then Project Browser confirms item action unsuppress-keepout
 
   Scenario: Deleting a duplicated keep-out via the Project Browser context menu removes it
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
     And ClampKeepOutA has been duplicated via the Project Browser context menu
-    When I delete the duplicated keep-out via the Project Browser context menu
-    Then the project keep-out count decreases by 1
+    When I invoke Project Browser item action delete-duplicated-keepout
+    Then Project Browser confirms item action delete-duplicated-keepout
 
   Scenario Outline: Invoking Project Browser context menu actions on the <category> hierarchy updates setups, operations, and fixtures
     Given an open desktop workspace
@@ -158,36 +155,36 @@ Feature: Tool Library Cutter Geometry Profiles, Material Presets, and Project Br
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
     And SetupAlpha has been duplicated via the Project Browser context menu
-    When I delete the duplicated setup via the Project Browser context menu
-    Then the project setup count decreases by 1
+    When I invoke Project Browser setup action delete-duplicated-setup
+    Then Project Browser confirms setup action delete-duplicated-setup
 
   Scenario: Showing and unsuppressing an operation via the Project Browser context menu re-enables it
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
     And FaceOpAlpha is hidden and suppressed via the Project Browser context menu
-    When I show path and unsuppress FaceOpAlpha via the Project Browser context menu
-    Then FaceOpAlpha is currently unsuppressed
+    When I invoke Project Browser setup action show-unsuppress-operation
+    Then Project Browser confirms setup action show-unsuppress-operation
 
   Scenario: Deleting a duplicated operation via the Project Browser context menu removes it
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
     And FaceOpAlpha has been duplicated via the Project Browser context menu
-    When I delete the duplicated operation via the Project Browser context menu
-    Then the active setup operation count decreases by 1
+    When I invoke Project Browser setup action delete-duplicated-operation
+    Then Project Browser confirms setup action delete-duplicated-operation
 
   Scenario: Unsuppressing a fixture via the Project Browser context menu re-enables it
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
     And ToeClampAlpha is suppressed via the Project Browser context menu
-    When I unsuppress ToeClampAlpha via the Project Browser context menu
-    Then ToeClampAlpha is currently enabled
+    When I invoke Project Browser setup action unsuppress-fixture
+    Then Project Browser confirms setup action unsuppress-fixture
 
   Scenario: Deleting a duplicated fixture via the Project Browser context menu removes it
     Given an open desktop workspace
     And the workspace contains a full project hierarchy with models, sketches, keep-out regions, setups, fixtures, operations, and tools
     And ToeClampAlpha has been duplicated via the Project Browser context menu
-    When I delete the duplicated fixture via the Project Browser context menu
-    Then the active setup fixture count decreases by 1
+    When I invoke Project Browser setup action delete-duplicated-fixture
+    Then Project Browser confirms setup action delete-duplicated-fixture
 
   Scenario: Undoing a Project Browser fixture deletion restores the deleted fixture
     Given an open desktop workspace

@@ -69,15 +69,22 @@ pub fn register(reg: &mut StepRegistry) {
     // ── rotary_fixtures_and_plate_clamps.feature ──
     reg.given(
         "a target machine of class 4-axis-rotary with an encroaching rotary pass",
-        given_rotary_module_fixture_encroaching_project,
+        |world| setup_rotary_module_fixture_project_mode(world, true),
     );
     reg.then(
         "the rotary module fixture defaults to a four-jaw chuck",
-        then_rotary_fixture_defaults_to_four_jaw_chuck,
+        |world| {
+            let out = build_rotary_fixture_outcome(world)?;
+            verify_rotary_fixture_default_four_jaw(&out)
+        },
     );
     reg.then(
         "the rotary module fixture resolves headstock, chuck, and tailstock keep-out geometry",
-        then_rotary_fixture_resolves_keepout_geometry,
+        |world| {
+            let req = require_state!(world.orientation_workholding.rotary_req.as_ref());
+            let out = build_rotary_fixture_outcome(world)?;
+            verify_rotary_fixture_keepout_geometry(req, &out)
+        },
     );
 
     reg.when(
@@ -100,7 +107,10 @@ pub fn register(reg: &mut StepRegistry) {
     // ── per_setup_orientation_and_stock_placement.feature ──
     reg.given(
         "independent model poses are applied to Setup 1 and Setup 2",
-        given_independent_model_poses_applied,
+        |world| {
+            when_orient_part_in_setup1_axis_angle(world)?;
+            when_orient_part_in_setup2_euler(world)
+        },
     );
     reg.when_template(
         "I position the part in Setup {setup:usize} using {rotation:PoseRotationMode} orientation with linear placement",
@@ -149,10 +159,6 @@ pub fn register(reg: &mut StepRegistry) {
 
 pub(crate) fn setup_rotary_module_fixture_project(world: &mut BddWorld) -> Result<(), StepError> {
     setup_rotary_module_fixture_project_mode(world, false)
-}
-
-fn given_rotary_module_fixture_encroaching_project(world: &mut BddWorld) -> Result<(), StepError> {
-    setup_rotary_module_fixture_project_mode(world, true)
 }
 
 fn setup_rotary_module_fixture_project_mode(
@@ -277,64 +283,33 @@ pub(crate) fn when_add_rotary_module_fixture_to_setup(
     Ok(())
 }
 
-pub fn verify_rotary_fixture_default_four_jaw(out: &RotaryFixtureOutcome) -> Result<(), StepError> {
-    ensure_step!(
-        out.default_chuck_is_four_jaw,
-        "Carvera Air and Makera Z1 rotary presets must default to 4-jaw chuck"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_rotary_fixture_default_four_jaw(out: &RotaryFixtureOutcome) => out.default_chuck_is_four_jaw, "Carvera Air and Makera Z1 rotary presets must default to 4-jaw chuck";
 }
 
-pub fn verify_rotary_fixture_keepout_geometry(
-    req: &RotaryFixtureRequest,
-    out: &RotaryFixtureOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.applied_chuck_kind == req.chuck_kind,
-        "applied chuck kind {:?} != requested {:?}",
+define_multi_verifiers! {
+    pub fn verify_rotary_fixture_keepout_geometry(req: &RotaryFixtureRequest, out: &RotaryFixtureOutcome) {
+        out.applied_chuck_kind == req.chuck_kind => "applied chuck kind {:?} != requested {:?}",
         out.applied_chuck_kind,
-        req.chuck_kind
-    );
-    ensure_step!(
-        out.applied_jaw_orientation == req.jaw_orientation,
-        "applied jaw orientation {:?} != requested {:?}",
+        req.chuck_kind;
+        out.applied_jaw_orientation == req.jaw_orientation => "applied jaw orientation {:?} != requested {:?}",
         out.applied_jaw_orientation,
-        req.jaw_orientation
-    );
-    ensure_step!(
-        out.has_tailstock == req.include_tailstock,
-        "tailstock flag {} != requested {}",
+        req.jaw_orientation;
+        out.has_tailstock == req.include_tailstock => "tailstock flag {} != requested {}",
         out.has_tailstock,
-        req.include_tailstock
-    );
-    ensure_step!(
-        out.resolved_triangle_count >= 24,
-        "expected substantial rotary module mesh triangles, got {}",
-        out.resolved_triangle_count
-    );
-    ensure_step!(
-        out.resolved_span_u_mm > req.stock_length_mm + 40.0,
-        "rotary module assembly U span ({:.2} mm) must extend past both chuck and tailstock ends of {:.2} mm stock",
+        req.include_tailstock;
+        out.resolved_triangle_count >= 24 => "expected substantial rotary module mesh triangles, got {}",
+        out.resolved_triangle_count;
+        out.resolved_span_u_mm > req.stock_length_mm + 40.0 => "rotary module assembly U span ({:.2} mm) must extend past both chuck and tailstock ends of {:.2} mm stock",
         out.resolved_span_u_mm,
-        req.stock_length_mm
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub(crate) fn verify_rotary_fixture_collisions(
-    out: &RotaryFixtureOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.encroaching_fixture_collisions != 0,
-        "expected encroaching pass into rotary chuck/headstock to trigger >= 1 FixtureCollision"
-    );
-    ensure_step!(
-        out.safe_fixture_collisions == 0,
-        "expected safe-clearance rotary pass to have 0 FixtureCollisions, got {}",
-        out.safe_fixture_collisions
-    );
-    Ok(())
+        req.stock_length_mm;
+    }
+    #[cfg(test)]
+    pub(crate) fn verify_rotary_fixture_collisions(out: &RotaryFixtureOutcome) {
+        out.encroaching_fixture_collisions != 0 => "expected encroaching pass into rotary chuck/headstock to trigger >= 1 FixtureCollision";
+        out.safe_fixture_collisions == 0 => "expected safe-clearance rotary pass to have 0 FixtureCollisions, got {}",
+        out.safe_fixture_collisions;
+    }
 }
 
 fn build_rotary_fixture_outcome(world: &BddWorld) -> Result<RotaryFixtureOutcome, StepError> {
@@ -355,17 +330,6 @@ fn build_rotary_fixture_outcome(world: &BddWorld) -> Result<RotaryFixtureOutcome
         #[cfg(test)]
         safe_fixture_collisions: 0,
     })
-}
-
-fn then_rotary_fixture_defaults_to_four_jaw_chuck(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = build_rotary_fixture_outcome(world)?;
-    verify_rotary_fixture_default_four_jaw(&out)
-}
-
-fn then_rotary_fixture_resolves_keepout_geometry(world: &mut BddWorld) -> Result<(), StepError> {
-    let req = require_state!(world.orientation_workholding.rotary_req.as_ref());
-    let out = build_rotary_fixture_outcome(world)?;
-    verify_rotary_fixture_keepout_geometry(req, &out)
 }
 
 // ── SMW 20mm Staggered + Makera Z1 Alias + Opposing Clamps ───────────────────────────────────────
@@ -462,27 +426,17 @@ pub(crate) fn when_run_modular_plate_flip_wizard_two_clamps(
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn verify_opposing_clamps_and_clean_sim(
-    out: &SmwAliasClampsOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.clamp_count == 2,
-        "expected exactly 2 balanced clamps, got {}",
-        out.clamp_count
-    );
-    ensure_step!(
-        out.clamp_inward_dot < -0.5,
-        "2 clamps must oppose each other (inward unit dot < -0.5), got {:.3}",
-        out.clamp_inward_dot
-    );
-    ensure_step!(
-        out.sim_fixture_collisions == 0 && out.sim_rapid_crashes == 0,
-        "expected 0 fixture collisions and 0 rapid crashes, got fixtures={} rapids={}",
+define_multi_verifiers! {
+    #[cfg(test)]
+    pub(crate) fn verify_opposing_clamps_and_clean_sim(out: &SmwAliasClampsOutcome) {
+        out.clamp_count == 2 => "expected exactly 2 balanced clamps, got {}",
+        out.clamp_count;
+        out.clamp_inward_dot < -0.5 => "2 clamps must oppose each other (inward unit dot < -0.5), got {:.3}",
+        out.clamp_inward_dot;
+        out.sim_fixture_collisions == 0 && out.sim_rapid_crashes == 0 => "expected 0 fixture collisions and 0 rapid crashes, got fixtures={} rapids={}",
         out.sim_fixture_collisions,
-        out.sim_rapid_crashes
-    );
-    Ok(())
+        out.sim_rapid_crashes;
+    }
 }
 
 fn then_smw_defaults_to_staggered_combined(world: &mut BddWorld) -> Result<(), StepError> {
@@ -591,11 +545,6 @@ pub(crate) fn setup_two_setup_shared_model_carryover(
     world.cursor.pending_undo_target = Some(crate::context::UndoTarget::Setup2ModelPose);
     world.cam_2d.expected_undo_check = Some(then_undo_restores_setup2_pose);
     Ok(())
-}
-
-fn given_independent_model_poses_applied(world: &mut BddWorld) -> Result<(), StepError> {
-    when_orient_part_in_setup1_axis_angle(world)?;
-    when_orient_part_in_setup2_euler(world)
 }
 
 fn when_orient_part_in_setup_pose(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {

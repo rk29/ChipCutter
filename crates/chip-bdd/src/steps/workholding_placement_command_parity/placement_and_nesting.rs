@@ -37,11 +37,14 @@ pub fn register(reg: &mut StepRegistry) {
     // Given
     reg.given(
         "a multi-part project with 2 prismatic-block 3D models",
-        given_multipart_2_blocks,
+        |world| build_two_block_project(world, 0.0),
     );
     reg.given(
         "a multi-part project with 2 prismatic-block 3D models at staggered Y offsets",
-        given_multipart_2_blocks_staggered_y,
+        |world| {
+            let stagger = world.rng.f64_step("p56_stagger_y_mm", 12.0, 28.0, 2.0);
+            build_two_block_project(world, stagger)
+        },
     );
     reg.given(
         "the setup parts have been nested onto a sheet",
@@ -53,7 +56,20 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "a 4-quadrant XY mirror pattern has been applied to the active setup",
-        given_mirror_xy_pattern_applied,
+        |world| {
+            world.prefix_cache_eligible = false;
+            let setup_idx = world.active_setup_idx;
+            let model_id = primary_part_model_id(world)?;
+            let _ = world.dispatch_workholding_placement_command(
+                WorkholdingPlacementCommandRequest::ApplyMirrorXyPattern {
+                    setup_idx,
+                    model_id,
+                    mirror_gap_mm: 6.0,
+                },
+            )?;
+            world.workholding_placement_commands.has_pending_undo = true;
+            Ok(())
+        },
     );
 
     // When
@@ -63,23 +79,74 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_template(
         "I update the upstream setup model pose translation by {pose_x:VarNum} mm in X and {pose_y:VarNum} mm in Y",
-        when_update_upstream_model_pose,
+        |world, args| {
+let pose_x = args.var_num("pose_x")?;
+    let pose_y = args.var_num("pose_y")?;
+    let _ = world.dispatch_workholding_placement_command(
+        WorkholdingPlacementCommandRequest::SetSetupModelPoseTranslation {
+            setup_idx: 0,
+            pose_x_mm: pose_x,
+            pose_y_mm: pose_y,
+        },
+    )?;
+    world.record_observation("model_pose", format!("({pose_x:.3}, {pose_y:.3})"));
+    Ok(())
+},
     );
     reg.when_template(
         "I arrange the setup parts in a grid with {part_gap:VarNum} mm inter-part spacing",
-        when_arrange_parts_grid,
+        |world, args| {
+            let gap = args.var_num("part_gap")?;
+            let (pw, _ph) = part_xy_size_mm(world);
+            let max_row_width_mm = pw * 3.0 + gap * 3.0 + 20.0;
+            let setup_idx = world.active_setup_idx;
+            let _ = world.dispatch_workholding_placement_command(
+                WorkholdingPlacementCommandRequest::ArrangePartsInGrid {
+                    setup_idx,
+                    gap_mm: gap,
+                    max_row_width_mm,
+                },
+            )?;
+            world.record_observation("arranged_gap_mm", format!("{gap:.3}"));
+            Ok(())
+        },
     );
     reg.when(
         "I align the setup parts to their shared minimum Y edge",
-        when_align_parts_min_y,
+        |world| {
+            let setup_idx = world.active_setup_idx;
+            let _ = world.dispatch_workholding_placement_command(
+                WorkholdingPlacementCommandRequest::AlignPartsMinY { setup_idx },
+            )?;
+            Ok(())
+        },
     );
     reg.when_template(
         "I apply a 4-quadrant XY mirror pattern with {mirror_gap:VarNum} mm mirror spacing",
-        when_apply_mirror_xy_pattern,
+        |world, args| {
+            let gap = args.var_num("mirror_gap")?;
+            let setup_idx = world.active_setup_idx;
+            let model_id = primary_part_model_id(world)?;
+            let _ = world.dispatch_workholding_placement_command(
+                WorkholdingPlacementCommandRequest::ApplyMirrorXyPattern {
+                    setup_idx,
+                    model_id,
+                    mirror_gap_mm: gap,
+                },
+            )?;
+            world.record_observation("mirror_xy_gap_mm", format!("{gap:.3}"));
+            Ok(())
+        },
     );
     reg.when(
         "I clear all part patterns and sheet nesting metadata from the active setup",
-        when_clear_patterns_and_sheet_nest,
+        |world| {
+            let setup_idx = world.active_setup_idx;
+            let _ = world.dispatch_workholding_placement_command(
+                WorkholdingPlacementCommandRequest::ClearPatternsAndSheetNest { setup_idx },
+            )?;
+            Ok(())
+        },
     );
     reg.when_template(
         "I nest {copy_count:VarInt} copies of the part onto the sheet with {nest_gap:VarNum} mm inter-part spacing",
@@ -93,35 +160,74 @@ pub fn register(reg: &mut StepRegistry) {
     // Then
     reg.then_template(
         "the upstream part placement has X mirroring enabled with {shift_x:VarNum} mm X shift and {shift_y:VarNum} mm Y shift",
-        then_upstream_part_mirrored_shift,
+        |world, args| {
+let shift_x = args.var_num("shift_x")?;
+    let shift_y = args.var_num("shift_y")?;
+    let project = world.require_project()?;
+    verify_part_mirrored_shift(project, 0, shift_x, shift_y)
+},
     );
     reg.then(
         "the mirrored part bounds reflect the mirrored placement",
-        then_mirrored_part_bounds_match,
+        |world| {
+            let project = world.require_project()?;
+            let part_cads = load_world_part_cads(world)?;
+            verify_mirrored_part_bounds(
+                project,
+                0,
+                &part_cads,
+                world.workholding_placement_commands.mirrored_aabb_min_mm,
+                world.workholding_placement_commands.mirrored_aabb_max_mm,
+            )
+        },
     );
     reg.then_template(
         "the upstream setup model pose translation equals {pose_x:VarNum} mm in X and {pose_y:VarNum} mm in Y",
-        then_upstream_model_pose_equals,
+        |world, args| {
+let pose_x = args.var_num("pose_x")?;
+    let pose_y = args.var_num("pose_y")?;
+    let project = world.require_project()?;
+    verify_setup_model_pose_xy(project, 0, pose_x, pose_y)
+},
     );
     reg.then_template(
         "the arranged parts have non-overlapping footprints separated by at least {part_gap:VarNum} mm",
-        then_arranged_parts_non_overlapping_gap,
+        |world, args| {
+let min_gap = args.var_num("part_gap")?;
+    let project = world.require_project()?;
+    let part_cads = load_world_part_cads(world)?;
+    verify_arranged_parts_gap(project, world.active_setup_idx, &part_cads, min_gap)
+},
     );
     reg.then(
         "every included part shares the same minimum Y boundary coordinate",
-        then_all_parts_share_min_y,
+        |world| {
+            let project = world.require_project()?;
+            let part_cads = load_world_part_cads(world)?;
+            verify_parts_share_min_y(project, world.active_setup_idx, &part_cads)
+        },
     );
     reg.then(
         "the active setup contains 4 part placement instances with mirrored orientations",
-        then_4_mirrored_quadrant_instances,
+        |world| {
+            let project = world.require_project()?;
+            verify_4_mirrored_quadrant_instances(project, world.active_setup_idx)
+        },
     );
     reg.then_template(
         "the active setup contains {count:usize} part pattern(s)",
-        then_active_setup_pattern_count,
+        |world, args| {
+            let expected = args.usize("count")?;
+            let project = world.require_project()?;
+            verify_setup_pattern_count(project, world.active_setup_idx, expected)
+        },
     );
     reg.then(
         "the active setup has no recorded sheet nesting summary",
-        then_no_sheet_nesting_summary,
+        |world| {
+            let project = world.require_project()?;
+            verify_sheet_nest_summary_presence(project, world.active_setup_idx, false)
+        },
     );
     reg.then_template(
         "the active setup contains {copy_count:VarInt} nested part placements inside the sheet boundary",
@@ -129,19 +235,30 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the active setup records a sheet nesting summary",
-        then_has_sheet_nesting_summary,
+        |world| {
+            let project = world.require_project()?;
+            verify_sheet_nest_summary_presence(project, world.active_setup_idx, true)
+        },
     );
     reg.then_param(
         "the part placement request is rejected with a {fault:PlacementFault} error",
-        then_placement_fault_rejected,
-    );
-    reg.then(
-        "the active setup part placements remain unchanged",
-        then_active_setup_placements_unchanged,
+        |world, expected: PlacementFault| {
+            let obs = require_state!(
+                world
+                    .workholding_placement_commands
+                    .last_placement_fault
+                    .as_ref()
+            );
+            verify_placement_fault_rejected(obs, expected)
+        },
     );
     reg.then_template(
         "the active setup contains {count:usize} part placement instance(s)",
-        then_active_setup_placement_count,
+        |world, args| {
+            let expected = args.usize("count")?;
+            let project = world.require_project()?;
+            verify_setup_placement_count(project, world.active_setup_idx, expected)
+        },
     );
 }
 
@@ -156,8 +273,10 @@ fn build_two_block_project(world: &mut BddWorld, stagger_y_mm: f64) -> Result<()
     let step_b = build_parametric_plate_step("part_b.step", [lx, ly, lz], 0.0, &[], &[], false)?;
     let bytes_a = step_a.into_bytes();
     let bytes_b = step_b.into_bytes();
-    let doc_a = chip_cad::load_model_bytes_cad_doc("part_a.step", &bytes_a, None)
-        .map_err(|e| StepError::Execution(format!("load part_a.step: {e}")))?;
+    let doc_a = require_exec_ok!(
+        chip_cad::load_model_bytes_cad_doc("part_a.step", &bytes_a, None),
+        "load part_a.step"
+    );
     let sha_a = compute_sha256_hex(&bytes_a);
     let sha_b = compute_sha256_hex(&bytes_b);
 
@@ -180,15 +299,6 @@ fn build_two_block_project(world: &mut BddWorld, stagger_y_mm: f64) -> Result<()
         .workholding_placement_commands
         .expected_part_size_xy_mm = Some([lx, ly]);
     Ok(())
-}
-
-fn given_multipart_2_blocks(world: &mut BddWorld) -> Result<(), StepError> {
-    build_two_block_project(world, 0.0)
-}
-
-fn given_multipart_2_blocks_staggered_y(world: &mut BddWorld) -> Result<(), StepError> {
-    let stagger = world.rng.f64_step("p56_stagger_y_mm", 12.0, 28.0, 2.0);
-    build_two_block_project(world, stagger)
 }
 
 fn given_setup_parts_nested_onto_sheet(world: &mut BddWorld) -> Result<(), StepError> {
@@ -255,21 +365,6 @@ fn given_sheet_stock_for_nested_copies(
     world.workholding_placement_commands.sheet_width_mm = Some(sheet_w);
     world.workholding_placement_commands.sheet_height_mm = Some(sheet_h);
     world.record_observation("sheet_size_mm", format!("{sheet_w:.1}x{sheet_h:.1}"));
-    Ok(())
-}
-
-fn given_mirror_xy_pattern_applied(world: &mut BddWorld) -> Result<(), StepError> {
-    world.prefix_cache_eligible = false;
-    let setup_idx = world.active_setup_idx;
-    let model_id = primary_part_model_id(world)?;
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::ApplyMirrorXyPattern {
-            setup_idx,
-            model_id,
-            mirror_gap_mm: 6.0,
-        },
-    )?;
-    world.workholding_placement_commands.has_pending_undo = true;
     Ok(())
 }
 
@@ -346,67 +441,6 @@ fn when_set_upstream_part_mirrored(world: &mut BddWorld, args: &StepArgs) -> Res
     }
 }
 
-fn when_update_upstream_model_pose(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let pose_x = args.var_num("pose_x")?;
-    let pose_y = args.var_num("pose_y")?;
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::SetSetupModelPoseTranslation {
-            setup_idx: 0,
-            pose_x_mm: pose_x,
-            pose_y_mm: pose_y,
-        },
-    )?;
-    world.record_observation("model_pose", format!("({pose_x:.3}, {pose_y:.3})"));
-    Ok(())
-}
-
-fn when_arrange_parts_grid(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let gap = args.var_num("part_gap")?;
-    let (pw, _ph) = part_xy_size_mm(world);
-    let max_row_width_mm = pw * 3.0 + gap * 3.0 + 20.0;
-    let setup_idx = world.active_setup_idx;
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::ArrangePartsInGrid {
-            setup_idx,
-            gap_mm: gap,
-            max_row_width_mm,
-        },
-    )?;
-    world.record_observation("arranged_gap_mm", format!("{gap:.3}"));
-    Ok(())
-}
-
-fn when_align_parts_min_y(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::AlignPartsMinY { setup_idx },
-    )?;
-    Ok(())
-}
-
-fn when_apply_mirror_xy_pattern(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let gap = args.var_num("mirror_gap")?;
-    let setup_idx = world.active_setup_idx;
-    let model_id = primary_part_model_id(world)?;
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::ApplyMirrorXyPattern {
-            setup_idx,
-            model_id,
-            mirror_gap_mm: gap,
-        },
-    )?;
-    world.record_observation("mirror_xy_gap_mm", format!("{gap:.3}"));
-    Ok(())
-}
-
-fn when_clear_patterns_and_sheet_nest(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::ClearPatternsAndSheetNest { setup_idx },
-    )?;
-    Ok(())
-}
-
 fn when_nest_copies_onto_sheet(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let copy_count = args.var_int("copy_count")? as u32;
     let nest_gap = args.var_num("nest_gap")?;
@@ -469,67 +503,6 @@ fn when_submit_invalid_placement_fault(
 
 // ── Then ─────────────────────────────────────────────────────────────────────────────────────────
 
-fn then_upstream_part_mirrored_shift(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let shift_x = args.var_num("shift_x")?;
-    let shift_y = args.var_num("shift_y")?;
-    let project = world.require_project()?;
-    verify_part_mirrored_shift(project, 0, shift_x, shift_y)
-}
-
-fn then_mirrored_part_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let part_cads = load_world_part_cads(world)?;
-    verify_mirrored_part_bounds(
-        project,
-        0,
-        &part_cads,
-        world.workholding_placement_commands.mirrored_aabb_min_mm,
-        world.workholding_placement_commands.mirrored_aabb_max_mm,
-    )
-}
-
-fn then_upstream_model_pose_equals(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let pose_x = args.var_num("pose_x")?;
-    let pose_y = args.var_num("pose_y")?;
-    let project = world.require_project()?;
-    verify_setup_model_pose_xy(project, 0, pose_x, pose_y)
-}
-
-fn then_arranged_parts_non_overlapping_gap(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let min_gap = args.var_num("part_gap")?;
-    let project = world.require_project()?;
-    let part_cads = load_world_part_cads(world)?;
-    verify_arranged_parts_gap(project, world.active_setup_idx, &part_cads, min_gap)
-}
-
-fn then_all_parts_share_min_y(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let part_cads = load_world_part_cads(world)?;
-    verify_parts_share_min_y(project, world.active_setup_idx, &part_cads)
-}
-
-fn then_4_mirrored_quadrant_instances(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_4_mirrored_quadrant_instances(project, world.active_setup_idx)
-}
-
-fn then_active_setup_pattern_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let expected = args.usize("count")?;
-    let project = world.require_project()?;
-    verify_setup_pattern_count(project, world.active_setup_idx, expected)
-}
-
-fn then_no_sheet_nesting_summary(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_sheet_nest_summary_presence(project, world.active_setup_idx, false)
-}
-
 fn then_nested_placements_inside_sheet(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -553,43 +526,6 @@ fn then_nested_placements_inside_sheet(
         sheet_w,
         sheet_h,
     )
-}
-
-fn then_has_sheet_nesting_summary(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_sheet_nest_summary_presence(project, world.active_setup_idx, true)
-}
-
-fn then_placement_fault_rejected(
-    world: &mut BddWorld,
-    expected: PlacementFault,
-) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .workholding_placement_commands
-            .last_placement_fault
-            .as_ref()
-    );
-    verify_placement_fault_rejected(obs, expected)
-}
-
-fn then_active_setup_placements_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .workholding_placement_commands
-            .last_placement_fault
-            .as_ref()
-    );
-    verify_placements_unchanged(obs)
-}
-
-fn then_active_setup_placement_count(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected = args.usize("count")?;
-    let project = world.require_project()?;
-    verify_setup_placement_count(project, world.active_setup_idx, expected)
 }
 
 // ── Public Falsifiable Verifiers (tested by `p56_negative_tests.rs`) ─────────────────────────────
@@ -877,14 +813,10 @@ pub fn verify_placement_fault_rejected(
     Ok(())
 }
 
-pub fn verify_placements_unchanged(obs: &P56PlacementFaultObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.before == obs.after,
-        "rejected placement request mutated part placements (before {} != after {})",
+define_capture_verifiers! {
+    pub fn verify_placements_unchanged(obs: &P56PlacementFaultObs) => obs.before == obs.after, "rejected placement request mutated part placements (before {} != after {})",
         obs.before.len(),
-        obs.after.len()
-    );
-    Ok(())
+        obs.after.len();
 }
 
 pub fn verify_setup_placement_count(

@@ -73,7 +73,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     // Carvera 3-axis & 4-axis explicit rotary unwind setup + assertions (M9)
     reg.given_param(
         "the setup uses the {dialect:PostDialect} post-processor profile",
-        given_setup_uses_post_profile,
+        |world, dialect: PostDialect| {
+            let mut setup = active_setup_mut(world)?;
+            setup.post_profile = dialect.profile_id().to_string();
+            Ok(())
+        },
     );
     reg.given_template(
         "the setup uses the {dialect:PostDialect} post-processor profile with {mode:RotaryUnwindChoice} rotary unwind",
@@ -85,7 +89,14 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_param(
         "posted {dialect:PostDialect} G-code emits valid 3-axis program headers and safe machine home retracts",
-        then_posted_carvera_3axis_headers_and_retracts,
+        |world, dialect: PostDialect| {
+if dialect != PostDialect::Carvera {
+        return Err(StepError::InvalidParameter(format!(
+            "expected PostDialect::Carvera, got {dialect:?}"
+        )));
+    }
+    verify_carvera_3axis_gcode(&world.posted_files)
+},
     );
     reg.then_template(
         "posted {dialect:PostDialect} G-code satisfies {mode:RotaryUnwindChoice} rotary unwind rules",
@@ -115,28 +126,27 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "posted G-code emits G41 and G42 cutter compensation with G40 cancel",
-        then_posted_gcode_emits_cutter_comp,
+        |world| verify_post_emits_cutter_comp(&world.post_state.extended.controls_posted_files),
     );
     reg.then(
         "posted G-code emits G18 and G19 vertical-plane arcs",
-        then_posted_gcode_emits_vertical_arcs,
+        |world| verify_post_emits_vertical_arcs(&world.post_state.extended.controls_posted_files),
     );
     reg.then(
         "posted G-code emits M8 flood, M7 mist, and M9 coolant-off",
-        then_posted_gcode_emits_coolant,
+        |world| verify_post_emits_coolant(&world.post_state.extended.controls_posted_files),
     );
     reg.then(
         "posted G-code emits G81, G82 dwell, G73 chip-break, and G80 cancel",
-        then_posted_gcode_emits_canned_cycles,
+        |world| verify_post_emits_canned_cycles(&world.post_state.extended.controls_posted_files),
     );
     reg.then(
         "posted G-code emits sequential N10 and N20 line numbers",
-        then_posted_gcode_emits_line_numbers,
+        |world| verify_post_emits_line_numbers(&world.post_state.extended.controls_posted_files),
     );
-    reg.then(
-        "posted G-code emits G64 path blending tolerance",
-        then_posted_gcode_emits_path_blending,
-    );
+    reg.then("posted G-code emits G64 path blending tolerance", |world| {
+        verify_post_emits_path_blending(&world.post_state.extended.controls_posted_files)
+    });
 
     // Profile export/import portability + machine limit validation (L3)
     reg.given_param(
@@ -158,15 +168,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
 }
 
 // ── Carvera 3-Axis & Carvera 4-Axis Explicit Rotary Unwind (`M9`) ────────────────────────────────
-
-fn given_setup_uses_post_profile(
-    world: &mut BddWorld,
-    dialect: PostDialect,
-) -> Result<(), StepError> {
-    let mut setup = active_setup_mut(world)?;
-    setup.post_profile = dialect.profile_id().to_string();
-    Ok(())
-}
 
 fn given_setup_uses_rotary_post_profile_with_unwind(
     world: &mut BddWorld,
@@ -321,18 +322,6 @@ pub fn verify_carvera_4axis_unwind_mode_gcode(
         }
     }
     Ok(())
-}
-
-fn then_posted_carvera_3axis_headers_and_retracts(
-    world: &mut BddWorld,
-    dialect: PostDialect,
-) -> Result<(), StepError> {
-    if dialect != PostDialect::Carvera {
-        return Err(StepError::InvalidParameter(format!(
-            "expected PostDialect::Carvera, got {dialect:?}"
-        )));
-    }
-    verify_carvera_3axis_gcode(&world.posted_files)
 }
 
 fn then_posted_carvera_4axis_satisfies_unwind_mode(
@@ -657,14 +646,9 @@ pub fn verify_post_emits_vertical_arcs(files: &[PostOutputFile]) -> Result<(), S
     Ok(())
 }
 
-/// Verifies posted G-code contains cutter comp (`G41`, `G42`, `G40`) and vertical-plane arcs
-/// (`G18`, `G19`).
-#[cfg(test)]
-pub fn verify_post_emits_cutter_comp_and_vertical_arcs(
-    files: &[PostOutputFile],
-) -> Result<(), StepError> {
-    verify_post_emits_cutter_comp(files)?;
-    verify_post_emits_vertical_arcs(files)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_post_emits_cutter_comp_and_vertical_arcs(files: &[PostOutputFile]) => [verify_post_emits_cutter_comp, verify_post_emits_vertical_arcs];
 }
 
 /// Verifies posted G-code contains coolant (`M8`, `M7`, `M9`).
@@ -715,14 +699,9 @@ pub fn verify_post_emits_canned_cycles(files: &[PostOutputFile]) -> Result<(), S
     Ok(())
 }
 
-/// Verifies posted G-code contains coolant (`M8`, `M7`, `M9`) and canned drill cycles with dwell
-/// (`G81`, `G82` + `P0.5`, `G73`, `G80`).
-#[cfg(test)]
-pub fn verify_post_emits_coolant_and_canned_cycles(
-    files: &[PostOutputFile],
-) -> Result<(), StepError> {
-    verify_post_emits_coolant(files)?;
-    verify_post_emits_canned_cycles(files)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_post_emits_coolant_and_canned_cycles(files: &[PostOutputFile]) => [verify_post_emits_coolant, verify_post_emits_canned_cycles];
 }
 
 /// Verifies posted G-code contains sequential `N10`/`N20` line numbers.
@@ -757,21 +736,11 @@ pub fn verify_post_emits_path_blending(files: &[PostOutputFile]) -> Result<(), S
     Ok(())
 }
 
-/// Verifies posted G-code contains sequential `N10`/`N20` line numbers and `G64 P` path blending.
-#[cfg(test)]
-pub fn verify_post_emits_line_numbers_and_path_blending(
-    files: &[PostOutputFile],
-) -> Result<(), StepError> {
-    verify_post_emits_line_numbers(files)?;
-    verify_post_emits_path_blending(files)
-}
-
-/// Verifies posted G-code contains all formatting controls (kept for `p44_m3_negative_tests`).
-#[cfg(test)]
-pub fn verify_post_emits_all_controls(files: &[PostOutputFile]) -> Result<(), StepError> {
-    verify_post_emits_cutter_comp_and_vertical_arcs(files)?;
-    verify_post_emits_coolant_and_canned_cycles(files)?;
-    verify_post_emits_line_numbers_and_path_blending(files)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_post_emits_line_numbers_and_path_blending(files: &[PostOutputFile]) => [verify_post_emits_line_numbers, verify_post_emits_path_blending];
+    #[cfg(test)]
+    pub fn verify_post_emits_all_controls(files: &[PostOutputFile]) => [verify_post_emits_cutter_comp_and_vertical_arcs, verify_post_emits_coolant_and_canned_cycles, verify_post_emits_line_numbers_and_path_blending];
 }
 
 /// Verifies posting a setup with an unsupported extended work offset (`G59.1`) failed clearly.
@@ -786,30 +755,6 @@ pub fn verify_extended_wcs_rejected(err: Option<&str>) -> Result<(), StepError> 
         "extended WCS rejection error lacks clear explanation: '{msg}'"
     );
     Ok(())
-}
-
-fn then_posted_gcode_emits_cutter_comp(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_post_emits_cutter_comp(&world.post_state.extended.controls_posted_files)
-}
-
-fn then_posted_gcode_emits_vertical_arcs(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_post_emits_vertical_arcs(&world.post_state.extended.controls_posted_files)
-}
-
-fn then_posted_gcode_emits_coolant(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_post_emits_coolant(&world.post_state.extended.controls_posted_files)
-}
-
-fn then_posted_gcode_emits_canned_cycles(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_post_emits_canned_cycles(&world.post_state.extended.controls_posted_files)
-}
-
-fn then_posted_gcode_emits_line_numbers(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_post_emits_line_numbers(&world.post_state.extended.controls_posted_files)
-}
-
-fn then_posted_gcode_emits_path_blending(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_post_emits_path_blending(&world.post_state.extended.controls_posted_files)
 }
 
 pub(super) fn then_post_rejects_extended_wcs_unsupported(
@@ -1042,16 +987,9 @@ fn given_3axis_machine_limit_violation_project(
     Ok(())
 }
 
-/// Verifies exported and re-imported custom machine profile matches identically.
-pub fn verify_reimported_machine_profile_matches(
-    exported_machine: &MachineDefinition,
-    reimported_machine: &MachineDefinition,
-) -> Result<(), StepError> {
-    ensure_step!(
-        !reimported_machine.is_builtin,
-        "re-imported custom machine must not be marked is_builtin"
-    );
-    ensure_step!(
+define_multi_verifiers! {
+    pub fn verify_reimported_machine_profile_matches(exported_machine: &MachineDefinition, reimported_machine: &MachineDefinition) {
+        !reimported_machine.is_builtin => "re-imported custom machine must not be marked is_builtin";
         exported_machine.id == reimported_machine.id
             && exported_machine.name == reimported_machine.name
             && (exported_machine.travel_mm.x_mm - reimported_machine.travel_mm.x_mm).abs() <= 1e-6
@@ -1059,23 +997,11 @@ pub fn verify_reimported_machine_profile_matches(
             && (exported_machine.travel_mm.z_mm - reimported_machine.travel_mm.z_mm).abs() <= 1e-6
             && (exported_machine.spindle.max_rpm - reimported_machine.spindle.max_rpm).abs()
                 <= 1e-6
-            && exported_machine.tools.len() == reimported_machine.tools.len(),
-        "re-imported machine '{}' diverged from exported settings",
-        reimported_machine.id
-    );
-    Ok(())
-}
-
-/// Verifies exported and re-imported custom post-processor profile matches identically.
-pub fn verify_reimported_post_profile_matches(
-    exported_post: &PostProfile,
-    reimported_post: &PostProfile,
-) -> Result<(), StepError> {
-    ensure_step!(
-        !reimported_post.is_builtin,
-        "re-imported custom post profile must not be marked is_builtin"
-    );
-    ensure_step!(
+            && exported_machine.tools.len() == reimported_machine.tools.len() => "re-imported machine '{}' diverged from exported settings",
+        reimported_machine.id;
+    }
+    pub fn verify_reimported_post_profile_matches(exported_post: &PostProfile, reimported_post: &PostProfile) {
+        !reimported_post.is_builtin => "re-imported custom post profile must not be marked is_builtin";
         exported_post.id == reimported_post.id
             && exported_post.name == reimported_post.name
             && exported_post.coord_decimals == reimported_post.coord_decimals
@@ -1083,11 +1009,9 @@ pub fn verify_reimported_post_profile_matches(
             && exported_post.extension == reimported_post.extension
             && exported_post.tool_change_mode == reimported_post.tool_change_mode
             && exported_post.program_header == reimported_post.program_header
-            && exported_post.program_footer == reimported_post.program_footer,
-        "re-imported post profile '{}' diverged from exported settings",
-        reimported_post.id
-    );
-    Ok(())
+            && exported_post.program_footer == reimported_post.program_footer => "re-imported post profile '{}' diverged from exported settings",
+        reimported_post.id;
+    }
 }
 
 /// Verifies exported and re-imported custom machine & post profiles match identically (kept for

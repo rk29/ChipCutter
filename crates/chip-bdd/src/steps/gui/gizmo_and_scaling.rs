@@ -21,15 +21,24 @@ pub fn register(reg: &mut StepRegistry) {
     // ── Feature 1: viewport_transform_gizmo_and_placement.feature ──
     reg.when(
         "I activate the 3D transform handle in Translate mode",
-        when_activate_gizmo_translate,
+        |world| {
+            let out = run_p46_gui(world, PartPlacementGuiRequest::GizmoActivateTranslate)?;
+            world.part_placement.gui_gizmo_mode_outcome = Some(out);
+            Ok(())
+        },
     );
-    reg.when(
-        "I switch the 3D transform handle to Rotate mode",
-        when_switch_gizmo_rotate,
-    );
+    reg.when("I switch the 3D transform handle to Rotate mode", |world| {
+        let out = run_p46_gui(world, PartPlacementGuiRequest::GizmoSwitchToRotate)?;
+        world.part_placement.gui_gizmo_mode_outcome = Some(out);
+        Ok(())
+    });
     reg.when(
         "I press Escape to dismiss the 3D transform handle",
-        when_press_escape_to_dismiss_gizmo,
+        |world| {
+            let out = run_p46_gui(world, PartPlacementGuiRequest::GizmoDismissWithEscape)?;
+            world.part_placement.gui_gizmo_mode_outcome = Some(out);
+            Ok(())
+        },
     );
     reg.then(
         "the 3D transform handle is active in Translate mode",
@@ -62,39 +71,56 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "undo restores the pre-drag part coordinates in a single undo step",
-        then_verify_snapped_drag_undo_only,
+        |world| {
+            verify_snapped_drag_undo_only(
+                world.part_placement.gui_drag_outcome.as_ref(),
+                world.part_placement.gui_undo_outcome.as_ref(),
+            )
+        },
     );
 
     reg.when(
         "I switch the 3D transform handle pivot between part-center, bottom-center, and wcs-origin",
-        when_switch_pivot_modes,
+        |world| {
+            let out = run_p46_gui(world, PartPlacementGuiRequest::GizmoSwitchPivotModes)?;
+            world.part_placement.gui_pivot_outcome = Some(out);
+            Ok(())
+        },
     );
     reg.when(
         "I arrange the setup parts in a two-dimensional grid from the Setup Inspector",
-        when_arrange_grid_from_inspector,
+        |world| {
+            let out = run_p46_gui(world, PartPlacementGuiRequest::InspectorArrangeGrid)?;
+            world.part_placement.gui_grid_outcome = Some(out);
+            Ok(())
+        },
     );
     reg.then(
         "switching the transform pivot updates the handle anchor to distinct part-center, bottom-center, and origin coordinates",
-        then_verify_pivot_only,
+        |world| verify_pivot_only(world.part_placement.gui_pivot_outcome.as_ref()),
     );
     reg.then(
         "the Setup Inspector arranges the parts into a multi-row two-dimensional grid",
-        then_verify_grid_only,
+        |world| verify_grid_only(world.part_placement.gui_grid_outcome.as_ref()),
     );
 
     reg.when(
         "I capture a shaded 3D viewport snapshot with the 3D transform handle and live movement readout visible",
-        when_capture_gizmo_viewport,
+        |world| { let out = run_p46_gui(world, PartPlacementGuiRequest::GizmoViewportCapture)?; world.part_placement.gui_viewport_capture = Some(out); Ok(()) },
     );
     reg.then(
         "the captured 3D viewport snapshot renders all axial, planar, and rotation handles alongside the live movement readout without visual corruption",
-        then_verify_gizmo_viewport_capture,
+        |world| verify_gizmo_viewport_capture(world.part_placement.gui_viewport_capture.as_ref()),
     );
 
     // ── Feature 2: drawing_group_scaling_ui.feature ──
     reg.given(
         "a DXF or SVG multi-shape vector drawing ready to import",
-        given_vector_drawing_ready_to_import,
+        |world| {
+            let path = write_temp_multishape_svg(world)?;
+            world.part_placement.vector_file_path = Some(path);
+            Ok(())
+        },
     );
     reg.when_template(
         "I open the 2D vector import dialog and apply uniform scale {scale:VarNum} with origin centering",
@@ -119,7 +145,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the imported sketch layer bounding box is centered at origin",
-        then_verify_sketch_centered_at_origin,
+        |world| verify_sketch_centered_at_origin(world.part_placement.gui_sketch_center.as_ref()),
     );
     reg.when(
         "I scale, move, and rotate the imported sketch layer using the Sketch Inspector group transform controls",
@@ -127,15 +153,21 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the Sketch Inspector group transform updates the sketch layer bounding box",
-        then_verify_sketch_inspector_bbox_updated,
+        |world| {
+            verify_sketch_inspector_bbox_updated(world.part_placement.gui_sketch_transform.as_ref())
+        },
     );
-    reg.then(
-        "dependent operations are marked out of date",
-        then_verify_sketch_dependent_ops_dirty,
-    );
+    reg.then("dependent operations are marked out of date", |world| {
+        verify_sketch_dependent_ops_dirty(world.part_placement.gui_sketch_transform.as_ref())
+    });
     reg.then(
         "undo restores the pre-transform sketch layer bounding box",
-        then_verify_sketch_inspector_undo_only,
+        |world| {
+            verify_sketch_inspector_undo_only(
+                world.part_placement.gui_sketch_transform.as_ref(),
+                world.part_placement.gui_undo_outcome.as_ref(),
+            )
+        },
     );
 
     reg.when(
@@ -148,11 +180,11 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the 2D vector import dialog maintains layout drift within 1 px and zero missing glyphs",
-        then_verify_vector_import_dialog_stability,
+        |world| verify_vector_import_dialog_stability(world.part_placement.gui_stability.as_ref()),
     );
     reg.then(
         "the Sketch Inspector group transform controls render Layer Bounds with zero missing glyphs",
-        then_verify_sketch_inspector_stability,
+        |world| verify_sketch_inspector_stability(world.part_placement.gui_stability.as_ref()),
     );
 }
 
@@ -175,24 +207,6 @@ fn when_p46_undo(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 // ── Feature 1 ────────────────────────────────────────────────────────────────────────────────────
-
-fn when_activate_gizmo_translate(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = run_p46_gui(world, PartPlacementGuiRequest::GizmoActivateTranslate)?;
-    world.part_placement.gui_gizmo_mode_outcome = Some(out);
-    Ok(())
-}
-
-fn when_switch_gizmo_rotate(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = run_p46_gui(world, PartPlacementGuiRequest::GizmoSwitchToRotate)?;
-    world.part_placement.gui_gizmo_mode_outcome = Some(out);
-    Ok(())
-}
-
-fn when_press_escape_to_dismiss_gizmo(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = run_p46_gui(world, PartPlacementGuiRequest::GizmoDismissWithEscape)?;
-    world.part_placement.gui_gizmo_mode_outcome = Some(out);
-    Ok(())
-}
 
 pub(crate) fn verify_gizmo_mode_state(
     outcome: Option<&PartPlacementGuiOutcome>,
@@ -441,25 +455,6 @@ fn then_verify_single_snapped_drag(
     )
 }
 
-fn then_verify_snapped_drag_undo_only(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_snapped_drag_undo_only(
-        world.part_placement.gui_drag_outcome.as_ref(),
-        world.part_placement.gui_undo_outcome.as_ref(),
-    )
-}
-
-fn when_switch_pivot_modes(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = run_p46_gui(world, PartPlacementGuiRequest::GizmoSwitchPivotModes)?;
-    world.part_placement.gui_pivot_outcome = Some(out);
-    Ok(())
-}
-
-fn when_arrange_grid_from_inspector(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = run_p46_gui(world, PartPlacementGuiRequest::InspectorArrangeGrid)?;
-    world.part_placement.gui_grid_outcome = Some(out);
-    Ok(())
-}
-
 pub(crate) fn verify_pivot_only(
     pivot_outcome: Option<&PartPlacementGuiOutcome>,
 ) -> Result<(), StepError> {
@@ -524,20 +519,6 @@ pub(crate) fn verify_pivot_and_grid(
     verify_grid_only(grid_outcome)
 }
 
-fn then_verify_pivot_only(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_pivot_only(world.part_placement.gui_pivot_outcome.as_ref())
-}
-
-fn then_verify_grid_only(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_grid_only(world.part_placement.gui_grid_outcome.as_ref())
-}
-
-fn when_capture_gizmo_viewport(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = run_p46_gui(world, PartPlacementGuiRequest::GizmoViewportCapture)?;
-    world.part_placement.gui_viewport_capture = Some(out);
-    Ok(())
-}
-
 pub(crate) fn verify_gizmo_viewport_capture(
     outcome: Option<&PartPlacementGuiOutcome>,
 ) -> Result<(), StepError> {
@@ -585,17 +566,7 @@ pub(crate) fn verify_gizmo_viewport_capture(
     Ok(())
 }
 
-fn then_verify_gizmo_viewport_capture(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_gizmo_viewport_capture(world.part_placement.gui_viewport_capture.as_ref())
-}
-
 // ── Feature 2 ────────────────────────────────────────────────────────────────────────────────────
-
-fn given_vector_drawing_ready_to_import(world: &mut BddWorld) -> Result<(), StepError> {
-    let path = write_temp_multishape_svg(world)?;
-    world.part_placement.vector_file_path = Some(path);
-    Ok(())
-}
 
 fn when_open_and_adjust_vector_import_modal(
     world: &mut BddWorld,
@@ -727,10 +698,6 @@ pub(crate) fn verify_sketch_centered_at_origin(
     Ok(())
 }
 
-fn then_verify_sketch_centered_at_origin(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_sketch_centered_at_origin(world.part_placement.gui_sketch_center.as_ref())
-}
-
 fn when_transform_via_sketch_inspector(world: &mut BddWorld) -> Result<(), StepError> {
     let scale = world.rng.f64_step("p46_gui_sk_scale", 1.5, 2.5, 0.5);
     let dx_mm = world.rng.f64_step("p46_gui_sk_dx", 5.0, 20.0, 5.0);
@@ -856,21 +823,6 @@ pub(crate) fn verify_sketch_inspector_transform_and_undo(
     verify_sketch_inspector_undo_only(xf, undo)
 }
 
-fn then_verify_sketch_inspector_bbox_updated(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_sketch_inspector_bbox_updated(world.part_placement.gui_sketch_transform.as_ref())
-}
-
-fn then_verify_sketch_dependent_ops_dirty(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_sketch_dependent_ops_dirty(world.part_placement.gui_sketch_transform.as_ref())
-}
-
-fn then_verify_sketch_inspector_undo_only(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_sketch_inspector_undo_only(
-        world.part_placement.gui_sketch_transform.as_ref(),
-        world.part_placement.gui_undo_outcome.as_ref(),
-    )
-}
-
 fn when_inspect_ui_stability(world: &mut BddWorld) -> Result<(), StepError> {
     let vector_path = write_temp_multishape_svg(world)?;
     let out = run_p46_gui(
@@ -931,18 +883,7 @@ pub(crate) fn verify_sketch_inspector_stability(
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn verify_ui_stability(
-    outcome: Option<&PartPlacementGuiOutcome>,
-) -> Result<(), StepError> {
-    verify_vector_import_dialog_stability(outcome)?;
-    verify_sketch_inspector_stability(outcome)
-}
-
-fn then_verify_vector_import_dialog_stability(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_vector_import_dialog_stability(world.part_placement.gui_stability.as_ref())
-}
-
-fn then_verify_sketch_inspector_stability(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_sketch_inspector_stability(world.part_placement.gui_stability.as_ref())
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub(crate) fn verify_ui_stability(outcome: Option<&PartPlacementGuiOutcome>) => [verify_vector_import_dialog_stability, verify_sketch_inspector_stability];
 }

@@ -434,29 +434,14 @@ pub(super) fn when_exit_backplot_mode(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-/// Pure read-only verifier for Backplot Inspector override & re-verification.
-pub fn verify_backplot_override_reverify(cap: &BackplotInspectorCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.inspector_rendered && cap.tool_and_stock_overridden && cap.reverified_cleanly,
-        "Backplot Inspector override/reverify check failed: {cap:?}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_backplot_override_reverify(cap: &BackplotInspectorCapture) => cap.inspector_rendered && cap.tool_and_stock_overridden && cap.reverified_cleanly, "Backplot Inspector override/reverify check failed: {cap:?}";
+    pub fn verify_backplot_exit_unmodified(cap: &BackplotInspectorCapture) => cap.exited_to_cam_mode && cap.project_unmodified_after_exit, "Backplot Mode exit check failed: {cap:?}";
 }
 
-/// Pure read-only verifier for exiting Backplot Mode without mutating the open project.
-pub fn verify_backplot_exit_unmodified(cap: &BackplotInspectorCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.exited_to_cam_mode && cap.project_unmodified_after_exit,
-        "Backplot Mode exit check failed: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_backplot_inspector_capture(cap: &BackplotInspectorCapture) -> Result<(), StepError> {
-    verify_backplot_override_reverify(cap)?;
-    verify_backplot_exit_unmodified(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_backplot_inspector_capture(cap: &BackplotInspectorCapture) => [verify_backplot_override_reverify, verify_backplot_exit_unmodified];
 }
 
 pub(super) fn then_verify_backplot_override_reverify(
@@ -706,75 +691,27 @@ pub fn verify_help_and_palette_stability(cap: &ShortcutsPaletteCapture) -> Resul
     Ok(())
 }
 
-/// Pure read-only verifier for Command Palette operation execution.
-pub fn verify_palette_command_executed(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.palette_command_executed,
-        "Command Palette Add 2D Pocket action did not increment operation count"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_palette_command_executed(cap: &ShortcutsPaletteCapture) => cap.palette_command_executed, "Command Palette Add 2D Pocket action did not increment operation count";
+    pub fn verify_menus_rendered_cleanly(cap: &ShortcutsPaletteCapture) => cap.top_menus_and_toolbar_rendered, "Top File/Edit menus render check failed: {cap:?}";
+    pub fn verify_dialog_shortcuts_opened(cap: &ShortcutsPaletteCapture) => cap.shortcuts_toggled_cleanly, "Global dialog shortcuts check failed: {cap:?}";
 }
 
-/// Pure read-only verifier for top menus & dialog shortcuts.
-/// Pure read-only verifier for File/Edit top menu rendering with zero exotic glyphs.
-pub fn verify_menus_rendered_cleanly(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.top_menus_and_toolbar_rendered,
-        "Top File/Edit menus render check failed: {cap:?}"
-    );
-    Ok(())
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_menus_and_dialog_shortcuts(cap: &ShortcutsPaletteCapture) => [verify_menus_rendered_cleanly, verify_dialog_shortcuts_opened];
 }
 
-/// Pure read-only verifier for global Settings and Shortcuts Cheatsheet dialog shortcuts.
-pub fn verify_dialog_shortcuts_opened(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.shortcuts_toggled_cleanly,
-        "Global dialog shortcuts check failed: {cap:?}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_ctrl_z_restores_baseline(cap: &ShortcutUndoRedoCapture) => cap.ops_after_add == cap.ops_before + 1 && cap.ops_after_undo == cap.ops_before, "Ctrl+Z did not restore pre-add operation count: {cap:?}";
+    pub fn verify_ctrl_y_reapplies_op(cap: &ShortcutUndoRedoCapture) => cap.ops_after_add == cap.ops_before + 1 && cap.ops_after_redo == cap.ops_after_add, "Ctrl+Y did not restore added operation count: {cap:?}";
+    #[cfg(test)]
+    pub fn verify_escape_cascade(cap: &ShortcutsPaletteCapture) => cap.escape_cascade_clean, "Escape cancellation cascade did not close palette first and reset Measure mode second";
 }
 
-#[cfg(test)]
-pub fn verify_menus_and_dialog_shortcuts(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    verify_menus_rendered_cleanly(cap)?;
-    verify_dialog_shortcuts_opened(cap)
-}
-
-/// Pure read-only verifier for standalone Ctrl+Z undo restoring pre-add baseline.
-pub fn verify_ctrl_z_restores_baseline(cap: &ShortcutUndoRedoCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.ops_after_add == cap.ops_before + 1 && cap.ops_after_undo == cap.ops_before,
-        "Ctrl+Z did not restore pre-add operation count: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for standalone Ctrl+Y redo re-applying the undone operation.
-pub fn verify_ctrl_y_reapplies_op(cap: &ShortcutUndoRedoCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.ops_after_add == cap.ops_before + 1 && cap.ops_after_redo == cap.ops_after_add,
-        "Ctrl+Y did not restore added operation count: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for Escape cancellation cascade (retained for unit tests).
-#[cfg(test)]
-pub fn verify_escape_cascade(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.escape_cascade_clean,
-        "Escape cancellation cascade did not close palette first and reset Measure mode second"
-    );
-    Ok(())
-}
-
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_shortcuts_palette_capture(cap: &ShortcutsPaletteCapture) -> Result<(), StepError> {
-    verify_help_and_palette_stability(cap)?;
-    verify_palette_command_executed(cap)?;
-    verify_menus_and_dialog_shortcuts(cap)?;
-    verify_escape_cascade(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_shortcuts_palette_capture(cap: &ShortcutsPaletteCapture) => [verify_help_and_palette_stability, verify_palette_command_executed, verify_menus_and_dialog_shortcuts, verify_escape_cascade];
 }
 
 pub(super) fn then_verify_help_and_palette_stability(

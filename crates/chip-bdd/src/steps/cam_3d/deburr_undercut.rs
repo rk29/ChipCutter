@@ -157,15 +157,9 @@ pub fn verify_insufficient_neck_clearance_error(
     Ok(())
 }
 
-/// Verifies `report` contains clear `Error` diagnostics for the incompatible underside deburr tool,
-/// mismatched dovetail angle, and insufficient T-slot neck clearance.
-#[cfg(test)]
-pub fn verify_invalid_undercut_and_deburr_errors(
-    report: &ProjectValidationReport,
-) -> Result<(), StepError> {
-    verify_incompatible_underside_deburr_error(report)?;
-    verify_dovetail_angle_mismatch_error(report)?;
-    verify_insufficient_neck_clearance_error(report)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_invalid_undercut_and_deburr_errors(report: &ProjectValidationReport) => [verify_incompatible_underside_deburr_error, verify_dovetail_angle_mismatch_error, verify_insufficient_neck_clearance_error];
 }
 
 pub(crate) fn then_validation_rejects_invalid_undercut_and_deburr_ops(

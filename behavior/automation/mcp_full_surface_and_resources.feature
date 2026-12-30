@@ -7,20 +7,20 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
   Scenario: Automation project_new creates a pure-2D project file on disk
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I create a pure-2D project through local automation
-    Then the created pure-2D automation project exists on disk
+    When I run automation project action project-new-pure-2d
+    Then local automation confirms project action project-new-pure-2d
 
   Scenario: Automation project_save persists the active project cleanly
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I save the active project through local automation
-    Then local automation confirms the project saved
+    When I run automation project action project-save
+    Then local automation confirms project action project-save
 
   Scenario: Automation project_swap_machine swaps the active project machine to milo-1.5
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I swap the project machine to milo-1.5 through local automation
-    Then local automation reports swapped target machine ID milo-1.5
+    When I run automation project action project-swap-milo
+    Then local automation confirms project action project-swap-milo
 
   Scenario: Automation CAD inspection reports positive face counts and project model entries
     Given a prismatic-block 3D model
@@ -32,78 +32,78 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
   Scenario: Automation entity measurement reports positive face counts
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I measure model entities through local automation
-    Then local automation entity measurement reports a positive face count
+    When I run automation project action measure-entities
+    Then local automation confirms project action measure-entities
 
   Scenario: Automation reach analysis reports cutter diameter for a project tool
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I run reach analysis through local automation
-    Then reach analysis reports a positive tool diameter
+    When I run automation project action reach-analysis
+    Then local automation confirms project action reach-analysis
 
   Scenario: Automation sample catalog lists built-in sample projects
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I list built-in samples through local automation
-    Then the sample catalog reports at least 1 built-in sample
+    When I run automation setup or catalog action sample-catalog-list
+    Then local automation confirms setup or catalog action sample-catalog-list
 
   Scenario: Automation setup inspection reports a WCS frame for the primary setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I inspect the primary setup through local automation
-    Then local automation setup inspection reports a WCS frame
+    When I run automation setup or catalog action setup-inspect
+    Then local automation confirms setup or catalog action setup-inspect
 
   Scenario: Automation setup_manage duplicates an existing setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I duplicate the primary setup through local automation
-    Then local automation setup listing contains 2 setups
+    When I run automation setup or catalog action setup-duplicate
+    Then local automation confirms setup or catalog action setup-duplicate
 
   Scenario: Automation setup_manage renames an existing secondary setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a secondary setup exists in the project
-    When I rename the secondary setup to Temp Setup 2 through local automation
-    Then local automation setup listing shows setup name Temp Setup 2
+    When I run automation setup or catalog action setup-rename-secondary
+    Then local automation confirms setup or catalog action setup-rename-secondary
 
   Scenario: Automation setup_manage removes an existing secondary setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a secondary setup exists in the project
-    When I remove the secondary setup through local automation
-    Then local automation setup listing contains 1 setup
+    When I run automation setup or catalog action setup-remove-secondary
+    Then local automation confirms setup or catalog action setup-remove-secondary
 
   Scenario: Automation sketch tools create a rectangular sketch listed in sketch_list
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I create a rectangular sketch through local automation
-    Then sketch listing includes the created sketch ID
+    When I run automation setup or catalog action sketch-create
+    Then local automation confirms setup or catalog action sketch-create
 
   Scenario: Automation workholding_add places a vise fixture on the setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I add a vise fixture through local automation
-    Then local automation workholding listing includes the added vise fixture ID
+    When I run automation fixture or tool action vise-add
+    Then local automation confirms fixture or tool action vise-add
 
   Scenario: Automation workholding_remove deletes an existing vise fixture from the setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a vise fixture exists on the primary setup
-    When I remove the vise fixture through local automation
-    Then local automation workholding listing contains 0 fixtures
+    When I run automation fixture or tool action vise-remove
+    Then local automation confirms fixture or tool action vise-remove
 
   Scenario: Automation keepout_manage adds a shared keep-out region
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I add a keep-out region through local automation
-    Then local automation keep-out listing includes the added keep-out ID
+    When I run automation fixture or tool action keepout-add
+    Then local automation confirms fixture or tool action keepout-add
 
   Scenario: Automation keepout_manage removes an existing shared keep-out region
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a shared keep-out region exists in the project
-    When I remove the keep-out region through local automation
-    Then local automation keep-out listing contains 0 keep-out regions
+    When I run automation fixture or tool action keepout-remove
+    Then local automation confirms fixture or tool action keepout-remove
 
   Scenario: Automation catalog tools list built-in materials, machines, and post-processors
     Given a prismatic-block 3D model
@@ -115,35 +115,35 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
   Scenario: Automation tools_manage adds a cutter to the project tool library
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I add a project tool through local automation
-    Then local automation project tool listing includes the added tool ID
+    When I run automation fixture or tool action tool-add
+    Then local automation confirms fixture or tool action tool-add
 
   Scenario: Automation tools_manage removes an existing spare cutter from the project tool library
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And an unused spare cutter exists in the project tool library
-    When I remove the spare project tool through local automation
-    Then the spare project tool is absent from local automation tool listing
+    When I run automation fixture or tool action tool-remove-spare
+    Then local automation confirms fixture or tool action tool-remove-spare
 
   Scenario: Automation op_add creates a facing operation visible to op_inspect
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I create a facing operation through local automation
-    Then local automation operation inspection matches the created facing operation ID
+    When I run automation operation or bundle action op-add-facing
+    Then local automation confirms operation or bundle action op-add-facing
 
   Scenario: Automation op_edit updates an existing facing operation name
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I edit the facing operation through local automation
-    Then local automation operation inspection reflects the edited facing operation name
+    When I run automation operation or bundle action op-edit-facing
+    Then local automation confirms operation or bundle action op-edit-facing
 
   Scenario: Automation op_manage removes an existing facing operation from the setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I remove the facing operation through local automation
-    Then local automation operation listing contains 0 operations
+    When I run automation operation or bundle action op-remove-facing
+    Then local automation confirms operation or bundle action op-remove-facing
 
   Scenario: Automation machinability advisor checks a setup with a facing operation
     Given a prismatic-block 3D model
@@ -155,21 +155,21 @@ Feature: Full Local Automation Tool Surface, Resources, Prompts, Security, and L
   Scenario: Automation verify_gcode backplots a valid cutting program
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I verify a valid G-code program through local automation
-    Then automation G-code verification reports passed true
+    When I run automation operation or bundle action verify-gcode-valid
+    Then local automation confirms operation or bundle action verify-gcode-valid
 
   Scenario: Automation bundle_manage packs a portable project archive on disk
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I pack a portable project bundle through local automation
-    Then the packed automation bundle archive exists on disk
+    When I run automation operation or bundle action bundle-pack
+    Then local automation confirms operation or bundle action bundle-pack
 
   Scenario: Automation bundle_manage unpacks a portable project archive to disk
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a packed automation project bundle exists on disk
-    When I unpack the portable project bundle through local automation
-    Then the unpacked portable bundle writes a valid project manifest on disk
+    When I run automation operation or bundle action bundle-unpack
+    Then local automation confirms operation or bundle action bundle-unpack
 
   Scenario: Automation resource catalog URIs return structured project, catalog, setup, and operation payloads
     Given a prismatic-block 3D model

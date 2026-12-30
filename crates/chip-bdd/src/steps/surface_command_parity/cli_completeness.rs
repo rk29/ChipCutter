@@ -92,7 +92,14 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.given_template(
         "command-line sketch precondition state for {action:CliSketchCompletenessAction}",
-        given_cli_sketch_precondition,
+        |world, args| {
+            let action: CliSketchCompletenessAction = args.param("action")?;
+            add_rect_sketch(world, "sk_primary", "Primary Sketch")?;
+            if matches!(action, CliSketchCompletenessAction::ReorderSketch) {
+                add_rect_sketch(world, "sk_secondary", "Secondary Sketch")?;
+            }
+            Ok(())
+        },
     );
     reg.when_template(
         "I execute command-line sketch completeness action {action:CliSketchCompletenessAction}",
@@ -445,15 +452,6 @@ pub(crate) fn verify_cli_keepout_persisted(
     Ok(())
 }
 
-fn given_cli_sketch_precondition(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let action: CliSketchCompletenessAction = args.param("action")?;
-    add_rect_sketch(world, "sk_primary", "Primary Sketch")?;
-    if matches!(action, CliSketchCompletenessAction::ReorderSketch) {
-        add_rect_sketch(world, "sk_secondary", "Secondary Sketch")?;
-    }
-    Ok(())
-}
-
 pub(crate) fn verify_cli_sketch_persisted(
     obs: &CliCompletenessObs,
     action: CliSketchCompletenessAction,
@@ -514,15 +512,8 @@ pub(crate) fn verify_cli_model_unit_override_persisted(
     Ok(())
 }
 
-pub(crate) fn verify_cli_completeness_fault_rejected(
-    obs: &CliCompletenessObs,
-    fault: CliCompletenessFault,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.exit_code != 0 && !obs.stderr.trim().is_empty(),
-        "expected non-zero exit code & diagnostic stderr for fault {fault:?}, got exit={} stderr='{}'",
+define_capture_verifiers! {
+    pub(crate) fn verify_cli_completeness_fault_rejected(obs: &CliCompletenessObs, fault: CliCompletenessFault) => obs.exit_code != 0 && !obs.stderr.trim().is_empty(), "expected non-zero exit code & diagnostic stderr for fault {fault:?}, got exit={} stderr='{}'",
         obs.exit_code,
-        obs.stderr
-    );
-    Ok(())
+        obs.stderr;
 }

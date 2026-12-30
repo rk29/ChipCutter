@@ -227,43 +227,16 @@ fn then_reopened_project_preserves_dia(
     verify_observed_project_tool_dia(obs, args.var_num("orig_dia")?)
 }
 
-pub(crate) fn verify_custom_entry_persisted(
-    obs: &MachineLibraryObs,
-    expected_catalog: MachineSetupCatalogKind,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.catalog_kind == Some(expected_catalog) && obs.entry_present && !obs.entry_id.is_empty(),
-        "expected custom {expected_catalog:?} entry persisted, got kind={:?} id='{}' present={}",
+define_capture_verifiers! {
+    pub(crate) fn verify_custom_entry_persisted(obs: &MachineLibraryObs, expected_catalog: MachineSetupCatalogKind) => obs.catalog_kind == Some(expected_catalog) && obs.entry_present && !obs.entry_id.is_empty(), "expected custom {expected_catalog:?} entry persisted, got kind={:?} id='{}' present={}",
         obs.catalog_kind,
         obs.entry_id,
-        obs.entry_present
-    );
-    Ok(())
-}
-
-pub(crate) fn verify_builtin_mutation_rejected_read_only(
-    obs: &MachineLibraryObs,
-    expected_catalog: MachineSetupCatalogKind,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.catalog_kind == Some(expected_catalog) && obs.rejected_read_only,
-        "expected built-in {expected_catalog:?} mutation rejected as read-only, got rejected={} msg='{}'",
+        obs.entry_present;
+    pub(crate) fn verify_builtin_mutation_rejected_read_only(obs: &MachineLibraryObs, expected_catalog: MachineSetupCatalogKind) => obs.catalog_kind == Some(expected_catalog) && obs.rejected_read_only, "expected built-in {expected_catalog:?} mutation rejected as read-only, got rejected={} msg='{}'",
         obs.rejected_read_only,
-        obs.error_message
-    );
-    Ok(())
-}
-
-pub(crate) fn verify_custom_entry_absent(
-    obs: &MachineLibraryObs,
-    expected_catalog: MachineSetupCatalogKind,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.catalog_kind == Some(expected_catalog) && !obs.entry_present,
-        "expected custom {expected_catalog:?} entry absent after delete, got present={}",
-        obs.entry_present
-    );
-    Ok(())
+        obs.error_message;
+    pub(crate) fn verify_custom_entry_absent(obs: &MachineLibraryObs, expected_catalog: MachineSetupCatalogKind) => obs.catalog_kind == Some(expected_catalog) && !obs.entry_present, "expected custom {expected_catalog:?} entry absent after delete, got present={}",
+        obs.entry_present;
 }
 
 pub(crate) fn verify_observed_project_tool_dia(

@@ -84,7 +84,7 @@ pub(crate) fn register(reg: &mut StepRegistry) {
     // Scenario Outline 1: Extended sketch primitives
     reg.when_param(
         "I author a {primitive:SketchPrimitiveKind} sketch entity",
-        when_author_sketch_primitive,
+        |world, primitive: SketchPrimitiveKind| author_single_primitive(world, primitive),
     );
     reg.then_template(
         "the sketch evaluates {regions:usize} closed region(s) and {holes:usize} hole(s) for the {primitive:SketchPrimitiveKind} entity",
@@ -94,7 +94,17 @@ pub(crate) fn register(reg: &mut StepRegistry) {
     // Move, Remove, and 2D Contour on authored sketch entities
     reg.given(
         "authored slot, regular-polygon, arc-polyline, and linear-hole-grid sketch entities",
-        given_authored_all_four_sketch_primitives,
+        |world| {
+            for kind in [
+                SketchPrimitiveKind::Slot,
+                SketchPrimitiveKind::RegularPolygon,
+                SketchPrimitiveKind::ArcPolyline,
+                SketchPrimitiveKind::LinearHoleGrid,
+            ] {
+                author_single_primitive(world, kind)?;
+            }
+            Ok(())
+        },
     );
     reg.given(
         "authored slot, regular-polygon, and arc-polyline sketch entities targeted by a 2D contour operation",
@@ -108,17 +118,43 @@ pub(crate) fn register(reg: &mut StepRegistry) {
         "every evaluated hole in the linear hole grid shifts by {dx:VarNum} mm in X and {dy:VarNum} mm in Y",
         then_linear_hole_grid_shifted_by_delta,
     );
-    reg.when(
-        "I remove the active sketch entity",
-        when_remove_active_sketch_entity,
-    );
+    reg.when("I remove the active sketch entity", |world| {
+        let sketch_id = require_state!(world.sketches.p44_m4.primitives_sketch_id.clone());
+        let entity_id = require_state!(world.sketches.p44_m4.active_entity_id.clone());
+        let mut project = require_state!(world.take_project_doc(), "project");
+
+        world
+            .driver
+            .remove_sketch_entity(&mut project, &sketch_id, &entity_id)?;
+        world.mark_driver_exercised();
+        world.sketches.p44_m4.removed_entity_id = Some(entity_id);
+        world.install_project(project);
+        Ok(())
+    });
     reg.then_template(
         "the removed sketch entity is absent and {regions:usize} closed regions remain",
         then_removed_entity_absent_and_regions_remain,
     );
     reg.then(
         "the 2D contour operation produces a non-empty cutting toolpath across the authored sketch regions",
-        then_authored_primitives_contour_toolpath_non_empty,
+        |world| {
+let setup_idx = world.active_setup_idx;
+    let summary = world
+        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, Some(0)))?
+        .map_err(|e| StepError::Assertion(format!("2D contour toolpath summary failed: {e}")))?;
+    let op_sum = require_step!(
+        summary.operations.first(),
+        "2D contour toolpath summary returned 0 operations"
+    );
+    let total_len = op_sum.cutting_distance_mm + op_sum.rapid_distance_mm;
+    ensure_step!(
+        op_sum.segment_count != 0 && total_len > 10.0,
+        "expected non-trivial 2D contour cutting toolpath, got {} segments ({total_len:.2} mm)",
+        op_sum.segment_count
+    );
+    world.record_observation("contour_cut_len_mm", format!("{total_len:.2}"));
+    Ok(())
+},
     );
 
     // Custom font outline typography & corrupt font rejection
@@ -130,35 +166,66 @@ pub(crate) fn register(reg: &mut StepRegistry) {
         "the custom font outline typography produces aligned, rotated, and spaced closed letter shapes suitable for carving",
         then_custom_font_typography_aligned_rotated_spaced,
     );
-    reg.given(
-        "a corrupt font file on disk",
-        given_corrupt_font_file_on_disk,
-    );
+    reg.given("a corrupt font file on disk", |world| {
+        let corrupt_bytes = b"CORRUPT_NOT_A_VALID_SFNT_OR_TTF_FONT_FILE_1234567890";
+        let tmp = TempDiskFile::create("corrupt_font", "ttf", corrupt_bytes)?;
+        world.sketches.p44_m4.corrupt_font_file = Some(tmp);
+        world.sketches.p44_m4.corrupt_font_error = None;
+        Ok(())
+    });
     reg.when(
         "I attempt to place typography using the corrupt font file",
         when_attempt_place_corrupt_font_typography,
     );
     reg.then(
         "typography placement fails with a corrupt-font-file error",
-        then_rejects_corrupt_font_file,
+        |world| verify_corrupt_font_rejection(world.sketches.p44_m4.corrupt_font_error.as_deref()),
     );
 
     // Complex DXF & complex SVG imports (no silent op injection!)
     reg.given(
         "a complex DXF drawing containing arcs, splines, ellipses, and blocks",
-        given_complex_dxf_drawing,
+        |world| {
+            world.sketches.p44_m4.complex_dxf_bytes = build_complex_dxf_bytes();
+            world.sketches.p44_m4.complex_dxf_report = None;
+            ensure_complex_vector_project_setup(world);
+            Ok(())
+        },
     );
     reg.given(
         "a complex SVG artwork containing nested groups and transforms",
-        given_complex_svg_artwork,
+        |world| {
+            world.sketches.p44_m4.complex_svg_bytes = build_complex_svg_bytes();
+            world.sketches.p44_m4.complex_svg_report = None;
+            ensure_complex_vector_project_setup(world);
+            Ok(())
+        },
     );
     reg.then_template(
         "the imported complex DXF drawing resolves into at least {min_regions:usize} closed machinable profiles",
-        then_complex_dxf_resolves_closed_profiles,
+        |world, args| {
+let min_regions = args.usize("min_regions")?;
+    let rep = world
+        .query_with_driver(|drv, env| {
+            drv.query_sketch_inspection(env, "sk_complex_dxf", None, None)
+        })?
+        .map_err(|e| StepError::Assertion(format!("complex DXF sketch inspection failed: {e}")))?;
+    world.record_observation("complex_dxf.regions", rep.closed_region_count.to_string());
+    verify_imported_vector_min_regions("complex DXF", rep.closed_region_count, min_regions)
+},
     );
     reg.then_template(
         "the imported nested SVG artwork resolves into at least {min_regions:usize} closed machinable profiles",
-        then_complex_svg_resolves_closed_profiles,
+        |world, args| {
+let min_regions = args.usize("min_regions")?;
+    let rep = world
+        .query_with_driver(|drv, env| {
+            drv.query_sketch_inspection(env, "sk_complex_svg", None, None)
+        })?
+        .map_err(|e| StepError::Assertion(format!("complex SVG sketch inspection failed: {e}")))?;
+    world.record_observation("complex_svg.regions", rep.closed_region_count.to_string());
+    verify_imported_vector_min_regions("complex SVG", rep.closed_region_count, min_regions)
+},
     );
 }
 
@@ -327,13 +394,6 @@ fn author_single_primitive(
     Ok(())
 }
 
-fn when_author_sketch_primitive(
-    world: &mut BddWorld,
-    primitive: SketchPrimitiveKind,
-) -> Result<(), StepError> {
-    author_single_primitive(world, primitive)
-}
-
 fn then_sketch_evaluates_regions_and_holes(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -356,18 +416,6 @@ fn then_sketch_evaluates_regions_and_holes(
         actual_regions == expected_regions && actual_holes == expected_holes,
         "sketch '{sketch_id}' evaluated {actual_regions} closed region(s) and {actual_holes} hole(s), expected {expected_regions} and {expected_holes}"
     );
-    Ok(())
-}
-
-fn given_authored_all_four_sketch_primitives(world: &mut BddWorld) -> Result<(), StepError> {
-    for kind in [
-        SketchPrimitiveKind::Slot,
-        SketchPrimitiveKind::RegularPolygon,
-        SketchPrimitiveKind::ArcPolyline,
-        SketchPrimitiveKind::LinearHoleGrid,
-    ] {
-        author_single_primitive(world, kind)?;
-    }
     Ok(())
 }
 
@@ -501,20 +549,6 @@ fn then_linear_hole_grid_shifted_by_delta(
     )
 }
 
-fn when_remove_active_sketch_entity(world: &mut BddWorld) -> Result<(), StepError> {
-    let sketch_id = require_state!(world.sketches.p44_m4.primitives_sketch_id.clone());
-    let entity_id = require_state!(world.sketches.p44_m4.active_entity_id.clone());
-    let mut project = require_state!(world.take_project_doc(), "project");
-
-    world
-        .driver
-        .remove_sketch_entity(&mut project, &sketch_id, &entity_id)?;
-    world.mark_driver_exercised();
-    world.sketches.p44_m4.removed_entity_id = Some(entity_id);
-    world.install_project(project);
-    Ok(())
-}
-
 fn then_removed_entity_absent_and_regions_remain(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -553,36 +587,7 @@ fn then_removed_entity_absent_and_regions_remain(
     Ok(())
 }
 
-fn then_authored_primitives_contour_toolpath_non_empty(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let summary = world
-        .query_with_driver(|drv, env| drv.query_toolpath_summary(env, setup_idx, Some(0)))?
-        .map_err(|e| StepError::Assertion(format!("2D contour toolpath summary failed: {e}")))?;
-    let op_sum = require_step!(
-        summary.operations.first(),
-        "2D contour toolpath summary returned 0 operations"
-    );
-    let total_len = op_sum.cutting_distance_mm + op_sum.rapid_distance_mm;
-    ensure_step!(
-        op_sum.segment_count != 0 && total_len > 10.0,
-        "expected non-trivial 2D contour cutting toolpath, got {} segments ({total_len:.2} mm)",
-        op_sum.segment_count
-    );
-    world.record_observation("contour_cut_len_mm", format!("{total_len:.2}"));
-    Ok(())
-}
-
 // ── Custom .ttf outline typography & corrupt font rejection ──────────────────────────────────────
-
-pub(crate) fn given_corrupt_font_file_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
-    let corrupt_bytes = b"CORRUPT_NOT_A_VALID_SFNT_OR_TTF_FONT_FILE_1234567890";
-    let tmp = TempDiskFile::create("corrupt_font", "ttf", corrupt_bytes)?;
-    world.sketches.p44_m4.corrupt_font_file = Some(tmp);
-    world.sketches.p44_m4.corrupt_font_error = None;
-    Ok(())
-}
 
 fn ensure_lettering_project(world: &mut BddWorld) -> ProjectDocument {
     world.take_project_doc().unwrap_or_else(|| {
@@ -721,10 +726,6 @@ pub fn verify_corrupt_font_rejection(err: Option<&str>) -> Result<(), StepError>
         "corrupt font rejection error returned an empty message"
     );
     Ok(())
-}
-
-pub(crate) fn then_rejects_corrupt_font_file(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_corrupt_font_rejection(world.sketches.p44_m4.corrupt_font_error.as_deref())
 }
 
 fn polylines_aabb(polys: &[ArcPolyline2D]) -> Aabb2 {
@@ -877,20 +878,6 @@ fn ensure_complex_vector_project_setup(world: &mut BddWorld) {
     }
 }
 
-fn given_complex_dxf_drawing(world: &mut BddWorld) -> Result<(), StepError> {
-    world.sketches.p44_m4.complex_dxf_bytes = build_complex_dxf_bytes();
-    world.sketches.p44_m4.complex_dxf_report = None;
-    ensure_complex_vector_project_setup(world);
-    Ok(())
-}
-
-fn given_complex_svg_artwork(world: &mut BddWorld) -> Result<(), StepError> {
-    world.sketches.p44_m4.complex_svg_bytes = build_complex_svg_bytes();
-    world.sketches.p44_m4.complex_svg_report = None;
-    ensure_complex_vector_project_setup(world);
-    Ok(())
-}
-
 pub(crate) fn when_import_dxf_arcs_splines_blocks(world: &mut BddWorld) -> Result<(), StepError> {
     ensure_complex_vector_project_setup(world);
     let bytes = world.sketches.p44_m4.complex_dxf_bytes.clone();
@@ -949,45 +936,8 @@ pub(crate) fn when_import_svg_nested_transforms(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-/// Verifies an imported vector sketch resolved at least `min_regions` closed machinable regions.
-pub fn verify_imported_vector_min_regions(
-    label: &str,
-    actual_regions: usize,
-    min_regions: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        actual_regions >= min_regions,
-        "{label} expected at least {min_regions} closed machinable profiles, got {actual_regions}"
-    );
-    Ok(())
-}
-
-fn then_complex_dxf_resolves_closed_profiles(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let min_regions = args.usize("min_regions")?;
-    let rep = world
-        .query_with_driver(|drv, env| {
-            drv.query_sketch_inspection(env, "sk_complex_dxf", None, None)
-        })?
-        .map_err(|e| StepError::Assertion(format!("complex DXF sketch inspection failed: {e}")))?;
-    world.record_observation("complex_dxf.regions", rep.closed_region_count.to_string());
-    verify_imported_vector_min_regions("complex DXF", rep.closed_region_count, min_regions)
-}
-
-fn then_complex_svg_resolves_closed_profiles(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let min_regions = args.usize("min_regions")?;
-    let rep = world
-        .query_with_driver(|drv, env| {
-            drv.query_sketch_inspection(env, "sk_complex_svg", None, None)
-        })?
-        .map_err(|e| StepError::Assertion(format!("complex SVG sketch inspection failed: {e}")))?;
-    world.record_observation("complex_svg.regions", rep.closed_region_count.to_string());
-    verify_imported_vector_min_regions("complex SVG", rep.closed_region_count, min_regions)
+define_capture_verifiers! {
+    pub fn verify_imported_vector_min_regions(label: &str, actual_regions: usize, min_regions: usize) => actual_regions >= min_regions, "{label} expected at least {min_regions} closed machinable profiles, got {actual_regions}";
 }
 
 #[cfg(test)]

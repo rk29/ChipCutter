@@ -36,10 +36,13 @@ use crate::{
 };
 
 pub fn register(reg: &mut StepRegistry) {
-    reg.given(
-        "a vertical-step-block 3D model",
-        given_vertical_step_block_model,
-    );
+    reg.given("a vertical-step-block 3D model", |world| {
+        let overhang = world.vars.get_f64("overhang").unwrap_or(10.0);
+        let step = build_vertical_step_block_step(overhang)?;
+        attach_step_model_to_world(world, "vertical_step_block.step", step)?;
+        world.record_observation("vertical_step_overhang_mm", format!("{overhang:.3}"));
+        Ok(())
+    });
     reg.given_template(
         "a 3-axis setup with rectangular-box stock extending {overhang:VarNum} mm past the vertical wall",
         given_setup_stock_extending_overhang,
@@ -48,34 +51,36 @@ pub fn register(reg: &mut StepRegistry) {
         "a 2d-pocket operation with a flat-endmill cutter selecting the single vertical planar face",
         given_pocket_selecting_vertical_planar_face,
     );
-    reg.given(
-        "a rounded-end-bar 3D model",
-        given_rounded_end_bar_step_model,
-    );
+    reg.given("a rounded-end-bar 3D model", |world| {
+        let step = build_rounded_end_bar_step();
+        attach_step_model_to_world(world, "rounded_end_bar.step", step)
+    });
     reg.given(
         "a 3-axis setup with rectangular-box stock enclosing the bar",
         given_setup_stock_enclosing_bar,
     );
     reg.given_param(
         "a {op:VerticalWallOpKind} operation with a flat-endmill cutter selecting the single convex vertical cylindrical end face",
-        given_op_selecting_convex_bar_end_face,
+        |world, op_kind: VerticalWallOpKind| {
+configure_convex_bar_end_pocket_op(world, matches!(op_kind, VerticalWallOpKind::Adaptive2D))
+},
     );
     reg.given_param(
         "the operation uses {strategy:VerticalWallStrategy}",
         given_op_uses_vertical_wall_strategy,
     );
-    reg.given(
-        "an open-cylindrical-notch 3D model",
-        given_open_cylindrical_notch_model,
-    );
+    reg.given("an open-cylindrical-notch 3D model", |world| {
+        let step = build_open_cylindrical_notch_step();
+        attach_step_model_to_world(world, "open_cylindrical_notch.step", step)
+    });
     reg.given(
         "a 2d-pocket operation with a flat-endmill cutter selecting the single concave vertical cylindrical notch face",
         given_pocket_selecting_concave_notch_face,
     );
-    reg.given(
-        "a sloped-chamfer-block 3D model",
-        given_sloped_chamfer_block_model,
-    );
+    reg.given("a sloped-chamfer-block 3D model", |world| {
+        let step = build_sloped_chamfer_block_step()?;
+        attach_step_model_to_world(world, "sloped_chamfer_block.step", step)
+    });
     reg.given(
         "a 2d-pocket operation with a flat-endmill cutter selecting the sloped face",
         given_pocket_selecting_sloped_face,
@@ -88,19 +93,34 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "simulated stock removes the {overhang:VarNum} mm air-side stock margin down to the vertical wall bottom height",
-        then_stock_removes_overhang_margin,
+        |world, args| {
+let overhang = args.var_num("overhang")?;
+    let probes = world.mesh_features_vcarve.vertical_wall_probes.clone();
+    let removed_vol = probe_and_verify_p52_stock_probes(world, &probes)?;
+    // Expected removed margin volume >= 50% of (overhang * 40 * 10) mm^3.
+    let min_expected_vol = overhang * 40.0 * 10.0 * 0.5;
+    ensure_step!(
+        removed_vol >= min_expected_vol,
+        "removed volume {removed_vol:.1} mm^3 is below expected overhang margin removal >= {min_expected_vol:.1} mm^3 (overhang={overhang:.2} mm)"
+    );
+    Ok(())
+},
     );
     reg.then(
         "simulated stock removes both rectangular bar-end corners past arc tangency with zero residual corner cusps",
-        then_stock_removes_bar_end_corners_zero_cusps,
+        |world| { let probes = world.mesh_features_vcarve.vertical_wall_probes.clone(); let _ = probe_and_verify_p52_stock_probes(world, &probes)?; Ok(()) },
     );
     reg.then(
         "simulated stock clears the concave cylindrical notch cavity down to its floor height",
-        then_stock_clears_concave_notch_cavity,
+        |world| {
+            let probes = world.mesh_features_vcarve.vertical_wall_probes.clone();
+            let _ = probe_and_verify_p52_stock_probes(world, &probes)?;
+            Ok(())
+        },
     );
     reg.then(
         "toolpath generation fails with an unsupported-pocket-face-orientation CAM error",
-        then_gen_fails_unsupported_pocket_face_orientation,
+        |world| verify_unsupported_pocket_face_orientation_error(&world.cam_2d.last_gen_errors),
     );
 }
 
@@ -202,14 +222,6 @@ pub(crate) fn probe_and_verify_p52_stock_probes(
     synthetic_sim.ray_probes = ray_results;
     verify_simulated_stock_probes(&synthetic_sim, probes)?;
     Ok(metrics.removed_volume_mm3)
-}
-
-fn given_vertical_step_block_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let overhang = world.vars.get_f64("overhang").unwrap_or(10.0);
-    let step = build_vertical_step_block_step(overhang)?;
-    attach_step_model_to_world(world, "vertical_step_block.step", step)?;
-    world.record_observation("vertical_step_overhang_mm", format!("{overhang:.3}"));
-    Ok(())
 }
 
 fn given_setup_stock_extending_overhang(
@@ -331,11 +343,6 @@ fn given_pocket_selecting_vertical_planar_face(world: &mut BddWorld) -> Result<(
     ];
     register_vertical_probes_on_sim_plan(world, probes);
     Ok(())
-}
-
-fn given_rounded_end_bar_step_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let step = build_rounded_end_bar_step();
-    attach_step_model_to_world(world, "rounded_end_bar.step", step)
 }
 
 pub(crate) fn given_setup_stock_enclosing_bar(world: &mut BddWorld) -> Result<(), StepError> {
@@ -478,13 +485,6 @@ pub(crate) fn configure_convex_bar_end_pocket_op(
     Ok(())
 }
 
-fn given_op_selecting_convex_bar_end_face(
-    world: &mut BddWorld,
-    op_kind: VerticalWallOpKind,
-) -> Result<(), StepError> {
-    configure_convex_bar_end_pocket_op(world, matches!(op_kind, VerticalWallOpKind::Adaptive2D))
-}
-
 fn given_op_uses_vertical_wall_strategy(
     world: &mut BddWorld,
     strategy: VerticalWallStrategy,
@@ -512,11 +512,6 @@ fn given_op_uses_vertical_wall_strategy(
     drop(project);
     world.record_observation("vertical_wall_strategy", format!("{strategy:?}"));
     Ok(())
-}
-
-fn given_open_cylindrical_notch_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let step = build_open_cylindrical_notch_step();
-    attach_step_model_to_world(world, "open_cylindrical_notch.step", step)
 }
 
 fn given_pocket_selecting_concave_notch_face(world: &mut BddWorld) -> Result<(), StepError> {
@@ -627,11 +622,6 @@ fn given_pocket_selecting_concave_notch_face(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-fn given_sloped_chamfer_block_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let step = build_sloped_chamfer_block_step()?;
-    attach_step_model_to_world(world, "sloped_chamfer_block.step", step)
-}
-
 fn given_pocket_selecting_sloped_face(world: &mut BddWorld) -> Result<(), StepError> {
     let doc = require_state!(world.cad_doc.as_ref());
     let sloped_fid: FaceId = doc
@@ -713,38 +703,4 @@ fn then_vertical_pocket_enters_from_free_air(world: &mut BddWorld) -> Result<(),
         rep.stock_max_outside_xy_mm
     );
     Ok(())
-}
-
-fn then_stock_removes_overhang_margin(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let overhang = args.var_num("overhang")?;
-    let probes = world.mesh_features_vcarve.vertical_wall_probes.clone();
-    let removed_vol = probe_and_verify_p52_stock_probes(world, &probes)?;
-    // Expected removed margin volume >= 50% of (overhang * 40 * 10) mm^3.
-    let min_expected_vol = overhang * 40.0 * 10.0 * 0.5;
-    ensure_step!(
-        removed_vol >= min_expected_vol,
-        "removed volume {removed_vol:.1} mm^3 is below expected overhang margin removal >= {min_expected_vol:.1} mm^3 (overhang={overhang:.2} mm)"
-    );
-    Ok(())
-}
-
-fn then_stock_removes_bar_end_corners_zero_cusps(world: &mut BddWorld) -> Result<(), StepError> {
-    let probes = world.mesh_features_vcarve.vertical_wall_probes.clone();
-    let _ = probe_and_verify_p52_stock_probes(world, &probes)?;
-    Ok(())
-}
-
-fn then_stock_clears_concave_notch_cavity(world: &mut BddWorld) -> Result<(), StepError> {
-    let probes = world.mesh_features_vcarve.vertical_wall_probes.clone();
-    let _ = probe_and_verify_p52_stock_probes(world, &probes)?;
-    Ok(())
-}
-
-fn then_gen_fails_unsupported_pocket_face_orientation(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    verify_unsupported_pocket_face_orientation_error(&world.cam_2d.last_gen_errors)
 }

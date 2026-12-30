@@ -100,11 +100,17 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "reloading the saved project preserves the configured state identically",
-        then_reloading_saved_project_preserves_state,
+        |world| {
+            let check = require_state!(world.cam_2d.expected_reload_check, "expected_reload_check");
+            check(world)
+        },
     );
     reg.then(
         "the imported model bounds match the generated dimensions within geometric tolerance",
-        then_imported_model_bounds_match,
+        |world| {
+            let check = require_state!(world.cam_2d.expected_model_bounds_check);
+            check(world)
+        },
     );
 
     tools_and_fusion::register(reg);
@@ -271,14 +277,4 @@ fn then_cam_toolpath_gen_fails_with_kind(
             crate::steps::cam_3d::then_waterline_excluded_slope_error(world)
         }
     }
-}
-
-fn then_reloading_saved_project_preserves_state(world: &mut BddWorld) -> Result<(), StepError> {
-    let check = require_state!(world.cam_2d.expected_reload_check, "expected_reload_check");
-    check(world)
-}
-
-fn then_imported_model_bounds_match(world: &mut BddWorld) -> Result<(), StepError> {
-    let check = require_state!(world.cam_2d.expected_model_bounds_check);
-    check(world)
 }

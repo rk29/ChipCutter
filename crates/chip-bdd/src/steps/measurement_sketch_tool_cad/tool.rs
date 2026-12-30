@@ -24,11 +24,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.given_template(
         "a project tool library containing a flat endmill with stickout {stickout:VarNum} mm and a multi-step collet holder",
-        given_tool_lib_flat_with_stickout_holder,
+        |world, args| {
+let stickout = args.var_num("stickout")?;
+    let tool = flat_endmill("p54_holder_flat", 3, 6.0)
+        .flute_length(16.0)
+        .stickout(stickout)
+        .overall_length((stickout + 24.0).max(50.0))
+        .build();
+    init_tool_caliper_project(world, tool)?;
+    Ok(())
+},
     );
     reg.given(
         "a project tool library containing a standard flat endmill",
-        given_tool_lib_standard_flat_endmill,
+        |world| {
+            let tool = flat_endmill("p54_std_flat", 1, 6.0).build();
+            init_tool_caliper_project(world, tool)?;
+            Ok(())
+        },
     );
 
     reg.when_template(
@@ -41,7 +54,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I inspect the cutter and holder assembly profile",
-        when_inspect_cutter_and_holder_profile,
+        |world| {
+            let tool_id = active_caliper_tool_id(world)?;
+            let rep = require_ok!(
+                world.query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[]))?,
+                "query_tool_profile('{tool_id}') failed"
+            );
+            world.record_observation("cutter.holder_steps", rep.holder_steps.len().to_string());
+            world.record_observation(
+                "cutter.holder_start_z_mm",
+                format!("{:.4}", rep.holder_start_z_mm),
+            );
+            world.measurement_queries.last_tool_profile = Some(rep);
+            Ok(())
+        },
     );
     reg.when_param(
         "I submit an invalid {fault:P54CutterProfileFault} cutter profile query",
@@ -50,7 +76,19 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     reg.then_template(
         "I expect that inspected cutter tip diameter is between {low:VarNum} and {high:VarNum} mm",
-        then_inspected_cutter_tip_diameter_between,
+        |world, args| {
+            let low = args.var_num("low")?;
+            let high = args.var_num("high")?;
+            let tip = require_step!(
+                world
+                    .measurement_queries
+                    .last_tool_profile
+                    .as_ref()
+                    .and_then(|r| r.tip_diameter_mm),
+                "inspected tool missing tip_diameter_mm"
+            );
+            assert_quant_between(world, "cutter.tip_diameter_mm", tip, low, high, "mm")
+        },
     );
     reg.then_template(
         "I expect that inspected cutter taper half-angle is between {low:VarNum} and {high:VarNum} degrees",
@@ -66,11 +104,30 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that inspected holder step count is >= {min:usize}",
-        then_inspected_holder_step_count_ge,
+        |world, args| {
+            let min = args.usize("min")?;
+            let count = require_state!(world.measurement_queries.last_tool_profile.as_ref())
+                .holder_steps
+                .len();
+            assert_quant_metric(
+                world,
+                "cutter.holder_step_count",
+                count as f64,
+                QuantCmp::Ge,
+                min as f64,
+                "",
+            )
+        },
     );
     reg.then_template(
         "I expect that inspected holder starting height is between {low:VarNum} and {high:VarNum} mm",
-        then_inspected_holder_starting_height_between,
+        |world, args| {
+let low = args.var_num("low")?;
+    let high = args.var_num("high")?;
+    let start_z =
+        require_state!(world.measurement_queries.last_tool_profile.as_ref()).holder_start_z_mm;
+    assert_quant_between(world, "cutter.holder_start_z_mm", start_z, low, high, "mm")
+},
     );
     reg.then_param(
         "the cutter profile query is rejected with a {fault:P54CutterProfileFault} error",
@@ -163,26 +220,6 @@ fn given_tool_lib_relieved_neck_with_holder(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn given_tool_lib_flat_with_stickout_holder(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let stickout = args.var_num("stickout")?;
-    let tool = flat_endmill("p54_holder_flat", 3, 6.0)
-        .flute_length(16.0)
-        .stickout(stickout)
-        .overall_length((stickout + 24.0).max(50.0))
-        .build();
-    init_tool_caliper_project(world, tool)?;
-    Ok(())
-}
-
-fn given_tool_lib_standard_flat_endmill(world: &mut BddWorld) -> Result<(), StepError> {
-    let tool = flat_endmill("p54_std_flat", 1, 6.0).build();
-    init_tool_caliper_project(world, tool)?;
-    Ok(())
-}
-
 fn when_inspect_tapered_cutter_at_dz(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -240,21 +277,6 @@ fn when_inspect_relieved_neck_at_zone(
     Ok(())
 }
 
-fn when_inspect_cutter_and_holder_profile(world: &mut BddWorld) -> Result<(), StepError> {
-    let tool_id = active_caliper_tool_id(world)?;
-    let rep = require_ok!(
-        world.query_with_driver(|drv, env| drv.query_tool_profile(env, &tool_id, &[]))?,
-        "query_tool_profile('{tool_id}') failed"
-    );
-    world.record_observation("cutter.holder_steps", rep.holder_steps.len().to_string());
-    world.record_observation(
-        "cutter.holder_start_z_mm",
-        format!("{:.4}", rep.holder_start_z_mm),
-    );
-    world.measurement_queries.last_tool_profile = Some(rep);
-    Ok(())
-}
-
 fn when_submit_invalid_cutter_profile_query(
     world: &mut BddWorld,
     fault: P54CutterProfileFault,
@@ -276,23 +298,6 @@ fn when_submit_invalid_cutter_profile_query(
         }
     }
     Ok(())
-}
-
-fn then_inspected_cutter_tip_diameter_between(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let low = args.var_num("low")?;
-    let high = args.var_num("high")?;
-    let tip = require_step!(
-        world
-            .measurement_queries
-            .last_tool_profile
-            .as_ref()
-            .and_then(|r| r.tip_diameter_mm),
-        "inspected tool missing tip_diameter_mm"
-    );
-    assert_quant_between(world, "cutter.tip_diameter_mm", tip, low, high, "mm")
 }
 
 fn then_inspected_cutter_taper_half_angle_between(
@@ -365,35 +370,6 @@ fn then_inspected_cutter_zone_is(
         expected_zone
     );
     Ok(())
-}
-
-fn then_inspected_holder_step_count_ge(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let min = args.usize("min")?;
-    let count = require_state!(world.measurement_queries.last_tool_profile.as_ref())
-        .holder_steps
-        .len();
-    assert_quant_metric(
-        world,
-        "cutter.holder_step_count",
-        count as f64,
-        QuantCmp::Ge,
-        min as f64,
-        "",
-    )
-}
-
-fn then_inspected_holder_starting_height_between(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let low = args.var_num("low")?;
-    let high = args.var_num("high")?;
-    let start_z =
-        require_state!(world.measurement_queries.last_tool_profile.as_ref()).holder_start_z_mm;
-    assert_quant_between(world, "cutter.holder_start_z_mm", start_z, low, high, "mm")
 }
 
 pub(super) fn then_cutter_profile_query_rejected(

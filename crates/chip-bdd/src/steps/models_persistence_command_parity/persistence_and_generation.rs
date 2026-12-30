@@ -44,7 +44,23 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "the project has been saved to a sibling output directory via Save As",
-        given_project_saved_as_for_undo,
+        |world| {
+            let base_dir = create_private_temp_extract_dir("bdd_p58_undo_save_as")
+                .map_err(|e| StepError::Execution(format!("create undo save-as temp dir: {e}")))?;
+            let source_dir = base_dir.join("src_job");
+            let output_dir = base_dir.join("out_job");
+            std::fs::create_dir_all(&source_dir)
+                .map_err(|e| StepError::Execution(format!("create source_dir: {e}")))?;
+            let _ = world.dispatch_models_persistence_command(
+                ModelsPersistenceCommandRequest::SaveProjectAs {
+                    source_dir,
+                    output_dir,
+                    output_file_name: "saved_after_rename.chip.toml".to_string(),
+                },
+            )?;
+            world.models_persistence_commands.has_pending_undo = true;
+            Ok(())
+        },
     );
 
     // ── When ─────────────────────────────────────────────────────────────────────────────────────
@@ -66,7 +82,22 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_template(
         "I submit an invalid {fault:PersistenceGenFault} project creation or filtered generation request",
-        when_submit_invalid_persistence_gen_fault,
+        |world, args| {
+let fault = args.param::<PersistenceGenFault>("fault")?;
+    match world.dispatch_models_persistence_command(
+        ModelsPersistenceCommandRequest::SubmitInvalidPersistenceGenFault { fault },
+    )? {
+        ModelsPersistenceCommandOutcome::PersistenceGenFaultObserved(obs) => {
+            world.record_observation("persistence_gen_fault", fault.as_token());
+            world.record_observation("persistence_gen_rejected", obs.rejected.to_string());
+            world.models_persistence_commands.last_persistence_gen_fault = Some(obs);
+            Ok(())
+        }
+        other => Err(StepError::Execution(format!(
+            "unexpected persistence/gen fault outcome: {other:?}"
+        ))),
+    }
+},
     );
 
     // ── Then ─────────────────────────────────────────────────────────────────────────────────────
@@ -299,24 +330,6 @@ fn given_setup_renamed_for_undo(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn given_project_saved_as_for_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    let base_dir = create_private_temp_extract_dir("bdd_p58_undo_save_as")
-        .map_err(|e| StepError::Execution(format!("create undo save-as temp dir: {e}")))?;
-    let source_dir = base_dir.join("src_job");
-    let output_dir = base_dir.join("out_job");
-    std::fs::create_dir_all(&source_dir)
-        .map_err(|e| StepError::Execution(format!("create source_dir: {e}")))?;
-    let _ = world.dispatch_models_persistence_command(
-        ModelsPersistenceCommandRequest::SaveProjectAs {
-            source_dir,
-            output_dir,
-            output_file_name: "saved_after_rename.chip.toml".to_string(),
-        },
-    )?;
-    world.models_persistence_commands.has_pending_undo = true;
-    Ok(())
-}
-
 // ── When Implementations ─────────────────────────────────────────────────────────────────────────
 
 fn when_create_rotary_project(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -425,26 +438,6 @@ fn when_run_filtered_gen_downstream_rest(world: &mut BddWorld) -> Result<(), Ste
     }
 }
 
-fn when_submit_invalid_persistence_gen_fault(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let fault = args.param::<PersistenceGenFault>("fault")?;
-    match world.dispatch_models_persistence_command(
-        ModelsPersistenceCommandRequest::SubmitInvalidPersistenceGenFault { fault },
-    )? {
-        ModelsPersistenceCommandOutcome::PersistenceGenFaultObserved(obs) => {
-            world.record_observation("persistence_gen_fault", fault.as_token());
-            world.record_observation("persistence_gen_rejected", obs.rejected.to_string());
-            world.models_persistence_commands.last_persistence_gen_fault = Some(obs);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected persistence/gen fault outcome: {other:?}"
-        ))),
-    }
-}
-
 // ── Pure Read-Only Verifiers (Negative-Tested in `p58_negative_tests.rs`) ────────────────────────
 
 pub fn verify_uses_rotary_machine(project: &ProjectDocument) -> Result<(), StepError> {
@@ -504,13 +497,9 @@ pub fn verify_cylinder_stock_default_origin(project: &ProjectDocument) -> Result
     }
 }
 
-pub fn verify_uses_3axis_machine(project: &ProjectDocument) -> Result<(), StepError> {
-    ensure_step!(
-        project.machine_id.as_deref() == Some("milo-1.5"),
-        "expected 3-axis machine 'milo-1.5', got {:?}",
-        project.machine_id
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_uses_3axis_machine(project: &ProjectDocument) => project.machine_id.as_deref() == Some("milo-1.5"), "expected 3-axis machine 'milo-1.5', got {:?}",
+        project.machine_id;
 }
 
 pub fn verify_fixed_box_stock_dims(
@@ -630,13 +619,9 @@ pub fn verify_tools_ordered_deterministically(project: &ProjectDocument) -> Resu
     Ok(())
 }
 
-pub fn verify_op_generated(obs: &P58FilteredGenObs, op_id: &str) -> Result<(), StepError> {
-    ensure_step!(
-        obs.generated_op_ids.iter().any(|id| id == op_id),
-        "expected operation '{op_id}' to have a generated toolpath; generated={:?}",
-        obs.generated_op_ids
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_op_generated(obs: &P58FilteredGenObs, op_id: &str) => obs.generated_op_ids.iter().any(|id| id == op_id), "expected operation '{op_id}' to have a generated toolpath; generated={:?}",
+        obs.generated_op_ids;
 }
 
 pub fn verify_unrelated_op_unsuppressed(
@@ -681,23 +666,15 @@ pub fn verify_unrelated_op_dirty_without_toolpath(
     Ok(())
 }
 
-pub fn verify_persistence_gen_fault_rejected(
-    obs: &P58PersistenceGenFaultObs,
-    expected_fault: PersistenceGenFault,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.fault == expected_fault,
-        "expected fault {:?}, recorded {:?}",
+define_multi_verifiers! {
+    pub fn verify_persistence_gen_fault_rejected(obs: &P58PersistenceGenFaultObs, expected_fault: PersistenceGenFault) {
+        obs.fault == expected_fault => "expected fault {:?}, recorded {:?}",
         expected_fault,
-        obs.fault
-    );
-    ensure_step!(obs.rejected, "fault {:?} was not rejected", expected_fault);
-    ensure_step!(
-        !obs.error_message.trim().is_empty(),
-        "fault {:?} produced an empty error message",
-        expected_fault
-    );
-    Ok(())
+        obs.fault;
+        obs.rejected => "fault {:?} was not rejected", expected_fault;
+        !obs.error_message.trim().is_empty() => "fault {:?} produced an empty error message",
+        expected_fault;
+    }
 }
 
 pub fn verify_setup_name_equals(

@@ -235,11 +235,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "all 9 2.5D and specialty Operation Inspector Passes tabs render non-empty text with 0 exotic glyphs",
-        then_verify_passes_25d_rendered,
+        then_slot!(gui_state.inspectors_modals.passes_25d => verify_passes_25d_rendered),
     );
     reg.then(
         "the active 2.5D operation stepdown changes and its status becomes Dirty",
-        then_verify_passes_25d_stepdown_edit,
+        then_slot!(gui_state.inspectors_modals.passes_25d => verify_passes_25d_stepdown_edit),
     );
     reg.then(
         "the active 2.5D operation restores its original stepdown and Clean status",
@@ -265,11 +265,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "all 8 3D surface and 4-axis rotary Operation Inspector Passes tabs render non-empty text with 0 exotic glyphs",
-        then_verify_passes_3d_rendered,
+        then_slot!(gui_state.inspectors_modals.passes_3d_rotary => verify_passes_3d_rendered),
     );
     reg.then(
         "the active 3D Parallel operation stepover changes to the new value",
-        then_verify_passes_3d_stepover_edit,
+        then_slot!(gui_state.inspectors_modals.passes_3d_rotary => verify_passes_3d_stepover_edit),
     );
     reg.then(
         "the active 3D Parallel operation restores its original stepover",
@@ -291,11 +291,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "all 5 shared Operation Inspector tabs render non-empty text with 0 exotic glyphs",
-        then_verify_shared_op_tabs_rendered,
+        then_slot!(gui_state.inspectors_modals.op_shared_advisor => verify_shared_op_tabs_rendered),
     );
     reg.then(
         "the Machinability Advisor fix reduces the hazard severity or finding count and updates operation parameters",
-        then_verify_advisor_fix_applied,
+        then_slot!(gui_state.inspectors_modals.op_shared_advisor => verify_advisor_fix_applied),
     );
 
     // Setup Inspector outline across 5 tabs/sections
@@ -333,61 +333,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a cutter has been embedded into the active project from the Tool Library dialog",
         given_tool_embedded_from_library_dialog,
     );
-    reg.when(
-        "I create a custom cutter in the Tool Library dialog",
-        when_tool_library_create_cutter,
+    reg.when_param(
+        "I perform the {action:ToolLibraryModalAction} action in the Tool Library dialog",
+        when_tool_library_modal_action,
     );
-    reg.when(
-        "I switch the selected custom cutter geometry to Ball Endmill",
-        when_tool_library_edit_ball_geometry,
-    );
-    reg.when(
-        "I add a material cutting preset to the selected cutter",
-        when_tool_library_add_preset,
-    );
-    reg.when(
-        "I clone the selected custom cutter in the Tool Library dialog",
-        when_tool_library_clone_cutter,
-    );
-    reg.when(
-        "I delete the selected custom cutter in the Tool Library dialog",
-        when_tool_library_delete_cutter,
-    );
-    reg.when(
-        "I import a Fusion 360 tool library in the Tool Library dialog",
-        when_tool_library_import_fusion,
-    );
-    reg.when(
-        "I embed the selected cutter into the active project",
-        when_tool_library_embed_selected,
-    );
-    reg.then(
-        "global tool count increases by 1",
-        then_verify_global_tool_count_increased,
-    );
-    reg.then(
-        "global tool count decreases by 1",
-        then_verify_global_tool_count_decreased,
-    );
-    reg.then(
-        "the selected custom cutter has Ball Endmill geometry",
-        then_verify_selected_cutter_ball_geometry,
-    );
-    reg.then(
-        "the selected custom cutter preset count increases by 1",
-        then_verify_selected_cutter_preset_increased,
-    );
-    reg.then(
-        "at least 1 Fusion cutter is imported into the Tool Library",
-        then_verify_fusion_imported_count,
-    );
-    reg.then(
-        "the active project tool count increases by 1",
-        then_verify_project_tool_count_increased,
-    );
-    reg.then(
-        "the Project Tool Inspector renders with 0 exotic glyphs",
-        then_verify_project_tool_inspector_rendered,
+    reg.then_param(
+        "the Tool Library dialog confirms the {action:ToolLibraryModalAction} result",
+        then_tool_library_modal_action,
     );
     reg.then(
         "the active project tool count returns to its pre-embed count",
@@ -395,101 +347,25 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
 
     // Machine Manager & Post Profile Inspector
-    reg.given(
-        "the Machine Manager dialog is open on the built-in machine profile",
-        given_machine_manager_open_on_builtin,
+    reg.given_param(
+        "the {kind:ProfileModalKind} profile dialog is open on the built-in profile",
+        given_profile_modal_open_on_builtin,
     );
-    reg.given(
-        "a custom machine profile has been cloned in the Machine Manager dialog",
-        given_custom_machine_cloned_in_dialog,
+    reg.given_param(
+        "a custom {kind:ProfileModalKind} profile has been cloned in the profile dialog",
+        given_custom_profile_cloned_in_dialog,
     );
-    reg.given(
-        "the Post-Processor Profile dialog is open on the built-in post-processor profile",
-        given_post_profile_dialog_open_on_builtin,
+    reg.when_template(
+        "I perform the {action:ProfileModalAction} action in the {kind:ProfileModalKind} profile dialog",
+        when_profile_modal_action,
     );
-    reg.given(
-        "a custom post-processor profile has been cloned in the Post-Processor Profile dialog",
-        given_custom_post_profile_cloned_in_dialog,
+    reg.then_param(
+        "the {kind:ProfileModalKind} profile dialog stays within 1 px drift across 10 frames",
+        then_verify_profile_modal_stability,
     );
-    reg.when(
-        "I attempt to delete the built-in machine profile",
-        when_attempt_delete_builtin_machine,
-    );
-    reg.when(
-        "I clone a custom machine profile in the Machine Manager dialog",
-        when_clone_custom_machine_in_dialog,
-    );
-    reg.when(
-        "I edit the custom machine profile spindle speed in the Machine Manager dialog",
-        when_edit_custom_machine_in_dialog,
-    );
-    reg.when(
-        "I delete the custom machine profile in the Machine Manager dialog",
-        when_delete_custom_machine_in_dialog,
-    );
-    reg.when(
-        "I attempt to delete the built-in post-processor profile",
-        when_attempt_delete_builtin_post_profile,
-    );
-    reg.when(
-        "I clone a custom post-processor profile in the Post-Processor Profile dialog",
-        when_clone_custom_post_profile_in_dialog,
-    );
-    reg.when(
-        "I edit the custom post-processor profile coordinate decimals in the Post-Processor Profile dialog",
-        when_edit_custom_post_profile_in_dialog,
-    );
-    reg.when(
-        "I delete the custom post-processor profile in the Post-Processor Profile dialog",
-        when_delete_custom_post_profile_in_dialog,
-    );
-    reg.then(
-        "the Machine Manager dialog stays within 1 px drift across 10 frames",
-        then_verify_machine_manager_stability,
-    );
-    reg.then(
-        "deleting the built-in machine profile is rejected",
-        then_verify_builtin_machine_delete_rejected,
-    );
-    reg.then(
-        "the cloned custom machine profile is present in the machine list",
-        then_verify_custom_machine_present,
-    );
-    reg.then(
-        "the custom machine profile persists the edited spindle speed",
-        then_verify_custom_machine_spindle_edited,
-    );
-    reg.then(
-        "the custom machine profile is absent from the machine list",
-        then_verify_custom_machine_absent,
-    );
-    reg.then(
-        "the built-in machine profile remains present",
-        then_verify_builtin_machine_present,
-    );
-    reg.then(
-        "the Post-Processor Profile dialog stays within 1 px drift across 10 frames",
-        then_verify_post_profile_stability,
-    );
-    reg.then(
-        "deleting the built-in post-processor profile is rejected",
-        then_verify_builtin_post_delete_rejected,
-    );
-    reg.then(
-        "the cloned custom post-processor profile is present in the available post profiles",
-        then_verify_custom_post_present,
-    );
-    reg.then(
-        "the custom post-processor profile persists the edited coordinate decimals",
-        then_verify_custom_post_decimals_edited,
-    );
-    reg.then(
-        "the custom post-processor profile is absent from the available post profiles",
-        then_verify_custom_post_absent,
-    );
-    reg.then(
-        "the built-in post-processor profile remains present",
-        then_verify_builtin_post_present,
+    reg.then_template(
+        "the {kind:ProfileModalKind} profile dialog confirms the {action:ProfileModalAction} result",
+        then_verify_profile_modal_action,
     );
 
     // Settings & Project Properties
@@ -1014,35 +890,17 @@ pub fn verify_passes_25d_rendered(cap: &Passes25dCapture) -> Result<(), StepErro
     Ok(())
 }
 
-/// Pure read-only verifier for 2.5D stepdown edit & Dirty status transition.
-pub fn verify_passes_25d_stepdown_edit(cap: &Passes25dCapture) -> Result<(), StepError> {
-    ensure_step!(
-        (cap.stepdown_after_edit_mm - cap.stepdown_before_mm).abs() >= 1e-6,
-        "editing pass stepdown did not mutate operation parameter"
-    );
-    ensure_step!(
-        cap.status_after_edit == OperationStatus::Dirty,
-        "editing pass stepdown must mark operation Dirty, got {:?}",
-        cap.status_after_edit
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_passes_25d_stepdown_edit(cap: &Passes25dCapture) {
+        (cap.stepdown_after_edit_mm - cap.stepdown_before_mm).abs() >= 1e-6 => "editing pass stepdown did not mutate operation parameter";
+        cap.status_after_edit == OperationStatus::Dirty => "editing pass stepdown must mark operation Dirty, got {:?}",
+        cap.status_after_edit;
+    }
 }
 
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_passes_25d_capture(cap: &Passes25dCapture) -> Result<(), StepError> {
-    verify_passes_25d_rendered(cap)?;
-    verify_passes_25d_stepdown_edit(cap)
-}
-
-fn then_verify_passes_25d_rendered(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.passes_25d.as_ref());
-    verify_passes_25d_rendered(cap)
-}
-
-fn then_verify_passes_25d_stepdown_edit(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.passes_25d.as_ref());
-    verify_passes_25d_stepdown_edit(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_passes_25d_capture(cap: &Passes25dCapture) => [verify_passes_25d_rendered, verify_passes_25d_stepdown_edit];
 }
 
 // ── 3D Surface & 4-Axis Rotary Pass Tabs ─────────────────────────────────────────────
@@ -1247,30 +1105,13 @@ pub fn verify_passes_3d_rendered(cap: &Passes3dRotaryCapture) -> Result<(), Step
     Ok(())
 }
 
-/// Pure read-only verifier for 3D Parallel stepover edit.
-pub fn verify_passes_3d_stepover_edit(cap: &Passes3dRotaryCapture) -> Result<(), StepError> {
-    ensure_step!(
-        (cap.stepover_after_edit_mm - cap.stepover_before_mm).abs() >= 1e-6,
-        "editing 3D pass stepover did not update parameter"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_passes_3d_stepover_edit(cap: &Passes3dRotaryCapture) => (cap.stepover_after_edit_mm - cap.stepover_before_mm).abs() >= 1e-6, "editing 3D pass stepover did not update parameter";
 }
 
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_passes_3d_rotary_capture(cap: &Passes3dRotaryCapture) -> Result<(), StepError> {
-    verify_passes_3d_rendered(cap)?;
-    verify_passes_3d_stepover_edit(cap)
-}
-
-fn then_verify_passes_3d_rendered(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.passes_3d_rotary.as_ref());
-    verify_passes_3d_rendered(cap)
-}
-
-fn then_verify_passes_3d_stepover_edit(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.passes_3d_rotary.as_ref());
-    verify_passes_3d_stepover_edit(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_passes_3d_rotary_capture(cap: &Passes3dRotaryCapture) => [verify_passes_3d_rendered, verify_passes_3d_stepover_edit];
 }
 
 // ── Shared Operation Inspector Tabs & Machinability Advisor One-Click Fix ────────────
@@ -1532,38 +1373,17 @@ pub fn verify_shared_op_tabs_rendered(cap: &OpSharedAdvisorCapture) -> Result<()
     Ok(())
 }
 
-/// Pure read-only verifier for Machinability Advisor one-click fix.
-pub fn verify_advisor_fix_applied(cap: &OpSharedAdvisorCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.advisor_had_hazard_before,
-        "expected Machinability Advisor to detect a hazard before one-click fix"
-    );
-    ensure_step!(
-        cap.advisor_button_found && cap.fix_applied_via_ui && cap.undo_recorded_for_fix,
-        "Machinability Advisor one-click fix button did not apply via UI: {cap:?}"
-    );
-    ensure_step!(
-        cap.hazard_cleared_after_fix,
-        "applying Machinability Advisor one-click fix did not clear or reduce the cutting hazard"
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_advisor_fix_applied(cap: &OpSharedAdvisorCapture) {
+        cap.advisor_had_hazard_before => "expected Machinability Advisor to detect a hazard before one-click fix";
+        cap.advisor_button_found && cap.fix_applied_via_ui && cap.undo_recorded_for_fix => "Machinability Advisor one-click fix button did not apply via UI: {cap:?}";
+        cap.hazard_cleared_after_fix => "applying Machinability Advisor one-click fix did not clear or reduce the cutting hazard";
+    }
 }
 
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_op_shared_advisor_capture(cap: &OpSharedAdvisorCapture) -> Result<(), StepError> {
-    verify_shared_op_tabs_rendered(cap)?;
-    verify_advisor_fix_applied(cap)
-}
-
-fn then_verify_shared_op_tabs_rendered(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.op_shared_advisor.as_ref());
-    verify_shared_op_tabs_rendered(cap)
-}
-
-fn then_verify_advisor_fix_applied(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.op_shared_advisor.as_ref());
-    verify_advisor_fix_applied(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_op_shared_advisor_capture(cap: &OpSharedAdvisorCapture) => [verify_shared_op_tabs_rendered, verify_advisor_fix_applied];
 }
 
 // ── Setup Inspector All Tabs ─────────────────────────────────────────────────────────

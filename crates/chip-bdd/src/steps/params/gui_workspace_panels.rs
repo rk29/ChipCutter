@@ -25,6 +25,21 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<WcsOriginSourceChoice>();
     reg.register_param::<ToolLibraryScopeChoice>();
     reg.register_param::<SimHeatmapVisualMode>();
+    reg.register_param::<SetupWcsInspectorAction>();
+    reg.register_param::<SetupFixtureCrudAction>();
+    reg.register_param::<FixturePlateInspectorAction>();
+    reg.register_param::<MultiPartPlacementAction>();
+    reg.register_param::<OpToolTabAction>();
+    reg.register_param::<OpGeometryTabAction>();
+    reg.register_param::<ToolLibraryFilterAction>();
+    reg.register_param::<ToolLibraryPresetGuardAction>();
+    reg.register_param::<BrowserNonSetupItemAction>();
+    reg.register_param::<BrowserSetupItemAction>();
+    reg.register_param::<SimTimelineControlAction>();
+    reg.register_param::<MachineManagerDialogAction>();
+    reg.register_param::<ToolLibraryModalAction>();
+    reg.register_param::<ProfileModalKind>();
+    reg.register_param::<ProfileModalAction>();
 }
 
 define_step_param! {
@@ -198,5 +213,150 @@ define_step_param! {
         ErrorDeviation => "error-deviation",
         CuttingSpeed => "cutting-speed",
         SurfaceFinish => "surface-finish",
+    }
+
+    /// Setup Inspector WCS orientation, target bodies, and legacy-pose action.
+    pub enum SetupWcsInspectorAction {
+        ResetTargetBodies => "reset-target-bodies",
+        MigrateLegacyPose => "migrate-legacy-pose",
+        ClearLegacyPose => "clear-legacy-pose",
+        ApplyQuickPosePresets => "apply-quick-pose-presets",
+        SwitchG55ModelXyz => "switch-g55-model-xyz",
+        ConfigureSelectZx => "configure-select-zx",
+        ConfigureSelectXyFineRot => "configure-select-xy-fine-rot",
+        ResetFineRot => "reset-fine-rot",
+    }
+
+    /// Setup Inspector fixture CRUD, visibility, rotary, or heights tab action.
+    pub enum SetupFixtureCrudAction {
+        ToggleDisplayAndAvoidance => "toggle-display-and-avoidance",
+        DuplicateFixture => "duplicate-fixture",
+        DeleteDuplicatedFixture => "delete-duplicated-fixture",
+        AlignRotaryTab => "align-rotary-tab",
+        InspectHeightsTab => "inspect-heights-tab",
+    }
+
+    /// Modular fixture plate configuration, pin, or clamp action in Setup Inspector.
+    pub enum FixturePlateInspectorAction {
+        ConfigurePresetsAndGrid => "configure-presets-and-grid",
+        MountPinsAndDatum => "mount-pins-and-datum",
+        SnapInvalidPin => "snap-invalid-pin",
+        DeletePin2 => "delete-pin-2",
+        MountRotateSnapClamps => "mount-rotate-snap-clamps",
+        DeleteClamp2 => "delete-clamp-2",
+    }
+
+    /// Multi-part placement exclusion, arrangement, gizmo, or preset action in Setup Inspector.
+    pub enum MultiPartPlacementAction {
+        ExcludeBeta => "exclude-beta",
+        ReincludeBeta => "reinclude-beta",
+        ArrangeXy => "arrange-xy",
+        GizmoMove => "gizmo-move",
+        GizmoRotate => "gizmo-rotate",
+        GizmoOff => "gizmo-off",
+        ApplyOrientationPresets => "apply-orientation-presets",
+        ResetPlacement => "reset-placement",
+    }
+
+    /// Operation Inspector Tool tab assignment, preset, or feed-override action.
+    pub enum OpToolTabAction {
+        InspectEmpty => "inspect-empty",
+        SelectIncompatible => "select-incompatible",
+        AssignCompatible => "assign-compatible",
+        SelectMismatchedPreset => "select-mismatched-preset",
+        UseDerivedPreset => "use-derived-preset",
+        SaveDerivedPreset => "save-derived-preset",
+        EditCoupledFeeds => "edit-coupled-feeds",
+        ResetOverrides => "reset-overrides",
+    }
+
+    /// Operation Inspector Geometry tab boundary, selection, or keep-out action.
+    pub enum OpGeometryTabAction {
+        Cycle3dBoundaries => "cycle-3d-boundaries",
+        CycleRotaryWindow => "cycle-rotary-window",
+        Configure2dQuickAdd => "configure-2d-quick-add",
+        ClearSelections => "clear-selections",
+        CreateSharedKeepout => "create-shared-keepout",
+        EnableAvoidAllFixtures => "enable-avoid-all-fixtures",
+        DetachSharedKeepout => "detach-shared-keepout",
+    }
+
+    /// Tool Library dialog search, machine-scope, clone, or duplicate action.
+    pub enum ToolLibraryFilterAction {
+        SearchUnmatched => "search-unmatched",
+        ClearSearchFilter => "clear-search-filter",
+        SwitchMachineScope => "switch-machine-scope",
+        CloneBuiltin => "clone-builtin",
+        DuplicateSelected => "duplicate-selected",
+    }
+
+    /// Tool Library dialog material-preset or in-use delete-guard action.
+    pub enum ToolLibraryPresetGuardAction {
+        EditMaterialPresets => "edit-material-presets",
+        DeleteMaterialPreset => "delete-material-preset",
+        CancelInUseDelete => "cancel-in-use-delete",
+        ConfirmInUseDelete => "confirm-in-use-delete",
+    }
+
+    /// Non-setup Project Browser single-item context menu action.
+    pub enum BrowserNonSetupItemAction {
+        DeleteSketchEntity => "delete-sketch-entity",
+        ShowSketch => "show-sketch",
+        DeleteDuplicatedSketch => "delete-duplicated-sketch",
+        UnsuppressKeepout => "unsuppress-keepout",
+        DeleteDuplicatedKeepout => "delete-duplicated-keepout",
+    }
+
+    /// Setup-hierarchy Project Browser single-item context menu action.
+    pub enum BrowserSetupItemAction {
+        DeleteDuplicatedSetup => "delete-duplicated-setup",
+        ShowUnsuppressOperation => "show-unsuppress-operation",
+        DeleteDuplicatedOperation => "delete-duplicated-operation",
+        UnsuppressFixture => "unsuppress-fixture",
+        DeleteDuplicatedFixture => "delete-duplicated-fixture",
+    }
+
+    /// Simulation timeline playback, stepping, and scrubbing control action.
+    pub enum SimTimelineControlAction {
+        JumpEnd => "jump-end",
+        StepForward => "step-forward",
+        StepBackward => "step-backward",
+        NextOpAndTool => "next-op-and-tool",
+        Play => "play",
+        Pause => "pause",
+        ScrubDist => "scrub-dist",
+        ScrubTime => "scrub-time",
+    }
+
+    /// Machine Manager dialog custom-profile CRUD action.
+    pub enum MachineManagerDialogAction {
+        CloneBuiltin => "clone-builtin",
+        EditAndApply => "edit-and-apply",
+        DeleteCustom => "delete-custom",
+    }
+
+    /// Tool Library modal CRUD, import, and project-embed action.
+    pub enum ToolLibraryModalAction {
+        CreateCutter => "create-cutter",
+        EditBallGeometry => "edit-ball-geometry",
+        AddPreset => "add-preset",
+        CloneCutter => "clone-cutter",
+        DeleteCutter => "delete-cutter",
+        ImportFusion => "import-fusion",
+        EmbedCutter => "embed-cutter",
+    }
+
+    /// Profile inspector modal domain (Machine Manager vs. Post-Processor Profile).
+    pub enum ProfileModalKind {
+        Machine => "machine",
+        PostProcessor => "post-processor",
+    }
+
+    /// Profile inspector modal CRUD or built-in read-only guard action.
+    pub enum ProfileModalAction {
+        DeleteBuiltin => "delete-builtin",
+        CloneCustom => "clone-custom",
+        EditCustom => "edit-custom",
+        DeleteCustom => "delete-custom",
     }
 }

@@ -32,25 +32,90 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given_template(
         "the setup stock top allowance has been updated to {top:VarNum} mm",
-        given_stock_top_allowance_updated,
+        |world, args| {
+            world.prefix_cache_eligible = false;
+            let top = args.var_num("top")?;
+            let setup_idx = world.active_setup_idx;
+            let _ = world.dispatch_cam_config_command(
+                CamConfigCommandRequest::UpdateRelativeBoxTopAllowance {
+                    setup_idx,
+                    top_allowance_mm: top,
+                },
+            )?;
+            world.cam_config_commands.has_pending_undo = true;
+            world.record_observation("updated_top_allowance_mm", format!("{top:.3}"));
+            Ok(())
+        },
     );
 
     // When
     reg.when_template(
         "I configure the setup stock as relative cylindrical stock with {radial:VarNum} mm radial allowance and {axial:VarNum} mm axial allowance",
-        when_configure_rel_cyl_stock,
+        |world, args| {
+let radial = args.var_num("radial")?;
+    let axial = args.var_num("axial")?;
+    let setup_idx = world.active_setup_idx;
+    let _ = world.dispatch_cam_config_command(
+        CamConfigCommandRequest::ConfigureRelativeCylindricalStock {
+            setup_idx,
+            radial_allowance_mm: radial,
+            axial_allowance_mm: axial,
+        },
+    )?;
+    world.record_observation(
+        "configured_rel_cyl_stock",
+        format!("radial={radial:.3}mm axial={axial:.3}mm"),
+    );
+    Ok(())
+},
     );
     reg.when_template(
         "I update only the setup stock top allowance to {top:VarNum} mm",
-        when_update_rel_box_top_allowance,
+        |world, args| {
+            let top = args.var_num("top")?;
+            let setup_idx = world.active_setup_idx;
+            let _ = world.dispatch_cam_config_command(
+                CamConfigCommandRequest::UpdateRelativeBoxTopAllowance {
+                    setup_idx,
+                    top_allowance_mm: top,
+                },
+            )?;
+            world.record_observation("updated_top_allowance_mm", format!("{top:.3}"));
+            Ok(())
+        },
     );
     reg.when_template(
         "I configure the setup for 4-axis simultaneous rotary mode with {chuck_dia:VarNum} mm chuck diameter and {clearance:VarNum} mm radial clearance",
-        when_configure_sim_4axis_rotary,
+        |world, args| {
+let chuck_dia = args.var_num("chuck_dia")?;
+    let clearance = args.var_num("clearance")?;
+    let setup_idx = world.active_setup_idx;
+    let _ = world.dispatch_cam_config_command(
+        CamConfigCommandRequest::ConfigureSimultaneous4AxisRotary {
+            setup_idx,
+            chuck_diameter_mm: chuck_dia,
+            clearance_offset_mm: clearance,
+        },
+    )?;
+    world.record_observation(
+        "configured_sim_4axis",
+        format!("chuck_dia={chuck_dia:.3}mm clearance={clearance:.3}mm"),
+    );
+    Ok(())
+},
     );
     reg.when_param(
         "I change the upstream setup {change:SetupConfigChange} configuration",
-        when_change_upstream_setup_config,
+        |world, change: SetupConfigChange| {
+            let _ = world.dispatch_cam_config_command(
+                CamConfigCommandRequest::ChangeUpstreamSetupConfig {
+                    setup_idx: 0,
+                    change,
+                },
+            )?;
+            world.record_observation("upstream_setup_change", format!("{change:?}"));
+            Ok(())
+        },
     );
     reg.when(
         "I assign a valid alternate post-processor profile to the active setup",
@@ -58,7 +123,25 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_param(
         "I submit an invalid {fault:SetupConfigFault} setup configuration request",
-        when_submit_invalid_setup_config_fault,
+        |world, fault: SetupConfigFault| {
+            // Always target setup 0 so cyclic-carryover (setup 0 -> setup 1 -> setup 0) forms a real cycle.
+            world.set_active_setup(0);
+            match world.dispatch_cam_config_command(
+                CamConfigCommandRequest::SubmitInvalidSetupConfigFault {
+                    setup_idx: 0,
+                    fault,
+                },
+            )? {
+                CamConfigCommandOutcome::SetupFaultRejected(obs) => {
+                    world.record_observation("setup_fault_error", obs.error_message.clone());
+                    world.cam_config_commands.setup_fault = Some(*obs);
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!(
+                    "unexpected setup fault outcome: {other:?}"
+                ))),
+            }
+        },
     );
 
     // Then
@@ -127,14 +210,6 @@ pub fn register(reg: &mut StepRegistry) {
         },
     );
     reg.then(
-        "every operation in the upstream setup is flagged out of date",
-        then_project!(|p, _w| verify_setup_ops_dirty(p, 0, "upstream")),
-    );
-    reg.then(
-        "every operation in the downstream carryover setup is flagged out of date",
-        then_project!(|p, _w| verify_setup_ops_dirty(p, 1, "downstream carryover")),
-    );
-    reg.then(
         "the active setup displays the alternate post-processor profile",
         then_project!(|p, w| {
             let expected = require_state!(w.cam_config_commands.expected_post_profile.as_deref());
@@ -147,10 +222,6 @@ pub fn register(reg: &mut StepRegistry) {
             let obs = require_state!(w.cam_config_commands.setup_fault.as_ref());
             verify_setup_fault_rejected(obs, fault)
         },
-    );
-    reg.then(
-        "the active setup configuration remains unchanged",
-        then_slot!(cam_config_commands.setup_fault => verify_setup_config_unchanged),
     );
 }
 
@@ -220,98 +291,17 @@ fn given_rel_box_with_top_allowance(
     Ok(())
 }
 
-fn given_stock_top_allowance_updated(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    world.prefix_cache_eligible = false;
-    let top = args.var_num("top")?;
-    let setup_idx = world.active_setup_idx;
-    let _ = world.dispatch_cam_config_command(
-        CamConfigCommandRequest::UpdateRelativeBoxTopAllowance {
-            setup_idx,
-            top_allowance_mm: top,
-        },
-    )?;
-    world.cam_config_commands.has_pending_undo = true;
-    world.record_observation("updated_top_allowance_mm", format!("{top:.3}"));
-    Ok(())
-}
-
 // ── When ─────────────────────────────────────────────────────────────────────────────────────────
-
-fn when_configure_rel_cyl_stock(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let radial = args.var_num("radial")?;
-    let axial = args.var_num("axial")?;
-    let setup_idx = world.active_setup_idx;
-    let _ = world.dispatch_cam_config_command(
-        CamConfigCommandRequest::ConfigureRelativeCylindricalStock {
-            setup_idx,
-            radial_allowance_mm: radial,
-            axial_allowance_mm: axial,
-        },
-    )?;
-    world.record_observation(
-        "configured_rel_cyl_stock",
-        format!("radial={radial:.3}mm axial={axial:.3}mm"),
-    );
-    Ok(())
-}
-
-fn when_update_rel_box_top_allowance(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let top = args.var_num("top")?;
-    let setup_idx = world.active_setup_idx;
-    let _ = world.dispatch_cam_config_command(
-        CamConfigCommandRequest::UpdateRelativeBoxTopAllowance {
-            setup_idx,
-            top_allowance_mm: top,
-        },
-    )?;
-    world.record_observation("updated_top_allowance_mm", format!("{top:.3}"));
-    Ok(())
-}
-
-fn when_configure_sim_4axis_rotary(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let chuck_dia = args.var_num("chuck_dia")?;
-    let clearance = args.var_num("clearance")?;
-    let setup_idx = world.active_setup_idx;
-    let _ = world.dispatch_cam_config_command(
-        CamConfigCommandRequest::ConfigureSimultaneous4AxisRotary {
-            setup_idx,
-            chuck_diameter_mm: chuck_dia,
-            clearance_offset_mm: clearance,
-        },
-    )?;
-    world.record_observation(
-        "configured_sim_4axis",
-        format!("chuck_dia={chuck_dia:.3}mm clearance={clearance:.3}mm"),
-    );
-    Ok(())
-}
-
-fn when_change_upstream_setup_config(
-    world: &mut BddWorld,
-    change: SetupConfigChange,
-) -> Result<(), StepError> {
-    let _ =
-        world.dispatch_cam_config_command(CamConfigCommandRequest::ChangeUpstreamSetupConfig {
-            setup_idx: 0,
-            change,
-        })?;
-    world.record_observation("upstream_setup_change", format!("{change:?}"));
-    Ok(())
-}
 
 fn when_assign_alternate_post_profile(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let current = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .map(|s| s.post_profile.clone())
-        .ok_or_else(|| StepError::MissingState(format!("setup #{setup_idx}")))?;
+    let current = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .map(|s| s.post_profile.clone()),
+        "setup #{setup_idx}"
+    );
     let alternate = if current.eq_ignore_ascii_case("linuxcnc") {
         "grbl".to_string()
     } else {
@@ -324,29 +314,6 @@ fn when_assign_alternate_post_profile(world: &mut BddWorld) -> Result<(), StepEr
     world.cam_config_commands.expected_post_profile = Some(alternate.clone());
     world.record_observation("alternate_post_profile", alternate);
     Ok(())
-}
-
-fn when_submit_invalid_setup_config_fault(
-    world: &mut BddWorld,
-    fault: SetupConfigFault,
-) -> Result<(), StepError> {
-    // Always target setup 0 so cyclic-carryover (setup 0 -> setup 1 -> setup 0) forms a real cycle.
-    world.set_active_setup(0);
-    match world.dispatch_cam_config_command(
-        CamConfigCommandRequest::SubmitInvalidSetupConfigFault {
-            setup_idx: 0,
-            fault,
-        },
-    )? {
-        CamConfigCommandOutcome::SetupFaultRejected(obs) => {
-            world.record_observation("setup_fault_error", obs.error_message.clone());
-            world.cam_config_commands.setup_fault = Some(*obs);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected setup fault outcome: {other:?}"
-        ))),
-    }
 }
 
 // ── Verifiers (public for deterministic negative unit tests) ─────────────────────────────────────
@@ -593,12 +560,7 @@ pub fn verify_setup_fault_rejected(
     Ok(())
 }
 
-/// Verifies a rejected D1 setup request left `SetupConfigSnapshot` completely unchanged.
-pub fn verify_setup_config_unchanged(obs: &P55SetupFaultObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.before == obs.after,
-        "active setup config mutated after rejected {:?} request",
-        obs.fault
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_setup_config_unchanged(obs: &P55SetupFaultObs) => obs.before == obs.after, "active setup config mutated after rejected {:?} request",
+        obs.fault;
 }

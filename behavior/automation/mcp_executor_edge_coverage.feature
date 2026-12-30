@@ -7,26 +7,26 @@ Feature: Local Automation Setup Configuration, Workholding Catalog, Parametric S
   Scenario: Local automation configures 4th-axis rotary kinematics and cylindrical stock
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I configure a 4th-axis B-axis rotary setup with cylindrical stock through local automation
-    Then setup inspection reports rotary mode enabled on the Y axis and cylindrical stock bounds
+    When I run automation setup pose rotary-cylinder
+    Then local automation confirms setup pose rotary-cylinder
 
   Scenario: Local automation configures stock-box and model-box work coordinate datums
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I configure stock-box and model-box WCS datums through local automation
-    Then local automation applies both work coordinate datum modes
+    When I run automation setup pose wcs-datums
+    Then local automation confirms setup pose wcs-datums
 
   Scenario: Local automation configures rigid setup model and per-part poses
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I configure rigid setup model and per-part poses through local automation
-    Then local automation reports an updated model transform and at least 1 part placement
+    When I run automation setup pose rigid-poses
+    Then local automation confirms setup pose rigid-poses
 
   Scenario: Local automation rejects an invalid rotary axis identifier
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I submit an invalid rotary axis identifier through local automation
-    Then local automation returns a structured error for the invalid rotary axis
+    When I run automation setup pose invalid-rotary-axis
+    Then local automation confirms setup pose invalid-rotary-axis
 
   Scenario Outline: Local automation places a standard workholding fixture with geometric telemetry
     Given a prismatic-block 3D model
@@ -46,8 +46,8 @@ Feature: Local Automation Setup Configuration, Workholding Catalog, Parametric S
   Scenario: Local automation rejects invalid workholding fixture dimensions
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I submit an invalid workholding fixture configuration through local automation
-    Then local automation returns a structured error for the invalid workholding fixture
+    When I submit invalid-workholding-fixture through local automation
+    Then local automation returns a structured error for invalid-workholding-fixture
 
   Scenario Outline: Local automation runs a workholding wizard and creates the secondary setup
     Given a prismatic-block 3D model
@@ -64,8 +64,8 @@ Feature: Local Automation Setup Configuration, Workholding Catalog, Parametric S
   Scenario: Local automation rejects an unknown workholding wizard identifier
     Given a prismatic-block 3D model
     And a 3-axis setup with two-sided-allowance-box stock
-    When I submit an unknown workholding wizard identifier through local automation
-    Then local automation returns a structured error for the unknown workholding wizard
+    When I submit unknown-workholding-wizard through local automation
+    Then local automation returns a structured error for unknown-workholding-wizard
 
   Scenario: Local automation authors parametric sketch primitives and inspects closed regions
     Given a prismatic-block 3D model
@@ -78,36 +78,36 @@ Feature: Local Automation Setup Configuration, Workholding Catalog, Parametric S
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a two-entity parametric sketch exists in the project
-    When I translate the sketch circle entity through local automation
-    Then local automation confirms the translated sketch entity
+    When I run automation sketch edit translate-circle
+    Then local automation confirms sketch edit translate-circle
 
   Scenario: Local automation toggles construction mode on a parametric sketch entity
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a two-entity parametric sketch exists in the project
-    When I enable construction mode on the sketch circle entity through local automation
-    Then the sketch circle entity is marked as construction geometry
+    When I run automation sketch edit set-construction
+    Then local automation confirms sketch edit set-construction
 
   Scenario: Local automation extracts machining features from an existing parametric sketch
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a two-entity parametric sketch exists in the project
-    When I extract machining features from the parametric sketch through local automation
-    Then local automation reports at least 1 extracted sketch feature
+    When I run automation sketch edit extract-features
+    Then local automation confirms sketch edit extract-features
 
   Scenario: Local automation removes an entity from an existing parametric sketch
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a two-entity parametric sketch exists in the project
-    When I remove the sketch circle entity through local automation
-    Then the removed sketch circle entity is absent from sketch inspection
+    When I run automation sketch edit remove-circle
+    Then local automation confirms sketch edit remove-circle
 
   Scenario: Local automation removes an existing parametric sketch from the project
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a two-entity parametric sketch exists in the project
-    When I remove the parametric sketch through local automation
-    Then the removed parametric sketch is absent from sketch listing
+    When I run automation sketch edit remove-sketch
+    Then local automation confirms sketch edit remove-sketch
 
   Scenario: Local automation registers specialty cutters in project and global libraries
     Given a prismatic-block 3D model
@@ -125,70 +125,70 @@ Feature: Local Automation Setup Configuration, Workholding Catalog, Parametric S
   Scenario: Local automation clones a custom machine profile into the catalog
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I clone a custom machine profile through local automation
-    Then the custom machine profile is listed in the automation machine catalog
+    When I run custom machine profile clone through local automation
+    Then local automation confirms custom machine profile clone
 
   Scenario: Local automation edits an existing custom machine profile
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom machine profile exists in the automation config directory
-    When I edit the custom machine profile through local automation
-    Then the custom machine profile reports its updated machine ID
+    When I run custom machine profile edit through local automation
+    Then local automation confirms custom machine profile edit
 
   Scenario: Local automation exports an existing custom machine profile to disk
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom machine profile exists in the automation config directory
-    When I export the custom machine profile through local automation
-    Then the exported custom machine profile file exists on disk
+    When I run custom machine profile export through local automation
+    Then local automation confirms custom machine profile export
 
   Scenario: Local automation deletes an existing custom machine profile
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom machine profile exists in the automation config directory
-    When I delete the custom machine profile through local automation
-    Then the custom machine profile is absent from the automation machine catalog
+    When I run custom machine profile delete through local automation
+    Then local automation confirms custom machine profile delete
 
   Scenario: Local automation imports an exported custom machine profile
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And an exported custom machine profile file exists on disk
-    When I import the custom machine profile through local automation
-    Then the re-imported custom machine profile is listed in the automation machine catalog
+    When I run custom machine profile import through local automation
+    Then local automation confirms custom machine profile import
 
   Scenario: Local automation clones a custom post profile into the catalog
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I clone a custom post profile through local automation
-    Then the custom post profile is listed in the automation post catalog
+    When I run custom post profile clone through local automation
+    Then local automation confirms custom post profile clone
 
   Scenario: Local automation edits an existing custom post profile
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom post profile exists in the automation config directory
-    When I edit the custom post profile through local automation
-    Then the custom post profile reports its updated post ID
+    When I run custom post profile edit through local automation
+    Then local automation confirms custom post profile edit
 
   Scenario: Local automation exports an existing custom post profile to disk
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom post profile exists in the automation config directory
-    When I export the custom post profile through local automation
-    Then the exported custom post profile file exists on disk
+    When I run custom post profile export through local automation
+    Then local automation confirms custom post profile export
 
   Scenario: Local automation deletes an existing custom post profile
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom post profile exists in the automation config directory
-    When I delete the custom post profile through local automation
-    Then the custom post profile is absent from the automation post catalog
+    When I run custom post profile delete through local automation
+    Then local automation confirms custom post profile delete
 
   Scenario: Local automation imports an exported custom post profile
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And an exported custom post profile file exists on disk
-    When I import the custom post profile through local automation
-    Then the re-imported custom post profile is listed in the automation post catalog
+    When I run custom post profile import through local automation
+    Then local automation confirms custom post profile import
 
   Scenario: Local automation rejects direct edits to a built-in machine profile
     Given a prismatic-block 3D model
@@ -217,16 +217,16 @@ Feature: Local Automation Setup Configuration, Workholding Catalog, Parametric S
   Scenario: Local automation rejects invalid external G-code backplot inputs
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I submit an invalid stock mode to G-code backplot verification through local automation
-    Then local automation returns a structured error for the invalid backplot stock mode
+    When I submit invalid-backplot-stock through local automation
+    Then local automation returns a structured error for invalid-backplot-stock
 
   Scenario: Local automation evaluates stock simulation ray probes and smooth preview metrics
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a 2d-contour operation
     And the operation uses outer-perimeter-profile
-    When I run stock simulation with ray probes and smooth preview through local automation
-    Then local automation reports non-empty ray-probe spans and smooth preview metrics
+    When I run automation simulation ray-probes-and-smooth
+    Then local automation confirms simulation ray-probes-and-smooth
 
   Scenario: Local automation verifies holding-tab bridges on a tabbed contour operation
     Given a prismatic-block 3D model
@@ -234,13 +234,13 @@ Feature: Local Automation Setup Configuration, Workholding Catalog, Parametric S
     And a 2d-contour operation
     And the operation uses outer-perimeter-profile
     And triangular holding tabs shorter than the part height
-    When I run holding-tab bridge verification through local automation
-    Then local automation reports at least 1 verified holding tab with passing bridge checks
+    When I run automation simulation holding-tab-bridges
+    Then local automation confirms simulation holding-tab-bridges
 
   Scenario: Local automation exports machined stock as a binary STL mesh with positive triangles
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a 2d-contour operation
     And the operation uses outer-perimeter-profile
-    When I export the simulated stock mesh and report through local automation
-    Then local automation writes the stock STL file with positive triangle count and a report file
+    When I run automation simulation export-stock-stl
+    Then local automation confirms simulation export-stock-stl

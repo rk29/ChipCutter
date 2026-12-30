@@ -203,7 +203,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "standalone G-code backplot reports zero critical crash errors",
-        then_backplot_reports_zero_critical_errors,
+        then_slot!(tapered_cutters.backplot_obs => verify_backplot_zero_critical_errors),
     );
 
     // ── 4th-axis rotary CPU/GPU tapered ball-nose stock simulation ───────────────────────────────
@@ -1435,14 +1435,10 @@ pub fn verify_backplot_resolved_taper_angle(
     Ok(())
 }
 
-pub fn verify_backplot_zero_critical_errors(obs: &BackplotRunObservation) -> Result<(), StepError> {
-    ensure_step!(
-        obs.critical_error_count == 0 && obs.passed,
-        "standalone backplot reported {} critical error(s) (passed={})",
+define_capture_verifiers! {
+    pub fn verify_backplot_zero_critical_errors(obs: &BackplotRunObservation) => obs.critical_error_count == 0 && obs.passed, "standalone backplot reported {} critical error(s) (passed={})",
         obs.critical_error_count,
-        obs.passed
-    );
-    Ok(())
+        obs.passed;
 }
 
 fn then_backplot_cutter_is_tapered_ball_with_tip(
@@ -1461,11 +1457,6 @@ fn then_backplot_cutter_has_taper_angle(
     let taper_deg = args.var_num("taper_deg")?;
     let obs = require_state!(world.tapered_cutters.backplot_obs.as_ref());
     verify_backplot_resolved_taper_angle(obs, taper_deg)
-}
-
-fn then_backplot_reports_zero_critical_errors(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.tapered_cutters.backplot_obs.as_ref());
-    verify_backplot_zero_critical_errors(obs)
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1574,23 +1565,15 @@ pub(crate) fn record_sim_observation(
     }
 }
 
-pub fn verify_rotary_positive_removal_zero_critical(
-    cpu: &DriverSimResult,
-    gpu: &DriverSimResult,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cpu.removed_volume_mm3 > 0.0 && gpu.removed_volume_mm3 > 0.0,
-        "rotary stock simulation removed non-positive volume (cpu={:.3} mm3, gpu={:.3} mm3)",
+define_multi_verifiers! {
+    pub fn verify_rotary_positive_removal_zero_critical(cpu: &DriverSimResult, gpu: &DriverSimResult) {
+        cpu.removed_volume_mm3 > 0.0 && gpu.removed_volume_mm3 > 0.0 => "rotary stock simulation removed non-positive volume (cpu={:.3} mm3, gpu={:.3} mm3)",
         cpu.removed_volume_mm3,
-        gpu.removed_volume_mm3
-    );
-    ensure_step!(
-        cpu.critical_error_count == 0 && gpu.critical_error_count == 0,
-        "rotary stock simulation reported critical errors (cpu={}, gpu={})",
+        gpu.removed_volume_mm3;
+        cpu.critical_error_count == 0 && gpu.critical_error_count == 0 => "rotary stock simulation reported critical errors (cpu={}, gpu={})",
         cpu.critical_error_count,
-        gpu.critical_error_count
-    );
-    Ok(())
+        gpu.critical_error_count;
+    }
 }
 
 fn then_rotary_sim_positive_removal_zero_critical(world: &mut BddWorld) -> Result<(), StepError> {

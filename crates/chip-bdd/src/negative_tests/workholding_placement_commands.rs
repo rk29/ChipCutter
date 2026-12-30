@@ -20,6 +20,7 @@ use crate::{
         P56FixtureFaultObs, P56PlacementFaultObs, P56PlateFaultObs, PlateHardwareSnapshot,
     },
     steps::{
+        cam_config_command_parity::keepout::verify_op_dirty,
         params::{PlacementFault, PlateHardwareFault, WorkholdingFixtureFault},
         workholding_placement_command_parity::{
             placement_and_nesting::*, plate_and_wizards::*, workholding::*,

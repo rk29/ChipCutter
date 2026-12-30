@@ -9,7 +9,11 @@ use crate::{
         SetupWcsOriginStepCapture,
     },
     registry::{StepError, StepRegistry},
-    steps::params::{RawStockModeChoice, WcsOriginSourceChoice, WorkholdingFixtureKind},
+    steps::params::{
+        FixturePlateInspectorAction, MultiPartPlacementAction, RawStockModeChoice,
+        SetupFixtureCrudAction, SetupWcsInspectorAction, WcsOriginSourceChoice,
+        WorkholdingFixtureKind,
+    },
     template::StepArgs,
     world::BddWorld,
 };
@@ -102,85 +106,58 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "Setup WCS Fine Z Rotation has been set to 15 degrees",
         |w| dispatch_r3(w, Req::SetupWcsSelectXyAndSetFineRot),
     );
-    reg.when("I reset stale target bodies in the Setup Inspector", |w| {
-        dispatch_r3(w, Req::SetupWcsResetTargetBodies)
-    });
-    reg.when(
-        "I migrate the legacy project pose to the active setup",
-        |w| dispatch_r3(w, Req::SetupWcsMigrateLegacyPose),
+    reg.when_param(
+        "I perform WCS action {action:SetupWcsInspectorAction} in the Setup Inspector",
+        |w, action: SetupWcsInspectorAction| {
+            dispatch_r3(
+                w,
+                match action {
+                    SetupWcsInspectorAction::ResetTargetBodies => Req::SetupWcsResetTargetBodies,
+                    SetupWcsInspectorAction::MigrateLegacyPose => Req::SetupWcsMigrateLegacyPose,
+                    SetupWcsInspectorAction::ClearLegacyPose => Req::SetupWcsClearLegacyPose,
+                    SetupWcsInspectorAction::ApplyQuickPosePresets => {
+                        Req::SetupWcsApplyQuickPosePresets
+                    }
+                    SetupWcsInspectorAction::SwitchG55ModelXyz => Req::SetupWcsSlotAndModelXyz,
+                    SetupWcsInspectorAction::ConfigureSelectZx => Req::SetupWcsSelectZxMode,
+                    SetupWcsInspectorAction::ConfigureSelectXyFineRot => {
+                        Req::SetupWcsSelectXyAndSetFineRot
+                    }
+                    SetupWcsInspectorAction::ResetFineRot => Req::SetupWcsResetFineRot,
+                },
+            )
+        },
     );
-    reg.when(
-        "I clear the legacy project pose in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupWcsClearLegacyPose),
-    );
-    reg.when(
-        "I apply quick model pose presets in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupWcsApplyQuickPosePresets),
-    );
-    reg.when(
-        "I switch the WCS slot to G55 and adjust Model XYZ orientation",
-        |w| dispatch_r3(w, Req::SetupWcsSlotAndModelXyz),
-    );
-    reg.when(
-        "I configure Select Z and X Axes orientation mode in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupWcsSelectZxMode),
-    );
-    reg.when(
-        "I switch WCS orientation to Select XY Plane and set Fine Z Rotation to 15 degrees",
-        |w| dispatch_r3(w, Req::SetupWcsSelectXyAndSetFineRot),
-    );
-    reg.when("I reset Setup WCS Fine Z Rotation to 0 degrees", |w| {
-        dispatch_r3(w, Req::SetupWcsResetFineRot)
-    });
     reg.when_param(
         "I switch WCS origin source to {source:WcsOriginSourceChoice} in the Setup Inspector",
         |w: &mut BddWorld, source: WcsOriginSourceChoice| {
             dispatch_r3(w, Req::SetupWcsSwitchOriginSource { source })
         },
     );
-    reg.then(
-        "the setup targets all part bodies",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_target_bodies_reset),
-    );
-    reg.then(
-        "the active setup receives the migrated non-identity model transform",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_legacy_pose_migrated),
-    );
-    reg.then(
-        "the project-level model rotation is zeroed",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_legacy_pose_cleared),
-    );
-    reg.then(
-        "all 5 quick model pose presets apply to the active setup",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_quick_pose_presets),
-    );
-    reg.then(
-        "the setup work offset slot becomes G55",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_slot_is_g55),
-    );
-    reg.then(
-        "Model XYZ flips and clocking apply",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_model_xyz_flips_and_clocking),
-    );
-    reg.then(
-        "Select Z/X Axes orientation flips both axes and clocks X by 90 degrees",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_select_zx_mode),
-    );
-    reg.then(
-        "the Select Z and X Axes reference clears to Auto",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_select_zx_ref_cleared),
-    );
-    reg.then(
-        "Select XY Plane orientation is active with spindle and clocking toggled",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_select_xy_active),
-    );
-    reg.then(
-        "Setup WCS Fine Z Rotation is 15 degrees",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_fine_rot_is_15),
-    );
-    reg.then(
-        "Setup WCS Fine Z Rotation is 0 degrees",
-        then_slot!(gui_state.inspector_coverage.wcs_orientation => verify_wcs_fine_rot_is_0),
+    reg.then_param(
+        "the Setup Inspector confirms WCS action {action:SetupWcsInspectorAction}",
+        |w, action: SetupWcsInspectorAction| {
+            let c = require_state!(w.gui_state.inspector_coverage.wcs_orientation.as_ref());
+            match action {
+                SetupWcsInspectorAction::ResetTargetBodies => verify_wcs_target_bodies_reset(c),
+                SetupWcsInspectorAction::MigrateLegacyPose => verify_wcs_legacy_pose_migrated(c),
+                SetupWcsInspectorAction::ClearLegacyPose => verify_wcs_legacy_pose_cleared(c),
+                SetupWcsInspectorAction::ApplyQuickPosePresets => verify_wcs_quick_pose_presets(c),
+                SetupWcsInspectorAction::SwitchG55ModelXyz => {
+                    verify_wcs_slot_is_g55(c)?;
+                    verify_wcs_model_xyz_flips_and_clocking(c)
+                }
+                SetupWcsInspectorAction::ConfigureSelectZx => {
+                    verify_wcs_select_zx_mode(c)?;
+                    verify_wcs_select_zx_ref_cleared(c)
+                }
+                SetupWcsInspectorAction::ConfigureSelectXyFineRot => {
+                    verify_wcs_select_xy_active(c)?;
+                    verify_wcs_fine_rot_is_15(c)
+                }
+                SetupWcsInspectorAction::ResetFineRot => verify_wcs_fine_rot_is_0(c),
+            }
+        },
     );
     reg.then_template(
         "the Setup Inspector activates {source:WcsOriginSourceChoice} WCS origin and applies its {expected:WcsOriginSourceChoice} datum controls",
@@ -237,48 +214,49 @@ pub(super) fn register(reg: &mut StepRegistry) {
             dispatch_r3(w, Req::SetupFixturesCatalogFamily { fixture })
         },
     );
-    reg.when(
-        "I toggle fixture visibility and rapid auto-avoidance in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupFixturesToggleDisplayAndAvoidance),
+    reg.when_param(
+        "I perform setup fixture action {action:SetupFixtureCrudAction} in the Setup Inspector",
+        |w, action: SetupFixtureCrudAction| {
+            dispatch_r3(
+                w,
+                match action {
+                    SetupFixtureCrudAction::ToggleDisplayAndAvoidance => {
+                        Req::SetupFixturesToggleDisplayAndAvoidance
+                    }
+                    SetupFixtureCrudAction::DuplicateFixture => Req::SetupFixturesDuplicateRow,
+                    SetupFixtureCrudAction::DeleteDuplicatedFixture => {
+                        Req::SetupFixturesDeleteDuplicatedRow
+                    }
+                    SetupFixtureCrudAction::AlignRotaryTab => Req::SetupRotaryAlignControls,
+                    SetupFixtureCrudAction::InspectHeightsTab => Req::SetupHeightsInspectTab,
+                },
+            )
+        },
     );
-    reg.when(
-        "I duplicate a workholding fixture in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupFixturesDuplicateRow),
+    reg.when_param(
+        "I perform modular fixture plate action {action:FixturePlateInspectorAction}",
+        |w, action: FixturePlateInspectorAction| {
+            dispatch_r3(
+                w,
+                match action {
+                    FixturePlateInspectorAction::ConfigurePresetsAndGrid => {
+                        Req::SetupFixturePlatePresetsAndGrid
+                    }
+                    FixturePlateInspectorAction::MountPinsAndDatum => {
+                        Req::SetupFixturePlateMountPinsAndRefDatum
+                    }
+                    FixturePlateInspectorAction::SnapInvalidPin => {
+                        Req::SetupFixturePlateSnapInvalidPin
+                    }
+                    FixturePlateInspectorAction::DeletePin2 => Req::SetupFixturePlateDeletePin2,
+                    FixturePlateInspectorAction::MountRotateSnapClamps => {
+                        Req::SetupFixturePlateMountRotateSnapClamps
+                    }
+                    FixturePlateInspectorAction::DeleteClamp2 => Req::SetupFixturePlateDeleteClamp2,
+                },
+            )
+        },
     );
-    reg.when(
-        "I delete the duplicated workholding fixture in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupFixturesDeleteDuplicatedRow),
-    );
-    reg.when(
-        "I align WCS and cylindrical stock on the Setup Rotary tab",
-        |w| dispatch_r3(w, Req::SetupRotaryAlignControls),
-    );
-    reg.when(
-        "I inspect the Setup Heights tab in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupHeightsInspectTab),
-    );
-    reg.when(
-        "I configure an SMW fixture plate preset, hole pattern, and Top Z Ref",
-        |w| dispatch_r3(w, Req::SetupFixturePlatePresetsAndGrid),
-    );
-    reg.when(
-        "I mount 2 dowel pins and switch the reference datum pin",
-        |w| dispatch_r3(w, Req::SetupFixturePlateMountPinsAndRefDatum),
-    );
-    reg.when(
-        "I snap the locating pin to a valid fixture plate hole",
-        |w| dispatch_r3(w, Req::SetupFixturePlateSnapInvalidPin),
-    );
-    reg.when("I delete Pin 2 from the modular fixture plate", |w| {
-        dispatch_r3(w, Req::SetupFixturePlateDeletePin2)
-    });
-    reg.when(
-        "I mount 2 bolt-down clamps with rotation and snap adjustments",
-        |w| dispatch_r3(w, Req::SetupFixturePlateMountRotateSnapClamps),
-    );
-    reg.when("I delete Clamp 2 from the modular fixture plate", |w| {
-        dispatch_r3(w, Req::SetupFixturePlateDeleteClamp2)
-    });
     reg.then_template(
         "the Setup Inspector renders {fixture:WorkholdingFixtureKind} controls and persists {expected:WorkholdingFixtureKind} fixture configuration",
         |w: &mut BddWorld, args: &StepArgs| {
@@ -292,65 +270,48 @@ pub(super) fn register(reg: &mut StepRegistry) {
             verify_fixture_catalog_family(cap, fixture)
         },
     );
-    reg.then(
-        "fixture viewport visibility is toggled from its initial state",
-        then_slot!(gui_state.inspector_coverage.fixtures_catalog => verify_fixture_visibility_toggled),
+    reg.then_param(
+        "the Setup Inspector confirms setup fixture action {action:SetupFixtureCrudAction}",
+        |w, action: SetupFixtureCrudAction| {
+            let c = require_state!(w.gui_state.inspector_coverage.fixtures_catalog.as_ref());
+            match action {
+                SetupFixtureCrudAction::ToggleDisplayAndAvoidance => {
+                    verify_fixture_visibility_toggled(c)?;
+                    verify_fixture_rapid_avoid_toggled(c)
+                }
+                SetupFixtureCrudAction::DuplicateFixture => verify_fixture_count_increased(c),
+                SetupFixtureCrudAction::DeleteDuplicatedFixture => {
+                    verify_fixture_count_decreased(c)
+                }
+                SetupFixtureCrudAction::AlignRotaryTab => verify_setup_rotary_alignment(c),
+                SetupFixtureCrudAction::InspectHeightsTab => verify_setup_heights_controls(c),
+            }
+        },
     );
-    reg.then(
-        "rapid fixture auto-avoidance is toggled from its initial state",
-        then_slot!(gui_state.inspector_coverage.fixtures_catalog => verify_fixture_rapid_avoid_toggled),
-    );
-    reg.then(
-        "the setup fixture count increases by 1",
-        then_slot!(gui_state.inspector_coverage.fixtures_catalog => verify_fixture_count_increased),
-    );
-    reg.then(
-        "the setup fixture count decreases by 1",
-        then_slot!(gui_state.inspector_coverage.fixtures_catalog => verify_fixture_count_decreased),
-    );
-    reg.then(
-        "Setup Rotary alignment buttons execute",
-        then_slot!(gui_state.inspector_coverage.fixtures_catalog => verify_setup_rotary_alignment),
-    );
-    reg.then(
-        "Setup Heights displays clearance and retract controls",
-        then_slot!(gui_state.inspector_coverage.fixtures_catalog => verify_setup_heights_controls),
-    );
-    reg.then(
-        "the modular fixture plate is added with all 3 presets exercised",
-        then_slot!(gui_state.inspector_coverage.fixture_plate => verify_fixture_plate_presets),
-    );
-    reg.then(
-        "the modular fixture plate Hole Pattern and Top Z Ref update",
-        then_slot!(gui_state.inspector_coverage.fixture_plate => verify_fixture_plate_grid_and_zref),
-    );
-    reg.then(
-        "the modular fixture plate has 2 locating pins",
-        then_slot!(gui_state.inspector_coverage.fixture_plate => |c| verify_fixture_plate_pin_count(c, 2)),
-    );
-    reg.then(
-        "Pin 2 is the active reference datum pin",
-        then_slot!(gui_state.inspector_coverage.fixture_plate => verify_fixture_plate_pin2_ref_datum),
-    );
-    reg.then(
-        "the fixture plate slot error banner is absent",
-        then_slot!(gui_state.inspector_coverage.fixture_plate => verify_fixture_plate_slot_error_absent),
-    );
-    reg.then(
-        "the modular fixture plate has 1 locating pin",
-        then_slot!(gui_state.inspector_coverage.fixture_plate => |c| verify_fixture_plate_pin_count(c, 1)),
-    );
-    reg.then(
-        "the modular fixture plate has 2 bolt-down clamps",
-        then_slot!(gui_state.inspector_coverage.fixture_plate => |c| verify_fixture_plate_clamp_count(c, 2)),
-    );
-    reg.then(
-        "the clamp yaw rotation and grid snap apply",
-        then_slot!(gui_state.inspector_coverage.fixture_plate => verify_fixture_plate_clamp_yaw_and_snap),
-    );
-    reg.then(
-        "the modular fixture plate has 1 bolt-down clamp",
-        then_slot!(gui_state.inspector_coverage.fixture_plate => |c| verify_fixture_plate_clamp_count(c, 1)),
+    reg.then_param(
+        "the modular fixture plate confirms {action:FixturePlateInspectorAction}",
+        |w, action: FixturePlateInspectorAction| {
+            let c = require_state!(w.gui_state.inspector_coverage.fixture_plate.as_ref());
+            match action {
+                FixturePlateInspectorAction::ConfigurePresetsAndGrid => {
+                    verify_fixture_plate_presets(c)?;
+                    verify_fixture_plate_grid_and_zref(c)
+                }
+                FixturePlateInspectorAction::MountPinsAndDatum => {
+                    verify_fixture_plate_pin_count(c, 2)?;
+                    verify_fixture_plate_pin2_ref_datum(c)
+                }
+                FixturePlateInspectorAction::SnapInvalidPin => {
+                    verify_fixture_plate_slot_error_absent(c)
+                }
+                FixturePlateInspectorAction::DeletePin2 => verify_fixture_plate_pin_count(c, 1),
+                FixturePlateInspectorAction::MountRotateSnapClamps => {
+                    verify_fixture_plate_clamp_count(c, 2)?;
+                    verify_fixture_plate_clamp_yaw_and_snap(c)
+                }
+                FixturePlateInspectorAction::DeleteClamp2 => verify_fixture_plate_clamp_count(c, 1),
+            }
+        },
     );
 
     // ── Multi-Part Placements Card ───────────────────────────────────────────────────────────────
@@ -374,70 +335,46 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "per-part orientation presets have been applied to the active part",
         |w| dispatch_r3(w, Req::SetupMultiPartApplyPresets),
     );
-    reg.when(
-        "I exclude beta_cover from the setup in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupMultiPartExcludeBeta),
+    reg.when_param(
+        "I perform multi-part placement action {action:MultiPartPlacementAction} in the Setup Inspector",
+        |w, action: MultiPartPlacementAction| {
+            dispatch_r3(
+                w,
+                match action {
+                    MultiPartPlacementAction::ExcludeBeta => Req::SetupMultiPartExcludeBeta,
+                    MultiPartPlacementAction::ReincludeBeta => Req::SetupMultiPartReincludeBeta,
+                    MultiPartPlacementAction::ArrangeXy => Req::SetupMultiPartArrangeXy,
+                    MultiPartPlacementAction::GizmoMove => Req::SetupMultiPartGizmoMove,
+                    MultiPartPlacementAction::GizmoRotate => Req::SetupMultiPartGizmoRotate,
+                    MultiPartPlacementAction::GizmoOff => Req::SetupMultiPartGizmoOff,
+                    MultiPartPlacementAction::ApplyOrientationPresets => {
+                        Req::SetupMultiPartApplyPresets
+                    }
+                    MultiPartPlacementAction::ResetPlacement => Req::SetupMultiPartResetPlacement,
+                },
+            )
+        },
     );
-    reg.when("I re-include beta_cover in the Setup Inspector", |w| {
-        dispatch_r3(w, Req::SetupMultiPartReincludeBeta)
-    });
-    reg.when("I click Arrange Parts in XY in the Setup Inspector", |w| {
-        dispatch_r3(w, Req::SetupMultiPartArrangeXy)
-    });
-    reg.when(
-        "I activate Move placement gizmo mode in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupMultiPartGizmoMove),
-    );
-    reg.when(
-        "I activate Rotate placement gizmo mode in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupMultiPartGizmoRotate),
-    );
-    reg.when(
-        "I click Off for the part placement gizmo in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupMultiPartGizmoOff),
-    );
-    reg.when(
-        "I apply all 4 per-part orientation presets in the Setup Inspector",
-        |w| dispatch_r3(w, Req::SetupMultiPartApplyPresets),
-    );
-    reg.when("I click Reset Part Placement in the Setup Inspector", |w| {
-        dispatch_r3(w, Req::SetupMultiPartResetPlacement)
-    });
-    reg.then(
-        "the Setup Inspector renders the Excluded badge",
-        then_slot!(gui_state.inspector_coverage.multi_part => verify_multipart_excluded_badge),
-    );
-    reg.then(
-        "beta_cover is marked excluded in the setup",
-        then_slot!(gui_state.inspector_coverage.multi_part => verify_multipart_beta_excluded),
-    );
-    reg.then(
-        "all setup part models are marked included",
-        then_slot!(gui_state.inspector_coverage.multi_part => verify_multipart_all_included),
-    );
-    reg.then(
-        "XY arrangement separates part origins clear of each other",
-        then_slot!(gui_state.inspector_coverage.multi_part => verify_multipart_arranged_xy),
-    );
-    reg.then(
-        "the part placement gizmo is currently enabled in translate mode",
-        then_slot!(gui_state.inspector_coverage.multi_part => verify_multipart_gizmo_translate),
-    );
-    reg.then(
-        "the part placement gizmo is currently enabled in rotate mode",
-        then_slot!(gui_state.inspector_coverage.multi_part => verify_multipart_gizmo_rotate),
-    );
-    reg.then(
-        "the part placement gizmo is currently inactive",
-        then_slot!(gui_state.inspector_coverage.multi_part => verify_multipart_gizmo_inactive),
-    );
-    reg.then(
-        "all 4 per-part orientation presets apply to the active part",
-        then_slot!(gui_state.inspector_coverage.multi_part => verify_multipart_presets_applied),
-    );
-    reg.then(
-        "the active part placement transform is identity",
-        then_slot!(gui_state.inspector_coverage.multi_part => verify_multipart_placement_identity),
+    reg.then_param(
+        "the Setup Inspector confirms multi-part placement action {action:MultiPartPlacementAction}",
+        |w, action: MultiPartPlacementAction| {
+            let c = require_state!(w.gui_state.inspector_coverage.multi_part.as_ref());
+            match action {
+                MultiPartPlacementAction::ExcludeBeta => {
+                    verify_multipart_excluded_badge(c)?;
+                    verify_multipart_beta_excluded(c)
+                }
+                MultiPartPlacementAction::ReincludeBeta => verify_multipart_all_included(c),
+                MultiPartPlacementAction::ArrangeXy => verify_multipart_arranged_xy(c),
+                MultiPartPlacementAction::GizmoMove => verify_multipart_gizmo_translate(c),
+                MultiPartPlacementAction::GizmoRotate => verify_multipart_gizmo_rotate(c),
+                MultiPartPlacementAction::GizmoOff => verify_multipart_gizmo_inactive(c),
+                MultiPartPlacementAction::ApplyOrientationPresets => {
+                    verify_multipart_presets_applied(c)
+                }
+                MultiPartPlacementAction::ResetPlacement => verify_multipart_placement_identity(c),
+            }
+        },
     );
 }
 
@@ -606,19 +543,11 @@ define_capture_verifiers! {
         "Multi-part placements composite verification failed: {cap:?}";
 }
 
-pub fn verify_single_wcs_origin_source(
-    obs: &SetupWcsOriginStepCapture,
-    source: WcsOriginSourceChoice,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.source == source && obs.mode_matched && obs.subcontrols_applied,
-        "WCS origin {source:?} verification failed: {obs:?}"
-    );
-    ensure_step!(
-        !(source == WcsOriginSourceChoice::FixtureDatumPin && !obs.probed_pin_callout_rendered),
-        "Fixture Datum Pin origin did not render probed-pin datum callout"
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_single_wcs_origin_source(obs: &SetupWcsOriginStepCapture, source: WcsOriginSourceChoice) {
+        obs.source == source && obs.mode_matched && obs.subcontrols_applied => "WCS origin {source:?} verification failed: {obs:?}";
+        !(source == WcsOriginSourceChoice::FixtureDatumPin && !obs.probed_pin_callout_rendered) => "Fixture Datum Pin origin did not render probed-pin datum callout";
+    }
 }
 
 pub fn verify_fixture_catalog_family(
@@ -643,28 +572,11 @@ pub fn verify_fixture_catalog_family(
     Ok(())
 }
 
-pub fn verify_fixture_plate_pin_count(
-    cap: &SetupFixturePlateCapture,
-    expected: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.current_pin_count == expected && cap.frames_audited >= 2,
-        "expected {expected} locating pins on modular plate, got {}: {cap:?}",
-        cap.current_pin_count
-    );
-    Ok(())
-}
-
-pub fn verify_fixture_plate_clamp_count(
-    cap: &SetupFixturePlateCapture,
-    expected: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.current_clamp_count == expected && cap.frames_audited >= 2,
-        "expected {expected} bolt-down clamps on modular plate, got {}: {cap:?}",
-        cap.current_clamp_count
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_fixture_plate_pin_count(cap: &SetupFixturePlateCapture, expected: usize) => cap.current_pin_count == expected && cap.frames_audited >= 2, "expected {expected} locating pins on modular plate, got {}: {cap:?}",
+        cap.current_pin_count;
+    pub fn verify_fixture_plate_clamp_count(cap: &SetupFixturePlateCapture, expected: usize) => cap.current_clamp_count == expected && cap.frames_audited >= 2, "expected {expected} bolt-down clamps on modular plate, got {}: {cap:?}",
+        cap.current_clamp_count;
 }
 
 // ── Composite Verifiers (retained for unit tests) ────────────────────────────────────────────────

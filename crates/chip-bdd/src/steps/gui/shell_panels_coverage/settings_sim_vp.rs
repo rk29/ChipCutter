@@ -12,7 +12,10 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::{
         gui::viewport_capture::verify_render_stats_non_blank_and_distinct,
-        params::{SettingsSectionGroupParam, SimHeatmapVisualMode},
+        params::{
+            MachineManagerDialogAction, SettingsSectionGroupParam, SimHeatmapVisualMode,
+            SimTimelineControlAction,
+        },
     },
     world::BddWorld,
 };
@@ -45,17 +48,19 @@ pub(super) fn register(reg: &mut StepRegistry) {
             dispatch_r4(w, Req::SettingsSectionGroup(group))
         },
     );
-    reg.when(
-        "I clone a built-in machine profile in Machine Manager",
-        |w| dispatch_r4(w, Req::MachineManagerClone),
+    reg.when_param(
+        "I perform Machine Manager action {action:MachineManagerDialogAction}",
+        |w, action: MachineManagerDialogAction| {
+            dispatch_r4(
+                w,
+                match action {
+                    MachineManagerDialogAction::CloneBuiltin => Req::MachineManagerClone,
+                    MachineManagerDialogAction::EditAndApply => Req::MachineManagerEditAndApply,
+                    MachineManagerDialogAction::DeleteCustom => Req::MachineManagerDeleteCustom,
+                },
+            )
+        },
     );
-    reg.when(
-        "I edit and apply the custom machine profile across all 3 Machine Manager tabs",
-        |w| dispatch_r4(w, Req::MachineManagerEditAndApply),
-    );
-    reg.when("I click Delete Custom in Machine Manager", |w| {
-        dispatch_r4(w, Req::MachineManagerDeleteCustom)
-    });
     reg.when(
         "I inspect split-by-tool G-code tabs, switch post profiles, and open the backplot G-code viewer",
         |w| dispatch_r4(w, Req::GcodePreviewTabsAndProfile),
@@ -64,31 +69,24 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "I trigger the unverified and critical-crash G-Code Preview export safety gates",
         |w| dispatch_r4(w, Req::GcodeExportSafetyGates),
     );
-    reg.when("I click End on the Simulation timeline", |w| {
-        dispatch_r4(w, Req::SimulationJumpEnd)
-    });
-    reg.when("I press ArrowRight in the Simulation timeline", |w| {
-        dispatch_r4(w, Req::SimulationStepForward)
-    });
-    reg.when("I press ArrowLeft in the Simulation timeline", |w| {
-        dispatch_r4(w, Req::SimulationStepBackward)
-    });
-    reg.when(
-        "I click Next Op and Next Tool on the Simulation timeline",
-        |w| dispatch_r4(w, Req::SimulationNextOpAndTool),
+    reg.when_param(
+        "I invoke Simulation timeline control {action:SimTimelineControlAction}",
+        |w, action: SimTimelineControlAction| {
+            dispatch_r4(
+                w,
+                match action {
+                    SimTimelineControlAction::JumpEnd => Req::SimulationJumpEnd,
+                    SimTimelineControlAction::StepForward => Req::SimulationStepForward,
+                    SimTimelineControlAction::StepBackward => Req::SimulationStepBackward,
+                    SimTimelineControlAction::NextOpAndTool => Req::SimulationNextOpAndTool,
+                    SimTimelineControlAction::Play => Req::SimulationPlay,
+                    SimTimelineControlAction::Pause => Req::SimulationPause,
+                    SimTimelineControlAction::ScrubDist => Req::SimulationScrubDist,
+                    SimTimelineControlAction::ScrubTime => Req::SimulationScrubTime,
+                },
+            )
+        },
     );
-    reg.when("I click Play on the Simulation timeline", |w| {
-        dispatch_r4(w, Req::SimulationPlay)
-    });
-    reg.when("I click Pause on the Simulation timeline", |w| {
-        dispatch_r4(w, Req::SimulationPause)
-    });
-    reg.when("I click Dist on the Simulation timeline", |w| {
-        dispatch_r4(w, Req::SimulationScrubDist)
-    });
-    reg.when("I click Time on the Simulation timeline", |w| {
-        dispatch_r4(w, Req::SimulationScrubTime)
-    });
     reg.when(
         "I click Reset Defaults in Simulation Verification Tolerances",
         |w| dispatch_r4(w, Req::SimulationResetTolerances),
@@ -116,33 +114,26 @@ pub(super) fn register(reg: &mut StepRegistry) {
             verify_r4_settings_section_group(cap, group)
         },
     );
-    reg.then(
-        "Machine Manager stays within 1 px drift across 10 frames",
-        then_slot!(gui_state.shell_panels_r4.machine_manager => verify_r4_machine_manager_stability),
-    );
-    reg.then(
-        "the Machine Manager search filter matches Carvera",
-        then_slot!(gui_state.shell_panels_r4.machine_manager => verify_r4_machine_manager_search),
-    );
-    reg.then(
-        "the Machine Manager machine count increases by 1 with the cloned profile selected",
-        then_slot!(gui_state.shell_panels_r4.machine_manager => verify_r4_machine_manager_cloned),
-    );
-    reg.then(
-        "all 3 Machine Manager editor tabs render the edited custom machine",
-        then_slot!(gui_state.shell_panels_r4.machine_manager => verify_r4_machine_manager_edited_tabs),
-    );
-    reg.then(
-        "the cloned custom machine is applied as the active project machine",
-        then_slot!(gui_state.shell_panels_r4.machine_manager => verify_r4_machine_manager_applied),
-    );
-    reg.then(
-        "the Machine Manager machine count decreases by 1",
-        then_slot!(gui_state.shell_panels_r4.machine_manager => verify_r4_machine_manager_count_decreased),
-    );
-    reg.then(
-        "the cloned custom machine is absent from the Machine Manager list",
-        then_slot!(gui_state.shell_panels_r4.machine_manager => verify_r4_machine_manager_cloned_absent),
+    reg.then_param(
+        "Machine Manager confirms {action:MachineManagerDialogAction}",
+        |w, action: MachineManagerDialogAction| {
+            let c = require_state!(w.gui_state.shell_panels_r4.machine_manager.as_ref());
+            match action {
+                MachineManagerDialogAction::CloneBuiltin => {
+                    verify_r4_machine_manager_stability(c)?;
+                    verify_r4_machine_manager_search(c)?;
+                    verify_r4_machine_manager_cloned(c)
+                }
+                MachineManagerDialogAction::EditAndApply => {
+                    verify_r4_machine_manager_edited_tabs(c)?;
+                    verify_r4_machine_manager_applied(c)
+                }
+                MachineManagerDialogAction::DeleteCustom => {
+                    verify_r4_machine_manager_count_decreased(c)?;
+                    verify_r4_machine_manager_cloned_absent(c)
+                }
+            }
+        },
     );
     reg.then(
         "G-Code Preview renders split files and opens the Post Inspector",
@@ -156,37 +147,21 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "both G-Code Preview safety-gate modals stay within 1 px drift across 10 frames with 0 exotic glyphs",
         then_slot!(gui_state.shell_panels_r4.gcode_preview => verify_r4_gcode_export_safety_gates),
     );
-    reg.then(
-        "the simulation timeline time equals the total duration with 0 exotic glyphs",
-        then_slot!(gui_state.shell_panels_r4.simulation_ui => verify_r4_simulation_at_end),
-    );
-    reg.then(
-        "the simulation timeline time advances past 0 seconds",
-        then_slot!(gui_state.shell_panels_r4.simulation_ui => verify_r4_simulation_stepped_forward),
-    );
-    reg.then(
-        "the simulation timeline time moves back to or before the stepped time",
-        then_slot!(gui_state.shell_panels_r4.simulation_ui => verify_r4_simulation_stepped_backward),
-    );
-    reg.then(
-        "the simulation timeline advances to a positive operation timestamp",
-        then_slot!(gui_state.shell_panels_r4.simulation_ui => verify_r4_simulation_next_op_and_tool),
-    );
-    reg.then(
-        "simulation playback is currently running at a positive timestamp",
-        then_slot!(gui_state.shell_panels_r4.simulation_ui => verify_r4_simulation_playing),
-    );
-    reg.then(
-        "simulation playback is currently paused at a positive timestamp",
-        then_slot!(gui_state.shell_panels_r4.simulation_ui => verify_r4_simulation_paused),
-    );
-    reg.then(
-        "distance-based simulation scrubbing is currently enabled",
-        then_slot!(gui_state.shell_panels_r4.simulation_ui => |c| verify_r4_simulation_scrub_dist(c, true)),
-    );
-    reg.then(
-        "distance-based simulation scrubbing is currently disabled",
-        then_slot!(gui_state.shell_panels_r4.simulation_ui => |c| verify_r4_simulation_scrub_dist(c, false)),
+    reg.then_param(
+        "the Simulation timeline confirms {action:SimTimelineControlAction}",
+        |w, action: SimTimelineControlAction| {
+            let c = require_state!(w.gui_state.shell_panels_r4.simulation_ui.as_ref());
+            match action {
+                SimTimelineControlAction::JumpEnd => verify_r4_simulation_at_end(c),
+                SimTimelineControlAction::StepForward => verify_r4_simulation_stepped_forward(c),
+                SimTimelineControlAction::StepBackward => verify_r4_simulation_stepped_backward(c),
+                SimTimelineControlAction::NextOpAndTool => verify_r4_simulation_next_op_and_tool(c),
+                SimTimelineControlAction::Play => verify_r4_simulation_playing(c),
+                SimTimelineControlAction::Pause => verify_r4_simulation_paused(c),
+                SimTimelineControlAction::ScrubDist => verify_r4_simulation_scrub_dist(c, true),
+                SimTimelineControlAction::ScrubTime => verify_r4_simulation_scrub_dist(c, false),
+            }
+        },
     );
     reg.then(
         "the Simulation gouge tolerance equals the default value",
@@ -423,16 +398,9 @@ pub fn verify_r4_gcode_export_safety_gates(
     Ok(())
 }
 
-pub fn verify_r4_simulation_scrub_dist(
-    cap: &GuiR4SimulationUiCapture,
-    expected_dist: bool,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.scrub_by_distance_now == expected_dist && cap.exotic_glyph_violations.is_empty(),
-        "expected scrub_by_distance={expected_dist}, got {}",
-        cap.scrub_by_distance_now
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_r4_simulation_scrub_dist(cap: &GuiR4SimulationUiCapture, expected_dist: bool) => cap.scrub_by_distance_now == expected_dist && cap.exotic_glyph_violations.is_empty(), "expected scrub_by_distance={expected_dist}, got {}",
+        cap.scrub_by_distance_now;
 }
 
 pub fn verify_r4_sim_heatmap_visual(

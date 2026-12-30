@@ -89,18 +89,10 @@ fn query_op_toolpath_summary(
     })
 }
 
-fn verify_warnings_contain(
-    warnings: &[String],
-    needles: &[&str],
-    label: &str,
-) -> Result<(), StepError> {
-    ensure_step!(
-        warnings
+define_capture_verifiers! {
+    fn verify_warnings_contain(warnings: &[String], needles: &[&str], label: &str) => warnings
             .iter()
-            .any(|w| needles.iter().all(|n| w.contains(n))),
-        "{label}: expected warning containing {needles:?}, got {warnings:?}"
-    );
-    Ok(())
+            .any(|w| needles.iter().all(|n| w.contains(n))), "{label}: expected warning containing {needles:?}, got {warnings:?}";
 }
 
 fn then_3axis_op_emits_reach_limit_warning(
@@ -234,16 +226,10 @@ pub(super) fn then_volumetric_sim_reports_zero_gouges_or_holder_collisions(
     )
 }
 
-/// Verifies a standard non-overhanging prismatic 2.5D operation emits zero overhang warnings.
-/// Exposed publicly for negative unit testing.
-#[cfg(test)]
-pub fn verify_prismatic_op_zero_overhang_warnings(tp: &GeneratedToolpath) -> Result<(), StepError> {
-    ensure_step!(
-        !tp.warnings.iter().any(|w| w.contains("overhanging")),
-        "Normal prismatic 2.5D operation emitted false overhang warning: {:?}",
-        tp.warnings
-    );
-    Ok(())
+define_capture_verifiers! {
+    #[cfg(test)]
+    pub fn verify_prismatic_op_zero_overhang_warnings(tp: &GeneratedToolpath) => !tp.warnings.iter().any(|w| w.contains("overhanging")), "Normal prismatic 2.5D operation emitted false overhang warning: {:?}",
+        tp.warnings;
 }
 
 fn then_prismatic_bracket_op_emits_zero_overhang_warnings(

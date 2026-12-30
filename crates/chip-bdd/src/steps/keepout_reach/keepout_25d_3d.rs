@@ -26,7 +26,6 @@ use crate::{
         measurement_toolpath_inspector::{query_toolpath_inspection_ok, query_toolpath_summary_ok},
         params::EnableDisable,
     },
-    template::StepArgs,
     world::BddWorld,
 };
 
@@ -42,77 +41,19 @@ pub(super) fn register(reg: &mut StepRegistry) {
     // K1: automatic rapid fixture avoidance disabled vs enabled
     reg.given_param(
         "automatic rapid fixture avoidance is {toggle:EnableDisable} for the setup",
-        given_set_rapid_avoid_mode,
+        |world, toggle: EnableDisable| {
+            let enabled = matches!(toggle, EnableDisable::Enable);
+            let mut project = world.edit_project_doc()?;
+            project.setups[0].auto_avoid_fixtures_on_rapids = enabled;
+            drop(project);
+            world.toolpath_cache.clear();
+            Ok(())
+        },
     );
     reg.then(
         "disabling automatic rapid fixture avoidance inserts zero rapid lifts and reports a fixture collision",
-        then_rapid_avoid_disabled_collides,
-    );
-    reg.then(
-        "enabling automatic rapid fixture avoidance lifts rapid moves over the clamp with zero fixture collisions",
-        then_rapid_avoid_enabled_lifts_cleanly,
-    );
-
-    // K2: honest single-project 2.5D and 3D Avoid All Setup Fixtures setups
-    reg.given(
-        "a 2.5D block setup with an east toe clamp, an MDF spoilboard, and avoid-all-fixtures enabled",
-        given_25d_block_with_clamp_and_spoilboard,
-    );
-    reg.given(
-        "a 3D circular-dome setup with a pedestal toe clamp and avoid-all-fixtures enabled",
-        given_3d_dome_with_pedestal_clamp,
-    );
-    reg.then_template(
-        "cutting passes remove at least {min_vol:usize} mm3 of stock",
-        then_removed_volume_at_least,
-    );
-
-    // K3: sketched keep-out regions
-    reg.then(
-        "every operation excludes cutting moves inside its inflated keep-out region",
-        then_multi_op_keepout_excludes_blocked_moves,
-    );
-    reg.then(
-        "the drilling operation skips blocked holes with a warning",
-        then_multi_op_keepout_drill_skips_blocked_hole,
-    );
-    reg.then(
-        "every operation still cuts its remaining unblocked areas",
-        then_multi_op_keepout_cuts_unblocked_areas,
-    );
-
-    // K4: 100%-excluded cutting area fails with empty-toolpath error
-    reg.then(
-        "toolpath generation fails with a keepout-excludes-all-geometry error",
-        then_fully_blocked_empty_toolpath,
-    );
-}
-
-// ── Scenario K1: Automatic rapid fixture avoidance disabled vs enabled ───────────────────────────
-
-fn given_set_rapid_avoid_mode(
-    world: &mut BddWorld,
-    toggle: EnableDisable,
-) -> Result<(), StepError> {
-    let enabled = matches!(toggle, EnableDisable::Enable);
-    let mut project = world.edit_project_doc()?;
-    project.setups[0].auto_avoid_fixtures_on_rapids = enabled;
-    drop(project);
-    world.toolpath_cache.clear();
-    Ok(())
-}
-
-fn total_rapid_lifts_for_setup0(world: &mut BddWorld) -> Result<usize, StepError> {
-    let summary = query_toolpath_summary_ok(world, 0, None)?;
-    Ok(summary
-        .operations
-        .iter()
-        .map(|o| o.rapid_lifts_inserted)
-        .sum())
-}
-
-fn then_rapid_avoid_disabled_collides(world: &mut BddWorld) -> Result<(), StepError> {
-    let clamp_id = require_state!(world.keepout_reach.rapid_avoid.as_ref(), "rapid_avoid")
+        |world| {
+let clamp_id = require_state!(world.keepout_reach.rapid_avoid.as_ref(), "rapid_avoid")
         .clamp_id
         .clone();
     let lifts_off = total_rapid_lifts_for_setup0(world)?;
@@ -128,10 +69,12 @@ fn then_rapid_avoid_disabled_collides(world: &mut BddWorld) -> Result<(), StepEr
         "expected FixtureCollision on bridge clamp when automatic rapid avoidance is disabled"
     );
     Ok(())
-}
-
-fn then_rapid_avoid_enabled_lifts_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    let lifts_on = total_rapid_lifts_for_setup0(world)?;
+},
+    );
+    reg.then(
+        "enabling automatic rapid fixture avoidance lifts rapid moves over the clamp with zero fixture collisions",
+        |world| {
+let lifts_on = total_rapid_lifts_for_setup0(world)?;
     let collision_on = world
         .driver_sim_results
         .first()
@@ -148,6 +91,100 @@ fn then_rapid_avoid_enabled_lifts_cleanly(world: &mut BddWorld) -> Result<(), St
         "expected 0 FixtureCollision diagnostics once automatic rapid avoidance is enabled"
     );
     Ok(())
+},
+    );
+
+    // K2: honest single-project 2.5D and 3D Avoid All Setup Fixtures setups
+    reg.given(
+        "a 2.5D block setup with an east toe clamp, an MDF spoilboard, and avoid-all-fixtures enabled",
+        given_25d_block_with_clamp_and_spoilboard,
+    );
+    reg.given(
+        "a 3D circular-dome setup with a pedestal toe clamp and avoid-all-fixtures enabled",
+        given_3d_dome_with_pedestal_clamp,
+    );
+    reg.then_template(
+        "cutting passes remove at least {min_vol:usize} mm3 of stock",
+        |world, args| {
+            let min_vol = args.usize("min_vol")? as f64;
+            let setup_idx = world.active_setup_idx;
+            let metrics = world
+                .query_with_driver(|drv, env| {
+                    drv.query_simulation_metrics(env, Some(setup_idx), false, false)
+                })?
+                .map_err(|e| {
+                    StepError::Assertion(format!("query simulation metrics failed: {e}"))
+                })?;
+            ensure_step!(
+                metrics.removed_volume_mm3 >= min_vol,
+                "removed {:.1} mm³ < expected minimum {min_vol:.1} mm³",
+                metrics.removed_volume_mm3
+            );
+            Ok(())
+        },
+    );
+
+    // K3: sketched keep-out regions
+    reg.then(
+        "every operation excludes cutting moves inside its inflated keep-out region",
+        |world| {
+            let checks = world.keepout_reach.sketched_keepouts.clone();
+            if checks.is_empty() {
+                return Err(StepError::MissingState("sketched_keepouts".to_string()));
+            }
+            for chk in &checks {
+                let rep = query_toolpath_inspection_ok(world, chk.setup_idx, chk.op_idx, true)?;
+                verify_keepout_clearance_report(&chk.label, &rep)?;
+            }
+            Ok(())
+        },
+    );
+    reg.then(
+        "the drilling operation skips blocked holes with a warning",
+        |world| {
+            let chk = world
+                .keepout_reach
+                .sketched_keepouts
+                .iter()
+                .find(|c| c.drill_total_holes.is_some())
+                .cloned()
+                .ok_or_else(|| StepError::MissingState("drilling sketched keepout".to_string()))?;
+            let total_holes = chk.drill_total_holes.unwrap_or(0);
+            let rep = query_toolpath_inspection_ok(world, chk.setup_idx, chk.op_idx, false)?;
+            verify_drill_skips_blocked_hole_report(&rep, total_holes)
+        },
+    );
+    reg.then(
+        "every operation still cuts its remaining unblocked areas",
+        |world| {
+            let checks = world.keepout_reach.sketched_keepouts.clone();
+            if checks.is_empty() {
+                return Err(StepError::MissingState("sketched_keepouts".to_string()));
+            }
+            for chk in &checks {
+                let rep = query_toolpath_inspection_ok(world, chk.setup_idx, chk.op_idx, false)?;
+                verify_unblocked_cuts_remain_report(&chk.label, &rep, chk.min_passes)?;
+            }
+            Ok(())
+        },
+    );
+
+    // K4: 100%-excluded cutting area fails with empty-toolpath error
+    reg.then(
+        "toolpath generation fails with a keepout-excludes-all-geometry error",
+        then_fully_blocked_empty_toolpath,
+    );
+}
+
+// ── Scenario K1: Automatic rapid fixture avoidance disabled vs enabled ───────────────────────────
+
+fn total_rapid_lifts_for_setup0(world: &mut BddWorld) -> Result<usize, StepError> {
+    let summary = query_toolpath_summary_ok(world, 0, None)?;
+    Ok(summary
+        .operations
+        .iter()
+        .map(|o| o.rapid_lifts_inserted)
+        .sum())
 }
 
 // ── Scenario K2: Avoid All Setup Fixtures (split into honest 2.5D and 3D single-project setups) ──
@@ -332,22 +369,6 @@ fn given_3d_dome_with_pedestal_clamp(world: &mut BddWorld) -> Result<(), StepErr
     world.cad_doc = Some(cad_3d);
     world.set_primary_model_bytes("sculpted_dome.stl", dome_stl);
     world.set_active_setup(0);
-    Ok(())
-}
-
-fn then_removed_volume_at_least(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let min_vol = args.usize("min_vol")? as f64;
-    let setup_idx = world.active_setup_idx;
-    let metrics = world
-        .query_with_driver(|drv, env| {
-            drv.query_simulation_metrics(env, Some(setup_idx), false, false)
-        })?
-        .map_err(|e| StepError::Assertion(format!("query simulation metrics failed: {e}")))?;
-    ensure_step!(
-        metrics.removed_volume_mm3 >= min_vol,
-        "removed {:.1} mm³ < expected minimum {min_vol:.1} mm³",
-        metrics.removed_volume_mm3
-    );
     Ok(())
 }
 
@@ -705,43 +726,6 @@ pub(crate) fn setup_sketched_partial_keepout_on_active_op(
             "sketched-partial-avoidance keep-out is not configured for operation kind {other:?}"
         ))),
     }
-}
-
-fn then_multi_op_keepout_excludes_blocked_moves(world: &mut BddWorld) -> Result<(), StepError> {
-    let checks = world.keepout_reach.sketched_keepouts.clone();
-    if checks.is_empty() {
-        return Err(StepError::MissingState("sketched_keepouts".to_string()));
-    }
-    for chk in &checks {
-        let rep = query_toolpath_inspection_ok(world, chk.setup_idx, chk.op_idx, true)?;
-        verify_keepout_clearance_report(&chk.label, &rep)?;
-    }
-    Ok(())
-}
-
-fn then_multi_op_keepout_drill_skips_blocked_hole(world: &mut BddWorld) -> Result<(), StepError> {
-    let chk = world
-        .keepout_reach
-        .sketched_keepouts
-        .iter()
-        .find(|c| c.drill_total_holes.is_some())
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("drilling sketched keepout".to_string()))?;
-    let total_holes = chk.drill_total_holes.unwrap_or(0);
-    let rep = query_toolpath_inspection_ok(world, chk.setup_idx, chk.op_idx, false)?;
-    verify_drill_skips_blocked_hole_report(&rep, total_holes)
-}
-
-fn then_multi_op_keepout_cuts_unblocked_areas(world: &mut BddWorld) -> Result<(), StepError> {
-    let checks = world.keepout_reach.sketched_keepouts.clone();
-    if checks.is_empty() {
-        return Err(StepError::MissingState("sketched_keepouts".to_string()));
-    }
-    for chk in &checks {
-        let rep = query_toolpath_inspection_ok(world, chk.setup_idx, chk.op_idx, false)?;
-        verify_unblocked_cuts_remain_report(&chk.label, &rep, chk.min_passes)?;
-    }
-    Ok(())
 }
 
 // ── Scenario K4: 100%-excluded cutting area returns EmptyToolpath ────────────────────────────────

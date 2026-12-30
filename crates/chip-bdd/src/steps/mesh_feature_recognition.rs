@@ -41,7 +41,18 @@ pub fn register(reg: &mut StepRegistry) {
     // Prismatic STL import & cross-surface feature summary inspection
     reg.given_template(
         "a prismatic STL triangle mesh file on disk with a top flat plane, a pocket floor, an internal cylindrical hole of diameter {bore_dia:VarNum} mm, and an external cylindrical boss of diameter {boss_dia:VarNum} mm",
-        given_prismatic_stl_file_on_disk,
+        |world, args| {
+let bore_dia = args.var_num("bore_dia")?;
+    let boss_dia = args.var_num("boss_dia")?;
+    let stl_bytes = build_prismatic_feature_inspection_stl(bore_dia, boss_dia);
+    world.reset_contextual_project();
+    world.mesh_features_vcarve.pending_stl_file =
+        Some(("p52_prismatic_inspect.stl".to_string(), stl_bytes));
+    world.mesh_features_vcarve.mesh_feature_summary = None;
+    world.record_observation("stl_bore_dia_mm", format!("{bore_dia:.3}"));
+    world.record_observation("stl_boss_dia_mm", format!("{boss_dia:.3}"));
+    Ok(())
+},
     );
     reg.when(
         "I import the prismatic STL mesh into the project",
@@ -53,7 +64,22 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "the model feature summary reports at least {min_planes:usize} planar horizontal faces",
-        then_summary_reports_min_horizontal_planes,
+        |world, args| {
+let min_planes: usize = args.usize("min_planes")?;
+    let rep = query_mesh_cad_inspection(world)?;
+    let horiz_planes = rep.faces_topology.as_ref().map_or(0, |faces| {
+        faces
+            .iter()
+            .filter(|f| f.surface_kind == "plane" && f.normal_or_axis[2].abs() >= 0.99)
+            .count()
+    });
+    ensure_step!(
+        horiz_planes >= min_planes,
+        "expected at least {min_planes} horizontal planar faces in STL inspection report, got {horiz_planes} (total planar={})",
+        rep.planar_face_count
+    );
+    Ok(())
+},
     );
     reg.then_template(
         "the model feature summary reports an internal cylindrical hole of diameter {dia:VarNum} mm within 0.05 mm",
@@ -61,17 +87,39 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "the model feature summary reports an external cylindrical boss of diameter {dia:VarNum} mm within 0.05 mm",
-        then_summary_reports_external_boss_dia,
+        |world, args| {
+let dia = args.var_num("dia")?;
+    let rep = query_mesh_cad_inspection(world)?;
+    ensure_step!(
+        rep.external_cylindrical_face_count != 0,
+        "expected at least one external cylindrical boss face in STL inspection report"
+    );
+    let summary = require_state!(world.mesh_features_vcarve.mesh_feature_summary.as_ref());
+    verify_mesh_summary_external_boss_dia(summary, dia, 0.05)
+},
     );
     reg.then(
         "the model feature summary reports a closed outer silhouette with selectable edges",
-        then_summary_reports_closed_outer_silhouette,
+        |world| {
+let rep = query_mesh_cad_inspection(world)?;
+    ensure_step!(
+        rep.edge_count != 0 && rep.face_count != 0,
+        "expected closed outer silhouette with selectable edges, got face_count={}, edge_count={}",
+        rep.face_count,
+        rep.edge_count
+    );
+    let summary = require_state!(world.mesh_features_vcarve.mesh_feature_summary.as_ref());
+    verify_mesh_summary_closed_outer_silhouette(summary)
+},
     );
 
     // Scenario Outline 2: 2.5D CAM directly on imported prismatic STL mesh
     reg.given(
         "an imported prismatic-pocket-and-holes STL triangle mesh model",
-        given_imported_prismatic_pocket_and_holes_stl,
+        |world| {
+            let stl = build_prismatic_pocket_and_holes_stl();
+            attach_imported_stl_model(world, "prismatic_pocket_and_holes.stl", stl)
+        },
     );
     reg.given_template(
         "a {strategy:MeshCamStrategy} operation targeting the detected STL mesh feature with a {cutter:MeshCamCutter} cutter",
@@ -83,17 +131,26 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "simulated stock matches the targeted STL mesh feature region within geometric tolerance",
-        then_simulated_stock_matches_stl_feature,
+        |world| {
+            let probes = world.mesh_features_vcarve.mesh_cam_probes.clone();
+            let _ = crate::steps::vertical_face_pocket::probe_and_verify_p52_stock_probes(
+                world, &probes,
+            )?;
+            Ok(())
+        },
     );
 
     // STL rounded-end bar + vertical-face open pocket synergy
     reg.given(
         "an imported rounded-end-bar STL triangle mesh model",
-        given_imported_rounded_end_bar_stl,
+        |world| {
+            let stl = build_rounded_end_bar_stl();
+            attach_imported_stl_model(world, "rounded_end_bar.stl", stl)
+        },
     );
     reg.given(
         "a 2d-pocket operation with a flat-endmill cutter selecting the detected convex vertical cylindrical end face",
-        given_pocket_selecting_detected_stl_convex_end_face,
+        |world| configure_convex_bar_end_pocket_op(world, true),
     );
 
     // Rotated + patterned STL hole drilling
@@ -150,22 +207,6 @@ fn make_twist_drill(id: &str, tool_number: u32, diameter_mm: f64) -> Tool {
             coolant_override: Some(CoolantMode::Flood),
         }))
         .build()
-}
-
-fn given_prismatic_stl_file_on_disk(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bore_dia = args.var_num("bore_dia")?;
-    let boss_dia = args.var_num("boss_dia")?;
-    let stl_bytes = build_prismatic_feature_inspection_stl(bore_dia, boss_dia);
-    world.reset_contextual_project();
-    world.mesh_features_vcarve.pending_stl_file =
-        Some(("p52_prismatic_inspect.stl".to_string(), stl_bytes));
-    world.mesh_features_vcarve.mesh_feature_summary = None;
-    world.record_observation("stl_bore_dia_mm", format!("{bore_dia:.3}"));
-    world.record_observation("stl_boss_dia_mm", format!("{boss_dia:.3}"));
-    Ok(())
 }
 
 fn when_import_prismatic_stl_mesh(world: &mut BddWorld) -> Result<(), StepError> {
@@ -243,26 +284,6 @@ fn query_mesh_cad_inspection(
         .map_err(|e| StepError::Assertion(format!("STL query_cad_inspection failed: {e}")))
 }
 
-fn then_summary_reports_min_horizontal_planes(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let min_planes: usize = args.usize("min_planes")?;
-    let rep = query_mesh_cad_inspection(world)?;
-    let horiz_planes = rep.faces_topology.as_ref().map_or(0, |faces| {
-        faces
-            .iter()
-            .filter(|f| f.surface_kind == "plane" && f.normal_or_axis[2].abs() >= 0.99)
-            .count()
-    });
-    ensure_step!(
-        horiz_planes >= min_planes,
-        "expected at least {min_planes} horizontal planar faces in STL inspection report, got {horiz_planes} (total planar={})",
-        rep.planar_face_count
-    );
-    Ok(())
-}
-
 fn then_summary_reports_internal_hole_dia(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -284,32 +305,6 @@ fn then_summary_reports_internal_hole_dia(
         )));
     }
     Ok(())
-}
-
-fn then_summary_reports_external_boss_dia(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let dia = args.var_num("dia")?;
-    let rep = query_mesh_cad_inspection(world)?;
-    ensure_step!(
-        rep.external_cylindrical_face_count != 0,
-        "expected at least one external cylindrical boss face in STL inspection report"
-    );
-    let summary = require_state!(world.mesh_features_vcarve.mesh_feature_summary.as_ref());
-    verify_mesh_summary_external_boss_dia(summary, dia, 0.05)
-}
-
-fn then_summary_reports_closed_outer_silhouette(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = query_mesh_cad_inspection(world)?;
-    ensure_step!(
-        rep.edge_count != 0 && rep.face_count != 0,
-        "expected closed outer silhouette with selectable edges, got face_count={}, edge_count={}",
-        rep.face_count,
-        rep.edge_count
-    );
-    let summary = require_state!(world.mesh_features_vcarve.mesh_feature_summary.as_ref());
-    verify_mesh_summary_closed_outer_silhouette(summary)
 }
 
 fn attach_imported_stl_model(
@@ -337,16 +332,6 @@ fn attach_imported_stl_model(
     world.mesh_features_vcarve.mesh_cam_probes.clear();
     world.mesh_features_vcarve.vertical_wall_probes.clear();
     Ok(())
-}
-
-fn given_imported_prismatic_pocket_and_holes_stl(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = build_prismatic_pocket_and_holes_stl();
-    attach_imported_stl_model(world, "prismatic_pocket_and_holes.stl", stl)
-}
-
-fn given_imported_rounded_end_bar_stl(world: &mut BddWorld) -> Result<(), StepError> {
-    let stl = build_rounded_end_bar_stl();
-    attach_imported_stl_model(world, "rounded_end_bar.stl", stl)
 }
 
 fn given_stl_mesh_cam_operation(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -601,18 +586,6 @@ fn then_stl_op_generates_non_empty_toolpath(
         op_sum.cutting_distance_mm
     );
     Ok(())
-}
-
-fn then_simulated_stock_matches_stl_feature(world: &mut BddWorld) -> Result<(), StepError> {
-    let probes = world.mesh_features_vcarve.mesh_cam_probes.clone();
-    let _ = crate::steps::vertical_face_pocket::probe_and_verify_p52_stock_probes(world, &probes)?;
-    Ok(())
-}
-
-fn given_pocket_selecting_detected_stl_convex_end_face(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    configure_convex_bar_end_pocket_op(world, true)
 }
 
 fn given_rotated_and_patterned_stl_setup(

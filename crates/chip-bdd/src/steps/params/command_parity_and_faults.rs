@@ -26,6 +26,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<CanonicalDtoReportKind>();
     reg.register_param::<AdvisorFixScope>();
     reg.register_param::<MachineSetupCatalogKind>();
+    reg.register_param::<ParityDirtyScope>();
+    reg.register_param::<ParityRollbackDomain>();
 }
 
 define_step_param! {
@@ -246,5 +248,28 @@ define_step_param! {
         GlobalTool => "global-tool",
         UserMachine => "user-machine",
         UserPost => "user-post",
+    }
+
+    /// Operation or setup scope verified as out-of-date (`OperationStatus::Dirty`) after a parity command.
+    pub enum ParityDirtyScope {
+        RoughingPocket => "roughing-pocket",
+        Facing => "facing",
+        Contour => "contour",
+        VCarveEngraving => "vcarve-engraving",
+        ActiveSetup => "active-setup",
+        UpstreamSetup => "upstream-setup",
+        DownstreamCarryover => "downstream-carryover",
+    }
+
+    /// Domain state verified unchanged after an invalid parity command is rejected.
+    pub enum ParityRollbackDomain {
+        SetupConfig => "setup-config",
+        OperationConfig => "operation-config",
+        SharedKeepouts => "shared-keepouts",
+        SetupFixtures => "setup-fixtures",
+        FixturePlateHardware => "fixture-plate-hardware",
+        PartPlacements => "part-placements",
+        ProjectProperties => "project-properties",
+        SketchLayers => "sketch-layers",
     }
 }

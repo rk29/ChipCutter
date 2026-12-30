@@ -42,7 +42,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
     // Explicit box or cylindrical stock & tool library binding in standalone backplot
     reg.given(
         "the external G-code file is open in standalone backplot mode",
-        given_external_gcode_open_in_backplot,
+        |world| {
+            if world.simulation.backplot.pending_programs.is_empty() {
+                return Err(StepError::MissingState(
+                    "pending backplot program".to_string(),
+                ));
+            }
+            world.simulation.backplot.opened = true;
+            Ok(())
+        },
     );
     reg.when_param(
         "I bind {shape:BackplotStockShape} stock and a project tool library to the standalone backplot session",
@@ -80,16 +88,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "standalone backplot auto-fits X-axis cylindrical stock for the detected A rotary axis",
         then_backplot_reports_rotary_autofit,
     );
-}
-
-fn given_external_gcode_open_in_backplot(world: &mut BddWorld) -> Result<(), StepError> {
-    if world.simulation.backplot.pending_programs.is_empty() {
-        return Err(StepError::MissingState(
-            "pending backplot program".to_string(),
-        ));
-    }
-    world.simulation.backplot.opened = true;
-    Ok(())
 }
 
 fn when_bind_single_stock_and_tool_library_to_backplot(
@@ -432,22 +430,15 @@ pub fn verify_backplot_machine_warnings(
     Ok(())
 }
 
-/// Verifies standalone backplot auto-fitted X-axis cylindrical stock for an A-axis rotary program.
-pub fn verify_backplot_rotary_autofit(
-    rotary_obs: &BackplotRunObservation,
-) -> Result<(), StepError> {
-    ensure_step!(
-        rotary_obs.stock_source == BackplotStockSource::AutoFitFromToolpath
+define_capture_verifiers! {
+    pub fn verify_backplot_rotary_autofit(rotary_obs: &BackplotRunObservation) => rotary_obs.stock_source == BackplotStockSource::AutoFitFromToolpath
             && rotary_obs.stock_kind == "cylinder"
             && rotary_obs.stock_rotary_axis == Some('A')
-            && rotary_obs.detected_rotary_axis == Some('A'),
-        "expected auto-fitted X-axis cylindrical stock for A-axis rotary program, got source={:?}, kind={}, axis={:?}, detected={:?}",
+            && rotary_obs.detected_rotary_axis == Some('A'), "expected auto-fitted X-axis cylindrical stock for A-axis rotary program, got source={:?}, kind={}, axis={:?}, detected={:?}",
         rotary_obs.stock_source,
         rotary_obs.stock_kind,
         rotary_obs.stock_rotary_axis,
-        rotary_obs.detected_rotary_axis
-    );
-    Ok(())
+        rotary_obs.detected_rotary_axis;
 }
 
 /// Combined machine-warning + rotary auto-fit verifier (kept for `p45_m3_negative_tests`).

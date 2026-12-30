@@ -10,7 +10,7 @@ use crate::{
         OpPasses25dCapture,
     },
     registry::{StepError, StepRegistry},
-    steps::params::OpPasses25dStrategyParam,
+    steps::params::{OpGeometryTabAction, OpPasses25dStrategyParam, OpToolTabAction},
     template::StepArgs,
     world::BddWorld,
 };
@@ -45,109 +45,60 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "coupled cutting speeds, feeds, and coolant overrides have been edited in the Tool tab",
         |w| dispatch_r3(w, Req::OpToolTabEditCoupledFeeds),
     );
-    reg.when(
-        "I inspect the Operation Inspector Tool tab for an unassigned operation",
-        |w| dispatch_r3(w, Req::OpToolTabInspectEmpty),
+    reg.when_param(
+        "I perform Tool tab action {action:OpToolTabAction} in the Operation Inspector",
+        |w, action: OpToolTabAction| {
+            dispatch_r3(
+                w,
+                match action {
+                    OpToolTabAction::InspectEmpty => Req::OpToolTabInspectEmpty,
+                    OpToolTabAction::SelectIncompatible => Req::OpToolTabSelectIncompatible,
+                    OpToolTabAction::AssignCompatible => Req::OpToolTabAssignCompatible,
+                    OpToolTabAction::SelectMismatchedPreset => Req::OpToolTabSelectMismatchedPreset,
+                    OpToolTabAction::UseDerivedPreset => Req::OpToolTabUseDerivedPreset,
+                    OpToolTabAction::SaveDerivedPreset => Req::OpToolTabSaveDerivedPreset,
+                    OpToolTabAction::EditCoupledFeeds => Req::OpToolTabEditCoupledFeeds,
+                    OpToolTabAction::ResetOverrides => Req::OpToolTabResetOverrides,
+                },
+            )
+        },
     );
-    reg.when(
-        "I select an incompatible cutter in the Operation Inspector Tool tab",
-        |w| dispatch_r3(w, Req::OpToolTabSelectIncompatible),
-    );
-    reg.when(
-        "I assign a compatible cutter in the Operation Inspector Tool tab",
-        |w| dispatch_r3(w, Req::OpToolTabAssignCompatible),
-    );
-    reg.when(
-        "I select a mismatched material preset in the Operation Inspector Tool tab",
-        |w| dispatch_r3(w, Req::OpToolTabSelectMismatchedPreset),
-    );
-    reg.when(
-        "I switch to Use Derived in the Operation Inspector Tool tab",
-        |w| dispatch_r3(w, Req::OpToolTabUseDerivedPreset),
-    );
-    reg.when(
-        "I click Save Preset in the Operation Inspector Tool tab",
-        |w| dispatch_r3(w, Req::OpToolTabSaveDerivedPreset),
-    );
-    reg.when(
-        "I edit coupled cutting speeds, feeds, and coolant overrides in the Tool tab",
-        |w| dispatch_r3(w, Req::OpToolTabEditCoupledFeeds),
-    );
-    reg.when("I click Reset in the Operation Inspector Tool tab", |w| {
-        dispatch_r3(w, Req::OpToolTabResetOverrides)
-    });
-    reg.then(
-        "the Operation Inspector Tool tab displays the empty-tool guidance banner",
-        then_slot!(gui_state.inspector_coverage.op_tool_tab => |c| {
-            ensure_step!(c.empty_tool_banner_rendered && c.frames_audited >= 2, "empty-tool guidance banner did not render: {c:?}");
+    reg.then_param(
+        "the Operation Inspector confirms Tool tab action {action:OpToolTabAction}",
+        |w, action: OpToolTabAction| {
+            let c = require_state!(w.gui_state.inspector_coverage.op_tool_tab.as_ref());
+            let ok = match action {
+                OpToolTabAction::InspectEmpty => {
+                    c.empty_tool_banner_rendered && c.frames_audited >= 2
+                }
+                OpToolTabAction::SelectIncompatible => {
+                    c.incompatible_tool_warning_rendered && c.frames_audited >= 2
+                }
+                OpToolTabAction::AssignCompatible => {
+                    c.compatible_tool_assigned && c.frames_audited >= 2
+                }
+                OpToolTabAction::SelectMismatchedPreset => {
+                    c.mismatched_preset_badge_rendered && c.frames_audited >= 2
+                }
+                OpToolTabAction::UseDerivedPreset => {
+                    c.switched_to_derived_preset && c.frames_audited >= 2
+                }
+                OpToolTabAction::SaveDerivedPreset => {
+                    c.derived_preset_materialized && c.frames_audited >= 2
+                }
+                OpToolTabAction::EditCoupledFeeds => {
+                    c.rpm_coupled_feed_updated
+                        && c.surface_speed_updated_rpm
+                        && c.chipload_and_feed_edited
+                        && c.rct_banner_rendered
+                        && c.coolant_override_is_mist
+                        && c.frames_audited >= 2
+                }
+                OpToolTabAction::ResetOverrides => c.all_overrides_reset && c.frames_audited >= 2,
+            };
+            ensure_step!(ok, "Tool tab action '{}' failed: {c:?}", action.as_str());
             Ok(())
-        }),
-    );
-    reg.then(
-        "the Operation Inspector Tool tab displays an incompatibility warning",
-        then_slot!(gui_state.inspector_coverage.op_tool_tab => |c| {
-            ensure_step!(c.incompatible_tool_warning_rendered && c.frames_audited >= 2, "incompatibility warning did not render: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the active operation binds the compatible cutter",
-        then_slot!(gui_state.inspector_coverage.op_tool_tab => |c| {
-            ensure_step!(c.compatible_tool_assigned && c.frames_audited >= 2, "compatible cutter was not bound: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the Operation Inspector Tool tab displays the Mismatch badge",
-        then_slot!(gui_state.inspector_coverage.op_tool_tab => |c| {
-            ensure_step!(c.mismatched_preset_badge_rendered && c.frames_audited >= 2, "Mismatch badge did not render: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the Operation Inspector Tool tab displays Auto derived speeds",
-        then_slot!(gui_state.inspector_coverage.op_tool_tab => |c| {
-            ensure_step!(c.switched_to_derived_preset && c.frames_audited >= 2, "Auto derived speeds did not activate: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the active cutter gains a new saved material preset",
-        then_slot!(gui_state.inspector_coverage.op_tool_tab => |c| {
-            ensure_step!(c.derived_preset_materialized && c.frames_audited >= 2, "saving derived preset did not add a preset: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "coupled speed and feed overrides are active on the operation",
-        then_slot!(gui_state.inspector_coverage.op_tool_tab => |c| {
-            ensure_step!(
-                c.rpm_coupled_feed_updated && c.surface_speed_updated_rpm && c.chipload_and_feed_edited && c.frames_audited >= 2,
-                "coupled speed/feed overrides did not update: {c:?}"
-            );
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the Operation Inspector Tool tab displays the RCT banner",
-        then_slot!(gui_state.inspector_coverage.op_tool_tab => |c| {
-            ensure_step!(c.rct_banner_rendered, "RCT banner did not render: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the active operation coolant override is Mist",
-        then_slot!(gui_state.inspector_coverage.op_tool_tab => |c| {
-            ensure_step!(c.coolant_override_is_mist, "coolant override did not become Mist: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "every operation speed, feed, and coolant override is inherited",
-        then_slot!(gui_state.inspector_coverage.op_tool_tab => |c| {
-            ensure_step!(c.all_overrides_reset && c.frames_audited >= 2, "Reset did not restore every override: {c:?}");
-            Ok(())
-        }),
+        },
     );
 
     // ── Geometry, Cutting Area & Keep-Out Regions ────────────────────────────────────────────────
@@ -168,109 +119,83 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a shared keep-out region has been created and linked in the Geometry tab",
         |w| dispatch_r3(w, Req::OpGeometryCreateSharedAvoid),
     );
-    reg.when(
-        "I cycle 3D machining boundary sources, silhouette hole fill, and tool containment modes in the Geometry tab",
-        |w| dispatch_r3(w, Req::OpGeometry3dBoundaries),
+    reg.when_param(
+        "I perform Geometry tab action {action:OpGeometryTabAction} in the Operation Inspector",
+        |w, action: OpGeometryTabAction| {
+            dispatch_r3(
+                w,
+                match action {
+                    OpGeometryTabAction::Cycle3dBoundaries => Req::OpGeometry3dBoundaries,
+                    OpGeometryTabAction::CycleRotaryWindow => Req::OpGeometryRotaryWindow,
+                    OpGeometryTabAction::Configure2dQuickAdd => {
+                        Req::OpGeometryPocketContourAndQuickAdd
+                    }
+                    OpGeometryTabAction::ClearSelections => Req::OpGeometryClearSelections,
+                    OpGeometryTabAction::CreateSharedKeepout => Req::OpGeometryCreateSharedAvoid,
+                    OpGeometryTabAction::EnableAvoidAllFixtures => {
+                        Req::OpGeometryEnableAvoidAllFixtures
+                    }
+                    OpGeometryTabAction::DetachSharedKeepout => Req::OpGeometryDetachSharedAvoid,
+                },
+            )
+        },
     );
-    reg.when(
-        "I cycle 4th-axis rotary axial sources, containment, and angular presets in the Operation Inspector Geometry tab",
-        |w| dispatch_r3(w, Req::OpGeometryRotaryWindow),
-    );
-    reg.when(
-        "I configure 2D pocket/contour cutting areas and quick-add sketch selections in the Geometry tab",
-        |w| dispatch_r3(w, Req::OpGeometryPocketContourAndQuickAdd),
-    );
-    reg.when(
-        "I click Clear All in the Operation Inspector Geometry tab",
-        |w| dispatch_r3(w, Req::OpGeometryClearSelections),
-    );
-    reg.when(
-        "I create a shared keep-out region in the Operation Inspector Geometry tab",
-        |w| dispatch_r3(w, Req::OpGeometryCreateSharedAvoid),
-    );
-    reg.when(
-        "I enable Avoid All Setup Fixtures in the Operation Inspector Geometry tab",
-        |w| dispatch_r3(w, Req::OpGeometryEnableAvoidAllFixtures),
-    );
-    reg.when(
-        "I detach the linked shared keep-out region to local in the Geometry tab",
-        |w| dispatch_r3(w, Req::OpGeometryDetachSharedAvoid),
-    );
-    reg.then(
-        "all 4 3D machining boundary sources update",
-        then_slot!(gui_state.inspector_coverage.op_geometry => verify_op_geometry_boundary_sources),
-    );
-    reg.then(
-        "all 3 tool containment modes update",
-        then_slot!(gui_state.inspector_coverage.op_geometry => verify_op_geometry_tool_containment),
-    );
-    reg.then(
-        "silhouette fill-through-holes toggles",
-        then_slot!(gui_state.inspector_coverage.op_geometry => verify_op_geometry_silhouette_fill),
-    );
-    reg.then(
-        "the Geometry tab renders the live Effective U readout",
-        then_slot!(gui_state.inspector_coverage.op_geometry => verify_op_geometry_rotary_readout),
-    );
-    reg.then(
-        "all 4 rotary axial sources apply",
-        then_slot!(gui_state.inspector_coverage.op_geometry => verify_op_geometry_rotary_axial),
-    );
-    reg.then(
-        "all 3 rotary angular presets apply",
-        then_slot!(gui_state.inspector_coverage.op_geometry => verify_op_geometry_rotary_angular),
-    );
-    reg.then(
-        "pocket boundary mode and 6 pick modes update",
-        then_slot!(gui_state.inspector_coverage.op_geometry => |c| {
-            ensure_step!(
-                c.pocket_area_modes_toggled && c.pick_targets_and_modes_cycled >= 6 && c.frames_audited >= 2,
-                "2D pocket boundary mode / pick modes did not update: {c:?}"
-            );
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the 2D pocket operation contains the quick-added sketch selections",
-        then_slot!(gui_state.inspector_coverage.op_geometry => |c| {
-            ensure_step!(c.selections_non_empty, "2D pocket selections empty: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "contour stock clipping toggles",
-        then_slot!(gui_state.inspector_coverage.op_geometry => |c| {
-            ensure_step!(c.contour_stock_clip_toggled, "contour stock clipping did not toggle: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the 2D pocket operation selection list is empty",
-        then_slot!(gui_state.inspector_coverage.op_geometry => |c| {
-            ensure_step!(c.selections_cleared && c.frames_audited >= 2, "Clear All did not empty selections: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the project shared keep-out region count increases by 1",
-        then_slot!(gui_state.inspector_coverage.op_geometry => |c| {
-            ensure_step!(c.shared_avoid_created && c.frames_audited >= 2, "shared keep-out not created: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "Avoid All Setup Fixtures is enabled on the active operation",
-        then_slot!(gui_state.inspector_coverage.op_geometry => |c| {
-            ensure_step!(c.avoid_all_fixtures_enabled && c.frames_audited >= 2, "Avoid All Setup Fixtures not enabled: {c:?}");
-            Ok(())
-        }),
-    );
-    reg.then(
-        "the active operation has a local keep-out region with no shared keep-out link",
-        then_slot!(gui_state.inspector_coverage.op_geometry => |c| {
-            ensure_step!(c.detached_to_local_keepout && c.frames_audited >= 2, "detach to local keep-out failed: {c:?}");
-            Ok(())
-        }),
+    reg.then_param(
+        "the Operation Inspector confirms Geometry tab action {action:OpGeometryTabAction}",
+        |w, action: OpGeometryTabAction| {
+            let c = require_state!(w.gui_state.inspector_coverage.op_geometry.as_ref());
+            match action {
+                OpGeometryTabAction::Cycle3dBoundaries => {
+                    verify_op_geometry_boundary_sources(c)?;
+                    verify_op_geometry_tool_containment(c)?;
+                    verify_op_geometry_silhouette_fill(c)
+                }
+                OpGeometryTabAction::CycleRotaryWindow => {
+                    verify_op_geometry_rotary_readout(c)?;
+                    verify_op_geometry_rotary_axial(c)?;
+                    verify_op_geometry_rotary_angular(c)
+                }
+                OpGeometryTabAction::Configure2dQuickAdd => {
+                    ensure_step!(
+                        c.pocket_area_modes_toggled
+                            && c.pick_targets_and_modes_cycled >= 6
+                            && c.selections_non_empty
+                            && c.contour_stock_clip_toggled
+                            && c.frames_audited >= 2,
+                        "2D pocket/contour quick-add failed: {c:?}"
+                    );
+                    Ok(())
+                }
+                OpGeometryTabAction::ClearSelections => {
+                    ensure_step!(
+                        c.selections_cleared && c.frames_audited >= 2,
+                        "Clear All failed: {c:?}"
+                    );
+                    Ok(())
+                }
+                OpGeometryTabAction::CreateSharedKeepout => {
+                    ensure_step!(
+                        c.shared_avoid_created && c.frames_audited >= 2,
+                        "shared keep-out not created: {c:?}"
+                    );
+                    Ok(())
+                }
+                OpGeometryTabAction::EnableAvoidAllFixtures => {
+                    ensure_step!(
+                        c.avoid_all_fixtures_enabled && c.frames_audited >= 2,
+                        "Avoid All Setup Fixtures not enabled: {c:?}"
+                    );
+                    Ok(())
+                }
+                OpGeometryTabAction::DetachSharedKeepout => {
+                    ensure_step!(
+                        c.detached_to_local_keepout && c.frames_audited >= 2,
+                        "detach to local keep-out failed: {c:?}"
+                    );
+                    Ok(())
+                }
+            }
+        },
     );
 
     // ── 2.5D & Specialty Passes (9-row Scenario Outline) ─────────────────────────────────────────

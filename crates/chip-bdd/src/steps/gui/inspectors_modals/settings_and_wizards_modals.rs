@@ -265,30 +265,14 @@ pub fn verify_settings_modal_stability(cap: &SettingsAndPropsCapture) -> Result<
     Ok(())
 }
 
-/// Pure read-only verifier for Application Settings theme, display units, and startup prefs.
-pub fn verify_settings_theme_and_units(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.theme_switched_both_ways && cap.display_units_switched && cap.prefs_toggled,
-        "Application Settings theme/units/prefs incomplete: {cap:?}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_settings_theme_and_units(cap: &SettingsAndPropsCapture) => cap.theme_switched_both_ways && cap.display_units_switched && cap.prefs_toggled, "Application Settings theme/units/prefs incomplete: {cap:?}";
+    pub fn verify_settings_mcp_controls(cap: &SettingsAndPropsCapture) => cap.mcp_controls_rendered, "Application Settings MCP controls did not render: {cap:?}";
 }
 
-/// Pure read-only verifier for Application Settings MCP controls rendering.
-pub fn verify_settings_mcp_controls(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.mcp_controls_rendered,
-        "Application Settings MCP controls did not render: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for Application Settings dialog.
-#[cfg(test)]
-pub fn verify_settings_modal_only(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
-    verify_settings_modal_stability(cap)?;
-    verify_settings_theme_and_units(cap)?;
-    verify_settings_mcp_controls(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_settings_modal_only(cap: &SettingsAndPropsCapture) => [verify_settings_modal_stability, verify_settings_theme_and_units, verify_settings_mcp_controls];
 }
 
 /// Pure read-only verifier for Project Properties 10-frame modal stability.
@@ -300,29 +284,15 @@ pub fn verify_project_properties_stability(cap: &SettingsAndPropsCapture) -> Res
     verify_modal_stability_report("project-properties", p_stab)
 }
 
-/// Pure read-only verifier for Project Properties name and material persistence.
-pub fn verify_project_properties_saved(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.project_name_updated && cap.project_material_updated,
-        "Project Properties workflow incomplete: {cap:?}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_project_properties_saved(cap: &SettingsAndPropsCapture) => cap.project_name_updated && cap.project_material_updated, "Project Properties workflow incomplete: {cap:?}";
 }
 
-/// Pure read-only verifier for Project Properties dialog.
-#[cfg(test)]
-pub fn verify_project_properties_modal_only(
-    cap: &SettingsAndPropsCapture,
-) -> Result<(), StepError> {
-    verify_project_properties_stability(cap)?;
-    verify_project_properties_saved(cap)
-}
-
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_settings_and_props_capture(cap: &SettingsAndPropsCapture) -> Result<(), StepError> {
-    verify_settings_modal_only(cap)?;
-    verify_project_properties_modal_only(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_project_properties_modal_only(cap: &SettingsAndPropsCapture) => [verify_project_properties_stability, verify_project_properties_saved];
+    #[cfg(test)]
+    pub fn verify_settings_and_props_capture(cap: &SettingsAndPropsCapture) => [verify_settings_modal_only, verify_project_properties_modal_only];
 }
 
 fn require_settings_props_cap(world: &BddWorld) -> Result<&SettingsAndPropsCapture, StepError> {

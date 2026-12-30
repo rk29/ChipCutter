@@ -49,7 +49,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the Machinability Advisor flags deep-bore full-depth finish, deep-hole chip evacuation, and helical inner-arc overload hazards",
-        then_advisor_flags_deep_bore_and_inner_arc_hazards,
+        |world| { let st = require_state!(world.cam_3d.advisor.as_ref(), "advisor"); let initial = require_state!(st.initial_setup_report.as_ref(), "initial_setup_report"); verify_deep_bore_three_hazards_flagged(initial) },
     );
     reg.then(
         "applying the recommended fixes clears deep-bore full-depth finish, deep-hole chip evacuation, and helical inner-arc overload hazards",
@@ -310,14 +310,6 @@ pub fn verify_deep_bore_three_hazards_resolved(
         "expected all 3 deep-bore hazards to be resolved after applying advisor fixes, still found: {remaining:?}"
     );
     Ok(())
-}
-
-fn then_advisor_flags_deep_bore_and_inner_arc_hazards(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let st = require_state!(world.cam_3d.advisor.as_ref(), "advisor");
-    let initial = require_state!(st.initial_setup_report.as_ref(), "initial_setup_report");
-    verify_deep_bore_three_hazards_flagged(initial)
 }
 
 pub(super) fn then_advisor_fixes_resolve_deep_bore_hazards(

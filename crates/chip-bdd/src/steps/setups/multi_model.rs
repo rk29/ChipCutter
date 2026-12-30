@@ -49,11 +49,39 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "relative box stock enclosing all included parts in the setup",
-        given_relative_box_stock_for_included_parts,
+        |world| {
+            let side = world.rng.f64_step("mm1_stock_side", 2.0, 5.0, 0.5);
+            let top = world.rng.f64_step("mm1_stock_top", 1.0, 2.0, 0.5);
+            let bottom = world.rng.f64_step("mm1_stock_bottom", 0.0, 2.0, 0.5);
+
+            let mut project = world.edit_project_doc()?;
+            project.setups[0].stock = relative_box_stock(side, top, bottom);
+            drop(project);
+            world.setups_state.multi_model.stock_side_pad_mm = side;
+            world.setups_state.multi_model.stock_top_pad_mm = top;
+            world.setups_state.multi_model.stock_bottom_pad_mm = bottom;
+            Ok(())
+        },
     );
     reg.then(
         "the shared stock bounds enclose all included part models with the configured allowance",
-        then_shared_stock_encloses_included_parts,
+        |world| {
+            let insp = world
+                .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+                .map_err(|e| StepError::Execution(format!("inspect setup 0: {e}")))?;
+            let (_, stock_world) = inspection_frame_and_stock_world(&insp);
+            let st = &world.setups_state.multi_model;
+            let bb_a = posed_box_aabb(st.part_a_size, &st.part_a_pose);
+            let bb_b = posed_box_aabb(st.part_b_size, &st.part_b_pose);
+            verify_shared_stock_encloses_parts(
+                &stock_world,
+                &[bb_a, bb_b],
+                st.stock_side_pad_mm,
+                st.stock_top_pad_mm,
+                st.stock_bottom_pad_mm,
+                MULTIMODEL_STOCK_TOL_MM,
+            )
+        },
     );
 
     // per-setup inclusion/exclusion across two setups
@@ -93,7 +121,17 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the unpacked portable .chipz bundle preserves all part models, per-part setup placements, and inclusion states identically",
-        then_unpacked_chipz_preserves_multimodel_state,
+        |world| {
+let original = require_state!(
+        world
+            .setups_state
+            .multi_model
+            .original_persistence_project
+            .as_ref()
+    );
+    let roundtrip = require_state!(world.project_state.bundle_roundtrip.as_ref());
+    verify_unpacked_chipz_multimodel_state(original, roundtrip)
+},
     );
 
     // cross-part sibling gouge detection & attribution
@@ -107,7 +145,11 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the target-part gouge diagnostic identifies the gouged sibling part model",
-        then_gouge_diagnostic_identifies_sibling_part,
+        |world| {
+            let sim = require_state!(world.driver_sim_results.first(), "driver_sim_results");
+            let expected = &world.setups_state.multi_model.expected_gouged_sibling_id;
+            verify_target_part_gouge_identifies_part(&sim.diagnostics, expected)
+        },
     );
 
     // carryover relative placement mismatch warning
@@ -121,11 +163,11 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "project validation reports a carryover-placement-mismatch warning",
-        then_carryover_warning_explains_relative_placement_mismatch,
+        then_slot!(cam_2d.validation_report, "validation_report" => verify_carryover_relative_placement_warning),
     );
     reg.then(
         "the carryover validation warning explains that relative part placements differ between the source and destination setups",
-        then_carryover_warning_explains_relative_placement_mismatch,
+        then_slot!(cam_2d.validation_report, "validation_report" => verify_carryover_relative_placement_warning),
     );
 }
 
@@ -280,20 +322,6 @@ fn given_multimodel_one_setup(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn given_relative_box_stock_for_included_parts(world: &mut BddWorld) -> Result<(), StepError> {
-    let side = world.rng.f64_step("mm1_stock_side", 2.0, 5.0, 0.5);
-    let top = world.rng.f64_step("mm1_stock_top", 1.0, 2.0, 0.5);
-    let bottom = world.rng.f64_step("mm1_stock_bottom", 0.0, 2.0, 0.5);
-
-    let mut project = world.edit_project_doc()?;
-    project.setups[0].stock = relative_box_stock(side, top, bottom);
-    drop(project);
-    world.setups_state.multi_model.stock_side_pad_mm = side;
-    world.setups_state.multi_model.stock_top_pad_mm = top;
-    world.setups_state.multi_model.stock_bottom_pad_mm = bottom;
-    Ok(())
-}
-
 /// Public verifier asserting shared stock AABB matches the union of all included parts + allowance (reusable step library).
 pub fn verify_shared_stock_encloses_parts(
     stock_aabb_world: &Aabb3,
@@ -357,24 +385,6 @@ fn inspection_frame_and_stock_world(
         }
     }
     (frame, stock_world)
-}
-
-fn then_shared_stock_encloses_included_parts(world: &mut BddWorld) -> Result<(), StepError> {
-    let insp = world
-        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
-        .map_err(|e| StepError::Execution(format!("inspect setup 0: {e}")))?;
-    let (_, stock_world) = inspection_frame_and_stock_world(&insp);
-    let st = &world.setups_state.multi_model;
-    let bb_a = posed_box_aabb(st.part_a_size, &st.part_a_pose);
-    let bb_b = posed_box_aabb(st.part_b_size, &st.part_b_pose);
-    verify_shared_stock_encloses_parts(
-        &stock_world,
-        &[bb_a, bb_b],
-        st.stock_side_pad_mm,
-        st.stock_top_pad_mm,
-        st.stock_bottom_pad_mm,
-        MULTIMODEL_STOCK_TOL_MM,
-    )
 }
 
 // ── Per-Setup Inclusion/Exclusion ────────────────────────────────────────────────────
@@ -888,18 +898,6 @@ pub fn verify_unpacked_chipz_multimodel_state(
     Ok(())
 }
 
-fn then_unpacked_chipz_preserves_multimodel_state(world: &mut BddWorld) -> Result<(), StepError> {
-    let original = require_state!(
-        world
-            .setups_state
-            .multi_model
-            .original_persistence_project
-            .as_ref()
-    );
-    let roundtrip = require_state!(world.project_state.bundle_roundtrip.as_ref());
-    verify_unpacked_chipz_multimodel_state(original, roundtrip)
-}
-
 // ── Cross-Part Sibling Gouge Detection & Attribution ─────────────────────────────────
 
 fn given_two_adjacent_parts_in_one_setup(world: &mut BddWorld) -> Result<(), StepError> {
@@ -1030,12 +1028,6 @@ pub fn verify_target_part_gouge_identifies_part(
         )));
     }
     Ok(())
-}
-
-fn then_gouge_diagnostic_identifies_sibling_part(world: &mut BddWorld) -> Result<(), StepError> {
-    let sim = require_state!(world.driver_sim_results.first(), "driver_sim_results");
-    let expected = &world.setups_state.multi_model.expected_gouged_sibling_id;
-    verify_target_part_gouge_identifies_part(&sim.diagnostics, expected)
 }
 
 // ── Carryover Relative Placement Mismatch Warning ────────────────────────────────────
@@ -1177,11 +1169,4 @@ pub fn verify_carryover_relative_placement_warning(
         "expected carryover relative-placement validation warning; got warnings: {warnings:?}"
     );
     Ok(())
-}
-
-fn then_carryover_warning_explains_relative_placement_mismatch(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
-    verify_carryover_relative_placement_warning(report)
 }

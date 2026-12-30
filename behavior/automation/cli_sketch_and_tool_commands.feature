@@ -15,22 +15,22 @@ Feature: Command-Line 2D Sketch Authoring, Cutter Geometry Library, and Cutting 
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
     And an editable setup-anchored 2D sketch with a rectangle entity exists
-    When I move the rectangle sketch entity via the command-line
-    Then the rectangle sketch entity persists its translated position
+    When I perform move on the rectangle sketch entity via the command-line
+    Then the command-line sketch move change persists on the rectangle entity
 
   Scenario: Command-line sketch set-construction toggles construction state on an entity
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
     And an editable setup-anchored 2D sketch with a rectangle entity exists
-    When I enable construction state on the rectangle sketch entity via the command-line
-    Then the rectangle sketch entity is marked as construction geometry
+    When I perform set-construction on the rectangle sketch entity via the command-line
+    Then the command-line sketch set-construction change persists on the rectangle entity
 
   Scenario: Command-line sketch remove-entity deletes an authored sketch entity
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
     And an editable setup-anchored 2D sketch with a rectangle entity exists
-    When I remove the rectangle sketch entity via the command-line
-    Then the rectangle sketch entity is absent from the editable 2D sketch
+    When I perform remove on the rectangle sketch entity via the command-line
+    Then the command-line sketch remove change persists on the rectangle entity
 
   Scenario: Command-line sketch feature extraction returns aligned 2D features
     Given a pocketed-plate 3D model
@@ -41,8 +41,8 @@ Feature: Command-Line 2D Sketch Authoring, Cutter Geometry Library, and Cutting 
   Scenario: Command-line sketch authoring rejects invalid primitive parameters
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I submit invalid 2D sketch polygon and bolt-circle parameters via the command-line
-    Then every invalid command-line sketch request exits non-zero with a non-empty diagnostic message
+    When I submit invalid sketch command-line parameters
+    Then every invalid sketch command-line request exits non-zero with a diagnostic message
 
   Scenario: Command-line sketch feature extraction rejects side-face sketches misaligned with the spindle axis
     Given a prismatic-block 3D model
@@ -69,49 +69,49 @@ Feature: Command-Line 2D Sketch Authoring, Cutter Geometry Library, and Cutting 
   Scenario: Command-line global tool library adds a custom cutter
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I add a custom flat-endmill cutter to the global tool library via the command-line
-    Then the global tool library lists the custom flat-endmill cutter
+    When I run global tool library add via the command-line
+    Then the command-line global tool library confirms add
 
   Scenario: Command-line global tool library filters preferred cutters for a machine
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom flat-endmill cutter exists in the global tool library
-    When I list preferred global cutters for carvera-air via the command-line
-    Then the global tool library JSON reports at least 1 preferred cutter
+    When I run global tool library list-preferred via the command-line
+    Then the command-line global tool library confirms list-preferred
 
   Scenario: Command-line global tool library duplicates an existing cutter
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom flat-endmill cutter exists in the global tool library
-    When I duplicate the custom global flat-endmill cutter via the command-line
-    Then the global tool library contains the duplicated cutter
+    When I run global tool library duplicate via the command-line
+    Then the command-line global tool library confirms duplicate
 
   Scenario: Command-line global tool library removes an existing cutter
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom flat-endmill cutter exists in the global tool library
-    When I remove the custom flat-endmill cutter from the global tool library via the command-line
-    Then the custom flat-endmill cutter is absent from the global tool library
+    When I run global tool library remove via the command-line
+    Then the command-line global tool library confirms remove
 
   Scenario: Command-line tool library rejects unknown cutter types and duplicate tool IDs
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I submit an unknown cutter type and a duplicate tool ID via the command-line
-    Then both invalid command-line tool requests exit non-zero with non-empty error messages
+    When I submit invalid tools command-line parameters
+    Then every invalid tools command-line request exits non-zero with a diagnostic message
 
   Scenario: Command-line cutting preset add saves a manual preset
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I add a manual cutting preset via the command-line
-    Then the project cutter contains the manual cutting preset
+    When I run cutting preset add-manual via the command-line
+    Then the project cutter confirms cutting preset add-manual
 
   Scenario: Command-line cutting preset add derives a material-based preset
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I derive a material cutting preset via the command-line
-    Then the project cutter contains the derived cutting preset
+    When I run cutting preset derive-material via the command-line
+    Then the project cutter confirms cutting preset derive-material
 
   Scenario: Command-line cutting preset add overwrites an existing preset
     Given a variable "target_rpm" with an arbitrary integer between 8000 and 18000
@@ -127,8 +127,8 @@ Feature: Command-Line 2D Sketch Authoring, Cutter Geometry Library, and Cutting 
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
     And a derived cutting preset exists on the project cutter
-    When I delete the derived cutting preset via the command-line
-    Then the derived cutting preset is absent from the project cutter
+    When I run cutting preset delete-derived via the command-line
+    Then the project cutter confirms cutting preset delete-derived
 
   Scenario: Command-line speeds-and-feeds calculator applies radial chip thinning when stepover is narrow
     Given a prismatic-block 3D model
@@ -142,8 +142,8 @@ Feature: Command-Line 2D Sketch Authoring, Cutter Geometry Library, and Cutting 
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I run command-line speeds-and-feeds calculations with conflicting or zero cutting parameters
-    Then every invalid command-line calculator request exits non-zero with a non-empty error message
+    When I submit invalid calculator command-line parameters
+    Then every invalid calculator command-line request exits non-zero with a diagnostic message
 
   Scenario: Command-line preset matching resolves cutting presets for workpiece materials
     Given a prismatic-block 3D model

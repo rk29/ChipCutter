@@ -182,15 +182,20 @@ pub fn register(reg: &mut StepRegistry) {
     // Then
     reg.then(
         "standalone stock simulation removes material along the programmed cutting passes",
-        then_removes_material_along_passes,
+        |world| verify_backplot_material_removed(require_single_obs(world)?),
     );
     reg.then(
         "standalone G-code verification reports zero critical crashes or collisions",
-        then_reports_zero_critical_crashes,
+        |world| verify_backplot_zero_critical_crashes(require_single_obs(world)?),
     );
     reg.then(
         "standalone G-code verification reports a critical rapid-crash diagnostic",
-        then_reports_critical_rapid_crash,
+        |world| {
+            verify_backplot_critical_kind_present(
+                require_single_obs(world)?,
+                SimIssueKind::RapidIntoStock,
+            )
+        },
     );
     reg.then(
         "the rapid-crash diagnostic reports the exact offending G-code line number",
@@ -198,7 +203,12 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "standalone G-code verification reports a critical target-part-gouge diagnostic",
-        then_reports_critical_target_gouge,
+        |world| {
+            verify_backplot_critical_kind_present(
+                require_single_obs(world)?,
+                SimIssueKind::TargetModelGouge,
+            )
+        },
     );
     reg.then(
         "the target-part-gouge diagnostic reports the exact offending G-code line number",
@@ -218,19 +228,19 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the 3D viewport simulation cutter position synchronizes to the selected diagnostic move",
-        then_gui_cutter_synchronizes_to_single_move,
+        then_slot!(simulation.backplot.gui_single_sync_obs => verify_backplot_single_gui_cutter_sync),
     );
     reg.then(
         "the active G-code line is highlighted to match the selected crash diagnostic",
-        then_gui_active_line_highlighted_single,
+        then_slot!(simulation.backplot.gui_single_sync_obs => verify_backplot_single_gui_line_highlight),
     );
     reg.then(
         "the 3D viewport simulation cutter position synchronizes to the picked G-code line move",
-        then_gui_cutter_synchronizes_to_single_move,
+        then_slot!(simulation.backplot.gui_single_sync_obs => verify_backplot_single_gui_cutter_sync),
     );
     reg.then(
         "the active G-code line is highlighted to match the picked G-code line",
-        then_gui_active_line_highlighted_single,
+        then_slot!(simulation.backplot.gui_single_sync_obs => verify_backplot_single_gui_line_highlight),
     );
 }
 
@@ -920,33 +930,22 @@ fn render_preview_contains_active_line(
 // Pure read-only verifiers (independently unit-tested with negative tests!)
 // ─────────────────────────────────────────────────────────────────────────────
 
-pub fn verify_backplot_material_removed(obs: &BackplotRunObservation) -> Result<(), StepError> {
-    ensure_step!(
-        obs.total_segments != 0,
-        "backplot '{}' produced 0 motion segments",
-        obs.label
-    );
-    ensure_step!(
-        obs.removed_volume_mm3 > 1.0,
-        "backplot '{}' removed insufficient stock volume ({:.3} mm^3 <= 1.0 mm^3)",
+define_multi_verifiers! {
+    pub fn verify_backplot_material_removed(obs: &BackplotRunObservation) {
+        obs.total_segments != 0 => "backplot '{}' produced 0 motion segments",
+        obs.label;
+        obs.removed_volume_mm3 > 1.0 => "backplot '{}' removed insufficient stock volume ({:.3} mm^3 <= 1.0 mm^3)",
         obs.label,
-        obs.removed_volume_mm3
-    );
-    Ok(())
+        obs.removed_volume_mm3;
+    }
 }
 
-pub fn verify_backplot_zero_critical_crashes(
-    obs: &BackplotRunObservation,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.passed && obs.critical_error_count == 0,
-        "backplot '{}' expected 0 critical crashes and passed=true, got passed={}, critical_error_count={}, sim_diags={:?}",
+define_capture_verifiers! {
+    pub fn verify_backplot_zero_critical_crashes(obs: &BackplotRunObservation) => obs.passed && obs.critical_error_count == 0, "backplot '{}' expected 0 critical crashes and passed=true, got passed={}, critical_error_count={}, sim_diags={:?}",
         obs.label,
         obs.passed,
         obs.critical_error_count,
-        obs.sim_diagnostics
-    );
-    Ok(())
+        obs.sim_diagnostics;
 }
 
 pub fn verify_backplot_critical_kind_present(
@@ -1137,29 +1136,19 @@ pub fn verify_backplot_gui_cutter_sync(obs: &BackplotGuiSyncObservation) -> Resu
     Ok(())
 }
 
-#[cfg(test)]
-pub fn verify_backplot_gui_line_highlight(
-    obs: &BackplotGuiSyncObservation,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.diag_active_line == Some(obs.expected_diag_line),
-        "active line after diagnostic jump expected {:?}, got {:?}",
+define_multi_verifiers! {
+    #[cfg(test)]
+    pub fn verify_backplot_gui_line_highlight(obs: &BackplotGuiSyncObservation) {
+        obs.diag_active_line == Some(obs.expected_diag_line) => "active line after diagnostic jump expected {:?}, got {:?}",
         Some(obs.expected_diag_line),
-        obs.diag_active_line
-    );
-    ensure_step!(
-        obs.picked_active_line == Some(obs.expected_picked_line),
-        "active line after picking line expected {:?}, got {:?}",
+        obs.diag_active_line;
+        obs.picked_active_line == Some(obs.expected_picked_line) => "active line after picking line expected {:?}, got {:?}",
         Some(obs.expected_picked_line),
-        obs.picked_active_line
-    );
-    ensure_step!(
-        obs.preview_highlighted_diag_line && obs.preview_highlighted_picked_line,
-        "G-Code Preview did not highlight active lines (diag={}, picked={})",
+        obs.picked_active_line;
+        obs.preview_highlighted_diag_line && obs.preview_highlighted_picked_line => "G-Code Preview did not highlight active lines (diag={}, picked={})",
         obs.preview_highlighted_diag_line,
-        obs.preview_highlighted_picked_line
-    );
-    Ok(())
+        obs.preview_highlighted_picked_line;
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1177,31 +1166,12 @@ fn require_single_obs(world: &BddWorld) -> Result<&BackplotRunObservation, StepE
         })
 }
 
-fn then_removes_material_along_passes(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_backplot_material_removed(require_single_obs(world)?)
-}
-
-fn then_reports_zero_critical_crashes(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_backplot_zero_critical_crashes(require_single_obs(world)?)
-}
-
-fn then_reports_critical_rapid_crash(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_backplot_critical_kind_present(require_single_obs(world)?, SimIssueKind::RapidIntoStock)
-}
-
 fn then_rapid_crash_has_exact_line(world: &mut BddWorld) -> Result<(), StepError> {
     let ln = require_state!(world.simulation.backplot.expected_rapid_crash_line);
     verify_backplot_diagnostic_exact_line(
         require_single_obs(world)?,
         SimIssueKind::RapidIntoStock,
         &[ln],
-    )
-}
-
-fn then_reports_critical_target_gouge(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_backplot_critical_kind_present(
-        require_single_obs(world)?,
-        SimIssueKind::TargetModelGouge,
     )
 }
 
@@ -1287,22 +1257,14 @@ pub fn verify_backplot_single_gui_cutter_sync(
     Ok(())
 }
 
-/// Verifies a single GUI backplot action highlighted the expected G-code preview line.
-pub fn verify_backplot_single_gui_line_highlight(
-    obs: &BackplotSingleGuiSyncObservation,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.active_line == Some(obs.expected_line),
-        "active line expected {:?}, got {:?}",
+define_multi_verifiers! {
+    pub fn verify_backplot_single_gui_line_highlight(obs: &BackplotSingleGuiSyncObservation) {
+        obs.active_line == Some(obs.expected_line) => "active line expected {:?}, got {:?}",
         Some(obs.expected_line),
-        obs.active_line
-    );
-    ensure_step!(
-        obs.preview_highlighted_line,
-        "G-Code Preview did not highlight active line {}",
-        obs.expected_line
-    );
-    Ok(())
+        obs.active_line;
+        obs.preview_highlighted_line => "G-Code Preview did not highlight active line {}",
+        obs.expected_line;
+    }
 }
 
 fn then_single_hazard_reported_on_exact_line(
@@ -1355,14 +1317,4 @@ fn then_single_parse_reject_fault_reported(
             &world.simulation.backplot.expected_malformed_arc_lines,
         ),
     }
-}
-
-fn then_gui_cutter_synchronizes_to_single_move(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.simulation.backplot.gui_single_sync_obs.as_ref());
-    verify_backplot_single_gui_cutter_sync(obs)
-}
-
-fn then_gui_active_line_highlighted_single(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.simulation.backplot.gui_single_sync_obs.as_ref());
-    verify_backplot_single_gui_line_highlight(obs)
 }

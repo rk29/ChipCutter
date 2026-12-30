@@ -474,30 +474,59 @@ pub fn verify_post_profile_modal(cap: &MachinePostModalsCapture) -> Result<(), S
     Ok(())
 }
 
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_machine_post_modals_capture(cap: &MachinePostModalsCapture) -> Result<(), StepError> {
-    verify_machine_manager_modal(cap)?;
-    verify_post_profile_modal(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_machine_post_modals_capture(cap: &MachinePostModalsCapture) => [verify_machine_manager_modal, verify_post_profile_modal];
 }
 
-pub(super) fn then_verify_machine_manager_stability(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(
-        world
-            .gui_state
-            .inspectors_modals
-            .machine_post_modals
-            .as_ref()
-    );
-    let rep = require_step!(
-        cap.machine_stability.as_ref(),
-        "missing machine_stability report"
-    );
-    verify_modal_stability_report("machine-manager", rep)
-}
-
-pub(super) fn then_verify_builtin_machine_delete_rejected(
+pub(super) fn given_profile_modal_open_on_builtin(
     world: &mut BddWorld,
+    kind: crate::steps::params::ProfileModalKind,
+) -> Result<(), StepError> {
+    match kind {
+        crate::steps::params::ProfileModalKind::Machine => {
+            given_machine_manager_open_on_builtin(world)
+        }
+        crate::steps::params::ProfileModalKind::PostProcessor => {
+            given_post_profile_dialog_open_on_builtin(world)
+        }
+    }
+}
+
+pub(super) fn given_custom_profile_cloned_in_dialog(
+    world: &mut BddWorld,
+    kind: crate::steps::params::ProfileModalKind,
+) -> Result<(), StepError> {
+    match kind {
+        crate::steps::params::ProfileModalKind::Machine => {
+            given_custom_machine_cloned_in_dialog(world)
+        }
+        crate::steps::params::ProfileModalKind::PostProcessor => {
+            given_custom_post_profile_cloned_in_dialog(world)
+        }
+    }
+}
+
+pub(super) fn when_profile_modal_action(
+    world: &mut BddWorld,
+    args: &crate::template::StepArgs,
+) -> Result<(), StepError> {
+    use crate::steps::params::{ProfileModalAction as A, ProfileModalKind as K};
+    match (args.param::<K>("kind")?, args.param::<A>("action")?) {
+        (K::Machine, A::DeleteBuiltin) => when_attempt_delete_builtin_machine(world),
+        (K::Machine, A::CloneCustom) => when_clone_custom_machine_in_dialog(world),
+        (K::Machine, A::EditCustom) => when_edit_custom_machine_in_dialog(world),
+        (K::Machine, A::DeleteCustom) => when_delete_custom_machine_in_dialog(world),
+        (K::PostProcessor, A::DeleteBuiltin) => when_attempt_delete_builtin_post_profile(world),
+        (K::PostProcessor, A::CloneCustom) => when_clone_custom_post_profile_in_dialog(world),
+        (K::PostProcessor, A::EditCustom) => when_edit_custom_post_profile_in_dialog(world),
+        (K::PostProcessor, A::DeleteCustom) => when_delete_custom_post_profile_in_dialog(world),
+    }
+}
+
+pub(super) fn then_verify_profile_modal_stability(
+    world: &mut BddWorld,
+    kind: crate::steps::params::ProfileModalKind,
 ) -> Result<(), StepError> {
     let cap = require_state!(
         world
@@ -506,82 +535,27 @@ pub(super) fn then_verify_builtin_machine_delete_rejected(
             .machine_post_modals
             .as_ref()
     );
-    ensure_step!(
-        cap.builtin_machine_readonly,
-        "expected deleting built-in machine profile to be rejected"
-    );
-    Ok(())
+    match kind {
+        crate::steps::params::ProfileModalKind::Machine => verify_modal_stability_report(
+            "machine-manager",
+            require_step!(
+                cap.machine_stability.as_ref(),
+                "missing machine_stability report"
+            ),
+        ),
+        crate::steps::params::ProfileModalKind::PostProcessor => verify_modal_stability_report(
+            "post-profile-inspector",
+            require_step!(cap.post_stability.as_ref(), "missing post_stability report"),
+        ),
+    }
 }
 
-pub(super) fn then_verify_custom_machine_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let cid = world
-        .gui_state
-        .inspectors_modals
-        .machine_post_modals
-        .as_ref()
-        .and_then(|c| c.custom_machine_id.as_deref())
-        .ok_or_else(|| StepError::MissingState("custom_machine_id".to_string()))?;
-    let app = require_state!(world.gui_state.app.as_ref(), "app");
-    ensure_step!(
-        app.machines().iter().any(|m| m.id == cid),
-        "cloned custom machine '{cid}' not found in current machine list"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_custom_machine_spindle_edited(
+pub(super) fn then_verify_profile_modal_action(
     world: &mut BddWorld,
+    args: &crate::template::StepArgs,
 ) -> Result<(), StepError> {
-    let cid = world
-        .gui_state
-        .inspectors_modals
-        .machine_post_modals
-        .as_ref()
-        .and_then(|c| c.custom_machine_id.as_deref())
-        .ok_or_else(|| StepError::MissingState("custom_machine_id".to_string()))?;
-    let app = require_state!(world.gui_state.app.as_ref(), "app");
-    ensure_step!(
-        app.machines()
-            .iter()
-            .any(|m| m.id == cid && (m.spindle.max_rpm - 24_000.0).abs() < 1e-6),
-        "custom machine '{cid}' did not persist edited spindle max_rpm=24000"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_custom_machine_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let cid = world
-        .gui_state
-        .inspectors_modals
-        .machine_post_modals
-        .as_ref()
-        .and_then(|c| c.custom_machine_id.as_deref())
-        .ok_or_else(|| StepError::MissingState("custom_machine_id".to_string()))?;
-    let app = require_state!(world.gui_state.app.as_ref(), "app");
-    ensure_step!(
-        !app.machines().iter().any(|m| m.id == cid),
-        "deleted custom machine '{cid}' is still present in current machine list"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_builtin_machine_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let bid = world
-        .gui_state
-        .inspectors_modals
-        .machine_post_modals
-        .as_ref()
-        .map(|c| c.builtin_machine_id.as_str())
-        .ok_or_else(|| StepError::MissingState("builtin_machine_id".to_string()))?;
-    let app = require_state!(world.gui_state.app.as_ref(), "app");
-    ensure_step!(
-        app.machines().iter().any(|m| m.id == bid && m.is_builtin),
-        "built-in machine '{bid}' missing from current machine list"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_post_profile_stability(world: &mut BddWorld) -> Result<(), StepError> {
+    use crate::steps::params::{ProfileModalAction as A, ProfileModalKind as K};
+    let (kind, action) = (args.param::<K>("kind")?, args.param::<A>("action")?);
     let cap = require_state!(
         world
             .gui_state
@@ -589,102 +563,82 @@ pub(super) fn then_verify_post_profile_stability(world: &mut BddWorld) -> Result
             .machine_post_modals
             .as_ref()
     );
-    let rep = require_step!(cap.post_stability.as_ref(), "missing post_stability report");
-    verify_modal_stability_report("post-profile-inspector", rep)
-}
-
-pub(super) fn then_verify_builtin_post_delete_rejected(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = require_state!(
-        world
-            .gui_state
-            .inspectors_modals
-            .machine_post_modals
-            .as_ref()
-    );
-    ensure_step!(
-        cap.builtin_post_readonly,
-        "expected deleting built-in post-processor profile to be rejected"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_custom_post_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let cid = world
-        .gui_state
-        .inspectors_modals
-        .machine_post_modals
-        .as_ref()
-        .and_then(|c| c.custom_post_id.as_deref())
-        .ok_or_else(|| StepError::MissingState("custom_post_id".to_string()))?;
     let app = require_state!(world.gui_state.app.as_ref(), "app");
-    ensure_step!(
-        app.gcode_panel()
-            .available_profiles()
-            .iter()
-            .any(|p| p.id == cid),
-        "cloned custom post profile '{cid}' not found in available profiles"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_custom_post_decimals_edited(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cid = world
-        .gui_state
-        .inspectors_modals
-        .machine_post_modals
-        .as_ref()
-        .and_then(|c| c.custom_post_id.as_deref())
-        .ok_or_else(|| StepError::MissingState("custom_post_id".to_string()))?;
-    let app = require_state!(world.gui_state.app.as_ref(), "app");
-    ensure_step!(
-        app.gcode_panel()
-            .available_profiles()
-            .iter()
-            .any(|p| p.id == cid && p.coord_decimals == 4),
-        "custom post profile '{cid}' did not persist coord_decimals=4"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_custom_post_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let cid = world
-        .gui_state
-        .inspectors_modals
-        .machine_post_modals
-        .as_ref()
-        .and_then(|c| c.custom_post_id.as_deref())
-        .ok_or_else(|| StepError::MissingState("custom_post_id".to_string()))?;
-    let app = require_state!(world.gui_state.app.as_ref(), "app");
-    ensure_step!(
-        !(app
-            .gcode_panel()
-            .available_profiles()
-            .iter()
-            .any(|p| p.id == cid)),
-        "deleted custom post profile '{cid}' is still present in available profiles"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_builtin_post_present(world: &mut BddWorld) -> Result<(), StepError> {
-    let bid = world
-        .gui_state
-        .inspectors_modals
-        .machine_post_modals
-        .as_ref()
-        .map(|c| c.builtin_post_id.as_str())
-        .ok_or_else(|| StepError::MissingState("builtin_post_id".to_string()))?;
-    let app = require_state!(world.gui_state.app.as_ref(), "app");
-    ensure_step!(
-        app.gcode_panel()
-            .available_profiles()
-            .iter()
-            .any(|p| p.id == bid),
-        "built-in post profile '{bid}' missing from available profiles"
-    );
+    match (kind, action) {
+        (K::Machine, A::DeleteBuiltin) => ensure_step!(
+            cap.builtin_machine_readonly,
+            "expected deleting built-in machine profile to be rejected"
+        ),
+        (K::Machine, A::CloneCustom) => {
+            let cid = require_state!(cap.custom_machine_id.as_deref(), "custom_machine_id");
+            ensure_step!(
+                app.machines().iter().any(|m| m.id == cid),
+                "cloned custom machine '{cid}' not found in current machine list"
+            );
+        }
+        (K::Machine, A::EditCustom) => {
+            let cid = require_state!(cap.custom_machine_id.as_deref(), "custom_machine_id");
+            ensure_step!(
+                app.machines()
+                    .iter()
+                    .any(|m| m.id == cid && (m.spindle.max_rpm - 24_000.0).abs() < 1e-6),
+                "custom machine '{cid}' did not persist edited spindle max_rpm=24000"
+            );
+        }
+        (K::Machine, A::DeleteCustom) => {
+            let cid = require_state!(cap.custom_machine_id.as_deref(), "custom_machine_id");
+            let bid = cap.builtin_machine_id.as_str();
+            ensure_step!(
+                !app.machines().iter().any(|m| m.id == cid),
+                "deleted custom machine '{cid}' is still present in current machine list"
+            );
+            ensure_step!(
+                app.machines().iter().any(|m| m.id == bid && m.is_builtin),
+                "built-in machine '{bid}' missing from current machine list"
+            );
+        }
+        (K::PostProcessor, A::DeleteBuiltin) => ensure_step!(
+            cap.builtin_post_readonly,
+            "expected deleting built-in post-processor profile to be rejected"
+        ),
+        (K::PostProcessor, A::CloneCustom) => {
+            let cid = require_state!(cap.custom_post_id.as_deref(), "custom_post_id");
+            ensure_step!(
+                app.gcode_panel()
+                    .available_profiles()
+                    .iter()
+                    .any(|p| p.id == cid),
+                "cloned custom post profile '{cid}' not found in available profiles"
+            );
+        }
+        (K::PostProcessor, A::EditCustom) => {
+            let cid = require_state!(cap.custom_post_id.as_deref(), "custom_post_id");
+            ensure_step!(
+                app.gcode_panel()
+                    .available_profiles()
+                    .iter()
+                    .any(|p| p.id == cid && p.coord_decimals == 4),
+                "custom post profile '{cid}' did not persist coord_decimals=4"
+            );
+        }
+        (K::PostProcessor, A::DeleteCustom) => {
+            let cid = require_state!(cap.custom_post_id.as_deref(), "custom_post_id");
+            let bid = cap.builtin_post_id.as_str();
+            ensure_step!(
+                !app.gcode_panel()
+                    .available_profiles()
+                    .iter()
+                    .any(|p| p.id == cid),
+                "deleted custom post profile '{cid}' is still present in available profiles"
+            );
+            ensure_step!(
+                app.gcode_panel()
+                    .available_profiles()
+                    .iter()
+                    .any(|p| p.id == bid),
+                "built-in post profile '{bid}' missing from available profiles"
+            );
+        }
+    }
     Ok(())
 }

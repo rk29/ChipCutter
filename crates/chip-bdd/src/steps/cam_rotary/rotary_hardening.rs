@@ -42,11 +42,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "the rotary setup has a roughing operation followed by a finishing operation",
-        given_rotary_advisor_preceded_rough_and_finish,
+        |world| configure_rotary_advisor_setup(world, true),
     );
     reg.given(
         "the rotary setup has an unroughed single-depth finishing operation",
-        given_rotary_advisor_unroughed_finish,
+        |world| configure_rotary_advisor_setup(world, false),
     );
     reg.given(
         "the rotary-2-linear operation uses coarse multi-depth spiral passes for cycle-time parity",
@@ -525,14 +525,6 @@ fn configure_rotary_advisor_setup(
     Ok(())
 }
 
-fn given_rotary_advisor_preceded_rough_and_finish(world: &mut BddWorld) -> Result<(), StepError> {
-    configure_rotary_advisor_setup(world, true)
-}
-
-fn given_rotary_advisor_unroughed_finish(world: &mut BddWorld) -> Result<(), StepError> {
-    configure_rotary_advisor_setup(world, false)
-}
-
 fn given_rotary_cycle_time_parity_op(world: &mut BddWorld) -> Result<(), StepError> {
     let ball_6 = find_starter_ball_endmill(6.0)?;
     let ball_6_id = ball_6.id.clone();
@@ -663,25 +655,9 @@ fn given_eccentric_polar_void_setup(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-pub fn verify_polar_emits_centerline_void_warning(
-    polar_has_void_warn: bool,
-    polar_warn_mentions_tridexel: bool,
-) -> Result<(), StepError> {
-    ensure_step!(
-        polar_has_void_warn && polar_warn_mentions_tridexel,
-        "polar simulation on eccentric part must emit PolarRotaryCenterlineVoid warning recommending Tri-Dexel"
-    );
-    Ok(())
-}
-
-pub fn verify_volumetric_emits_no_centerline_void_warning(
-    td_eccentric_has_void_warn: bool,
-) -> Result<(), StepError> {
-    ensure_step!(
-        !td_eccentric_has_void_warn,
-        "Tri-Dexel on eccentric part expected no polar centerline-void warning"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_polar_emits_centerline_void_warning(polar_has_void_warn: bool, polar_warn_mentions_tridexel: bool) => polar_has_void_warn && polar_warn_mentions_tridexel, "polar simulation on eccentric part must emit PolarRotaryCenterlineVoid warning recommending Tri-Dexel";
+    pub fn verify_volumetric_emits_no_centerline_void_warning(td_eccentric_has_void_warn: bool) => !td_eccentric_has_void_warn, "Tri-Dexel on eccentric part expected no polar centerline-void warning";
 }
 
 /// Verifies polar rotary sim emits a non-critical `PolarRotaryCenterlineVoid` warning recommending

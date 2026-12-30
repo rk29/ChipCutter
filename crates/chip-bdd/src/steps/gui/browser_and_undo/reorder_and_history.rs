@@ -442,76 +442,41 @@ pub(super) fn when_attempt_cross_section_drops(world: &mut BddWorld) -> Result<(
     Ok(())
 }
 
-/// Verifies same-section reordering results and focus preservation.
-pub fn verify_same_section_reorder_order(obs: &DragReorderObservations) -> Result<(), StepError> {
-    ensure_step!(
-        obs.setup_order_after == obs.expected_setup_order,
-        "setup order {:?} != expected {:?}",
+define_multi_verifiers! {
+    pub fn verify_same_section_reorder_order(obs: &DragReorderObservations) {
+        obs.setup_order_after == obs.expected_setup_order => "setup order {:?} != expected {:?}",
         obs.setup_order_after,
-        obs.expected_setup_order
-    );
-    ensure_step!(
-        obs.carryover_op_dirty,
-        "carryover-dependent setup operation was not marked out-of-date after setup reorder"
-    );
-    ensure_step!(
-        obs.op_order_after == obs.expected_op_order && obs.rest_op_dirty,
-        "operation reorder failed (order={:?}, rest_dirty={})",
+        obs.expected_setup_order;
+        obs.carryover_op_dirty => "carryover-dependent setup operation was not marked out-of-date after setup reorder";
+        obs.op_order_after == obs.expected_op_order && obs.rest_op_dirty => "operation reorder failed (order={:?}, rest_dirty={})",
         obs.op_order_after,
-        obs.rest_op_dirty
-    );
-    ensure_step!(
-        obs.sketch_order_after == obs.expected_sketch_order,
-        "sketch reorder order mismatch: {:?} != {:?}",
+        obs.rest_op_dirty;
+        obs.sketch_order_after == obs.expected_sketch_order => "sketch reorder order mismatch: {:?} != {:?}",
         obs.sketch_order_after,
-        obs.expected_sketch_order
-    );
-    ensure_step!(
-        obs.avoid_order_after == obs.expected_avoid_order,
-        "keep-out region reorder order mismatch: {:?} != {:?}",
+        obs.expected_sketch_order;
+        obs.avoid_order_after == obs.expected_avoid_order => "keep-out region reorder order mismatch: {:?} != {:?}",
         obs.avoid_order_after,
-        obs.expected_avoid_order
-    );
-    ensure_step!(
-        obs.fixture_order_after == obs.expected_fixture_order,
-        "fixture reorder order mismatch: {:?} != {:?}",
+        obs.expected_avoid_order;
+        obs.fixture_order_after == obs.expected_fixture_order => "fixture reorder order mismatch: {:?} != {:?}",
         obs.fixture_order_after,
-        obs.expected_fixture_order
-    );
-    Ok(())
-}
-
-pub fn verify_same_section_reorder_focus(obs: &DragReorderObservations) -> Result<(), StepError> {
-    ensure_step!(
-        obs.setup_focus_after == obs.expected_setup_focus,
-        "setup focus {:?} != expected {:?}",
+        obs.expected_fixture_order;
+    }
+    pub fn verify_same_section_reorder_focus(obs: &DragReorderObservations) {
+        obs.setup_focus_after == obs.expected_setup_focus => "setup focus {:?} != expected {:?}",
         obs.setup_focus_after,
-        obs.expected_setup_focus
-    );
-    ensure_step!(
-        obs.sketch_focus_after == Some(InspectorFocus::Sketch { sketch_idx: 1 }),
-        "sketch reorder focus mismatch: {:?}",
-        obs.sketch_focus_after
-    );
-    ensure_step!(
-        obs.avoid_focus_after == Some(InspectorFocus::KeepOutRegion { region_idx: 0 }),
-        "keep-out region reorder focus mismatch: {:?}",
-        obs.avoid_focus_after
-    );
-    ensure_step!(
-        obs.fixture_sel_after == Some(1),
-        "fixture reorder selection mismatch: {:?}",
-        obs.fixture_sel_after
-    );
-    Ok(())
+        obs.expected_setup_focus;
+        obs.sketch_focus_after == Some(InspectorFocus::Sketch { sketch_idx: 1 }) => "sketch reorder focus mismatch: {:?}",
+        obs.sketch_focus_after;
+        obs.avoid_focus_after == Some(InspectorFocus::KeepOutRegion { region_idx: 0 }) => "keep-out region reorder focus mismatch: {:?}",
+        obs.avoid_focus_after;
+        obs.fixture_sel_after == Some(1) => "fixture reorder selection mismatch: {:?}",
+        obs.fixture_sel_after;
+    }
 }
 
-#[cfg(test)]
-pub fn verify_same_section_reorder_observations(
-    obs: &DragReorderObservations,
-) -> Result<(), StepError> {
-    verify_same_section_reorder_order(obs)?;
-    verify_same_section_reorder_focus(obs)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_same_section_reorder_observations(obs: &DragReorderObservations) => [verify_same_section_reorder_order, verify_same_section_reorder_focus];
 }
 
 /// Verifies every cross-section drop attempt was rejected (`None`).
@@ -529,12 +494,9 @@ pub fn verify_cross_section_drops_rejected(obs: &DragReorderObservations) -> Res
     Ok(())
 }
 
-/// Verifies same-section reordering results, focus preservation, and cross-section drop rejection.
-/// Exposed publicly for negative unit testing.
-#[cfg(test)]
-pub fn verify_drag_reorder_observations(obs: &DragReorderObservations) -> Result<(), StepError> {
-    verify_same_section_reorder_observations(obs)?;
-    verify_cross_section_drops_rejected(obs)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_drag_reorder_observations(obs: &DragReorderObservations) => [verify_same_section_reorder_observations, verify_cross_section_drops_rejected];
 }
 
 pub(super) fn then_verify_same_section_reorder_order(
@@ -752,30 +714,9 @@ pub(super) fn when_apply_branching_project_edit(world: &mut BddWorld) -> Result<
     res
 }
 
-/// Verifies the current project document matches an expected snapshot.
-pub fn verify_current_project_matches_snapshot(
-    current: &ProjectDocument,
-    expected: &ProjectDocument,
-    context: &str,
-) -> Result<(), StepError> {
-    ensure_step!(
-        current == expected,
-        "current project state does not match expected {context} snapshot"
-    );
-    Ok(())
-}
-
-/// Verifies the remaining undone edit stays available on the current redo stack.
-pub fn verify_redo_stack_pending(
-    can_redo: bool,
-    peek_label: Option<&str>,
-    expected_label: &str,
-) -> Result<(), StepError> {
-    ensure_step!(
-        can_redo && peek_label == Some(expected_label),
-        "expected redo stack to retain '{expected_label}', got can_redo={can_redo} label={peek_label:?}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_current_project_matches_snapshot(current: &ProjectDocument, expected: &ProjectDocument, context: &str) => current == expected, "current project state does not match expected {context} snapshot";
+    pub fn verify_redo_stack_pending(can_redo: bool, peek_label: Option<&str>, expected_label: &str) => can_redo && peek_label == Some(expected_label), "expected redo stack to retain '{expected_label}', got can_redo={can_redo} label={peek_label:?}";
 }
 
 /// Verifies Undo/Redo state restoration checks (without requiring a branching edit).
@@ -802,16 +743,8 @@ pub fn verify_undo_redo_state_checks(
     Ok(())
 }
 
-/// Verifies a branching edit cleared any remaining Redo stack.
-pub fn verify_branch_clears_redo_stack(
-    can_redo_after_branch: bool,
-    redo_label_after_branch: Option<&str>,
-) -> Result<(), StepError> {
-    ensure_step!(
-        !can_redo_after_branch && !redo_label_after_branch.is_some(),
-        "branching edit did not clear Redo stack (can_redo={can_redo_after_branch}, label={redo_label_after_branch:?})"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_branch_clears_redo_stack(can_redo_after_branch: bool, redo_label_after_branch: Option<&str>) => !can_redo_after_branch && !redo_label_after_branch.is_some(), "branching edit did not clear Redo stack (can_redo={can_redo_after_branch}, label={redo_label_after_branch:?})";
 }
 
 /// Verifies Undo/Redo state restoration and Redo-stack clearing after a branching edit.

@@ -50,31 +50,18 @@ pub(super) fn when_query_sample_catalog_slugs(world: &mut BddWorld) -> Result<()
     }
 }
 
-/// Verifies every gallery sample resolves to a unique canonical catalog entry with zero slug drift.
-/// Exposed publicly for negative unit testing.
-pub fn verify_sample_catalog_zero_slug_drift(obs: &P50SampleCatalogObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.gallery_count != 0,
-        "sample gallery reported zero entries"
-    );
-    ensure_step!(
-        obs.unique_canonical_slugs == obs.gallery_count,
-        "gallery has {} entries but only {} unique canonical slugs",
+define_multi_verifiers! {
+    pub fn verify_sample_catalog_zero_slug_drift(obs: &P50SampleCatalogObs) {
+        obs.gallery_count != 0 => "sample gallery reported zero entries";
+        obs.unique_canonical_slugs == obs.gallery_count => "gallery has {} entries but only {} unique canonical slugs",
         obs.gallery_count,
-        obs.unique_canonical_slugs
-    );
-    ensure_step!(
-        obs.all_aliases_resolved,
-        "one or more legacy sample aliases failed resolution: {:?}",
-        obs.drift_errors
-    );
-    ensure_step!(
-        obs.drift_errors.is_empty(),
-        "sample catalog slug drift detected ({}): {}",
+        obs.unique_canonical_slugs;
+        obs.all_aliases_resolved => "one or more legacy sample aliases failed resolution: {:?}",
+        obs.drift_errors;
+        obs.drift_errors.is_empty() => "sample catalog slug drift detected ({}): {}",
         obs.drift_errors.len(),
-        obs.drift_errors.join("; ")
-    );
-    Ok(())
+        obs.drift_errors.join("; ");
+    }
 }
 
 pub(super) fn then_gallery_samples_resolve_with_zero_drift(
@@ -306,28 +293,14 @@ pub(super) fn when_duplicate_block123_fixture(world: &mut BddWorld) -> Result<()
     }
 }
 
-/// Verifies the setup contains exactly 2 `SetupBlock123` fixtures. Exposed publicly for negative tests.
-#[cfg(test)]
-pub fn verify_two_block123_fixtures(obs: &P50Block123DupObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.block123_count == 2,
-        "expected exactly 2 setup-blocks-1-2-3 fixtures, found {}",
-        obs.block123_count
-    );
-    Ok(())
-}
-
-/// Verifies the duplicated 1-2-3 setup block is offset along X clear of the original by `>= 10 mm`.
-/// Exposed publicly for negative unit testing.
-pub fn verify_block123_duplicate_offset_clear(obs: &P50Block123DupObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.delta_x_mm.is_finite() && obs.delta_x_mm >= 10.0,
-        "duplicated 1-2-3 setup block X offset delta {:.3} mm is less than 10.0 mm (orig={:.3}, dup={:.3})",
+define_capture_verifiers! {
+    #[cfg(test)]
+    pub fn verify_two_block123_fixtures(obs: &P50Block123DupObs) => obs.block123_count == 2, "expected exactly 2 setup-blocks-1-2-3 fixtures, found {}",
+        obs.block123_count;
+    pub fn verify_block123_duplicate_offset_clear(obs: &P50Block123DupObs) => obs.delta_x_mm.is_finite() && obs.delta_x_mm >= 10.0, "duplicated 1-2-3 setup block X offset delta {:.3} mm is less than 10.0 mm (orig={:.3}, dup={:.3})",
         obs.delta_x_mm,
         obs.original_offset_x_mm,
-        obs.duplicate_offset_x_mm
-    );
-    Ok(())
+        obs.duplicate_offset_x_mm;
 }
 
 pub(super) fn then_setup_contains_two_block123_fixtures(

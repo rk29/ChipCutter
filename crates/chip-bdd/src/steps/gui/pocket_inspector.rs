@@ -104,7 +104,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the 3D Waterline Passes tab shows Maximum Stepdown without a Multiple Depths toggle",
-        then_waterline_passes_shows_max_stepdown_without_multiple_depths,
+        then_slot!(gui_state.pocket_inspector.waterline_single => verify_waterline_passes_baseline),
     );
     reg.then_param(
         "the 3D Waterline Passes tab stepdown controls match {mode:WaterlineStepdownModeParam} mode",
@@ -112,7 +112,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the 2D Pocket Linking tab renders baseline retract and entry controls",
-        then_pocket_linking_renders_baseline_controls,
+        then_slot!(gui_state.pocket_inspector.pocket_single => verify_pocket_linking_baseline),
     );
     reg.then_param(
         "the 2D Pocket Linking tab finish-wall lead controls match wall finishing {state:WallFinishToggleParam}",
@@ -560,24 +560,12 @@ pub fn verify_pocket_linking_inspector_parity(
     verify_pocket_linking_single_state(&off, WallFinishToggleParam::Disabled)
 }
 
-fn then_waterline_passes_shows_max_stepdown_without_multiple_depths(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.pocket_inspector.waterline_single.as_ref());
-    verify_waterline_passes_baseline(cap)
-}
-
 fn then_waterline_passes_matches_stepdown_mode(
     world: &mut BddWorld,
     mode: WaterlineStepdownModeParam,
 ) -> Result<(), StepError> {
     let cap = require_state!(world.gui_state.pocket_inspector.waterline_single.as_ref());
     verify_waterline_passes_single_mode(cap, mode)
-}
-
-fn then_pocket_linking_renders_baseline_controls(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.pocket_inspector.pocket_single.as_ref());
-    verify_pocket_linking_baseline(cap)
 }
 
 fn then_pocket_linking_matches_wall_finish_state(

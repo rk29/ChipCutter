@@ -36,11 +36,11 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the 2D cutter schematic matches the configured cutter profile within 0.01 mm",
-        then_2d_schematic_matches_profile_within_001mm,
+        then_slot!(tapered_cutters.gui_visual_parity => verify_2d_schematic_profile_parity),
     );
     reg.then(
         "the 3D viewport cutter mesh matches the configured cutter profile within 0.01 mm",
-        then_3d_mesh_matches_profile_within_001mm,
+        then_slot!(tapered_cutters.gui_visual_parity => verify_3d_mesh_profile_parity),
     );
 
     // ── Backplot Inspector tapered-ball override & 10-frame stability ────────────────
@@ -58,7 +58,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the Backplot Inspector stays within 1 px drift across 10 frames",
-        then_backplot_inspector_stays_within_1px_drift,
+        then_slot!(tapered_cutters.gui_backplot_override => verify_backplot_inspector_stability),
     );
 }
 
@@ -235,45 +235,20 @@ fn when_set_engraving_angle_in_tool_library(
     }
 }
 
-pub fn verify_2d_schematic_profile_parity(
-    obs: &P49VisualProfileParityObs,
-) -> Result<(), StepError> {
-    ensure_step!(
-        !obs.selected_tool.is_none() && obs.schematic_station_count >= 2,
-        "2D cutter schematic missing stations (count={})",
-        obs.schematic_station_count
-    );
-    ensure_step!(
-        obs.max_schematic_deviation_mm.is_finite() && obs.max_schematic_deviation_mm <= 0.01,
-        "2D cutter schematic deviated by {:.5} mm (max allowed 0.01 mm)",
-        obs.max_schematic_deviation_mm
-    );
-    Ok(())
-}
-
-pub fn verify_3d_mesh_profile_parity(obs: &P49VisualProfileParityObs) -> Result<(), StepError> {
-    ensure_step!(
-        !obs.selected_tool.is_none() && obs.mesh_vertex_count != 0 && obs.mesh_triangle_count != 0,
-        "3D viewport cutter mesh is empty (verts={}, tris={})",
+define_multi_verifiers! {
+    pub fn verify_2d_schematic_profile_parity(obs: &P49VisualProfileParityObs) {
+        !obs.selected_tool.is_none() && obs.schematic_station_count >= 2 => "2D cutter schematic missing stations (count={})",
+        obs.schematic_station_count;
+        obs.max_schematic_deviation_mm.is_finite() && obs.max_schematic_deviation_mm <= 0.01 => "2D cutter schematic deviated by {:.5} mm (max allowed 0.01 mm)",
+        obs.max_schematic_deviation_mm;
+    }
+    pub fn verify_3d_mesh_profile_parity(obs: &P49VisualProfileParityObs) {
+        !obs.selected_tool.is_none() && obs.mesh_vertex_count != 0 && obs.mesh_triangle_count != 0 => "3D viewport cutter mesh is empty (verts={}, tris={})",
         obs.mesh_vertex_count,
-        obs.mesh_triangle_count
-    );
-    ensure_step!(
-        obs.max_mesh_deviation_mm.is_finite() && obs.max_mesh_deviation_mm <= 0.01,
-        "3D viewport cutter mesh deviated by {:.5} mm (max allowed 0.01 mm)",
-        obs.max_mesh_deviation_mm
-    );
-    Ok(())
-}
-
-fn then_2d_schematic_matches_profile_within_001mm(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.tapered_cutters.gui_visual_parity.as_ref());
-    verify_2d_schematic_profile_parity(obs)
-}
-
-fn then_3d_mesh_matches_profile_within_001mm(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.tapered_cutters.gui_visual_parity.as_ref());
-    verify_3d_mesh_profile_parity(obs)
+        obs.mesh_triangle_count;
+        obs.max_mesh_deviation_mm.is_finite() && obs.max_mesh_deviation_mm <= 0.01 => "3D viewport cutter mesh deviated by {:.5} mm (max allowed 0.01 mm)",
+        obs.max_mesh_deviation_mm;
+    }
 }
 
 fn given_open_desktop_workspace_with_backplot(world: &mut BddWorld) -> Result<(), StepError> {
@@ -364,25 +339,17 @@ pub fn verify_backplot_tapered_ball_override(
     Ok(())
 }
 
-pub fn verify_backplot_inspector_stability(obs: &P49BackplotOverrideObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.frames_checked >= 8,
-        "Backplot Inspector stability checked only {} frames (expected >= 8)",
-        obs.frames_checked
-    );
-    ensure_step!(
-        obs.max_width_drift_px <= 1.0 && obs.max_height_drift_px <= 1.0,
-        "Backplot Inspector drifted beyond 1 px across {} frames: dw={:.2} px, dh={:.2} px",
+define_multi_verifiers! {
+    pub fn verify_backplot_inspector_stability(obs: &P49BackplotOverrideObs) {
+        obs.frames_checked >= 8 => "Backplot Inspector stability checked only {} frames (expected >= 8)",
+        obs.frames_checked;
+        obs.max_width_drift_px <= 1.0 && obs.max_height_drift_px <= 1.0 => "Backplot Inspector drifted beyond 1 px across {} frames: dw={:.2} px, dh={:.2} px",
         obs.frames_checked,
         obs.max_width_drift_px,
-        obs.max_height_drift_px
-    );
-    ensure_step!(
-        obs.exotic_glyph_violations.is_empty(),
-        "Backplot Inspector rendered forbidden exotic glyphs: {}",
-        obs.exotic_glyph_violations.join("; ")
-    );
-    Ok(())
+        obs.max_height_drift_px;
+        obs.exotic_glyph_violations.is_empty() => "Backplot Inspector rendered forbidden exotic glyphs: {}",
+        obs.exotic_glyph_violations.join("; ");
+    }
 }
 
 fn then_backplot_displays_tapered_ball_override(
@@ -416,9 +383,4 @@ fn then_backplot_displays_tapered_ball_override(
         );
     }
     verify_backplot_tapered_ball_override(&obs, taper_deg)
-}
-
-fn then_backplot_inspector_stays_within_1px_drift(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.tapered_cutters.gui_backplot_override.as_ref());
-    verify_backplot_inspector_stability(obs)
 }

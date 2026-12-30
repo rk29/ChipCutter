@@ -39,7 +39,19 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "an active 2d-pocket operation with an aggressive cut triggering a machinability advisor warning",
-        given_active_aggressive_pocket,
+        |world| {
+let (setup_idx, op_idx) = append_contextual_operation(
+        world,
+        OperationKind::Pocket2D,
+        "Aggressive Roughing Pocket",
+        Some(ContextCutterClass::LargerFlatEndmill),
+        None,
+    )?;
+    attach_default_pocket_sketch(world, setup_idx, op_idx, "sk_advisor_pocket")?;
+    configure_aggressive_cut_on_op(world, setup_idx, op_idx)?;
+    world.cam_config_commands.rough_op_idx = Some(op_idx);
+    Ok(())
+},
     );
     reg.given(
         "a suppressed 2d-contour operation with an aggressive cut triggering a machinability advisor warning",
@@ -55,13 +67,40 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given_template(
         "the operation maximum stepdown has been updated to {stepdown:VarNum} mm",
-        given_op_stepdown_updated,
+        |world, args| {
+            world.prefix_cache_eligible = false;
+            let stepdown = args.var_num("stepdown")?;
+            let setup_idx = world.active_setup_idx;
+            let op_idx = world.cam_config_commands.rough_op_idx.unwrap_or(0);
+            let _ = world.dispatch_cam_config_command(
+                CamConfigCommandRequest::UpdateOpMaxStepdown {
+                    setup_idx,
+                    op_idx,
+                    stepdown_mm: stepdown,
+                },
+            )?;
+            world.cam_config_commands.has_pending_undo = true;
+            world.record_observation("updated_stepdown_mm", format!("{stepdown:.3}"));
+            Ok(())
+        },
     );
 
     // When
     reg.when_template(
         "I update the roughing pocket maximum stepdown to {stepdown:VarNum} mm",
-        when_update_roughing_pocket_stepdown,
+        |world, args| {
+            let stepdown = args.var_num("stepdown")?;
+            let (setup_idx, rough_idx) = locate_rough_and_rest(world)?;
+            let _ = world.dispatch_cam_config_command(
+                CamConfigCommandRequest::UpdateOpMaxStepdown {
+                    setup_idx,
+                    op_idx: rough_idx,
+                    stepdown_mm: stepdown,
+                },
+            )?;
+            world.record_observation("rough_stepdown_mm", format!("{stepdown:.3}"));
+            Ok(())
+        },
     );
     reg.when(
         "I assign a compatible alternate flat-endmill cutter from the global library to the roughing pocket operation",
@@ -81,7 +120,26 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I save the auto-derived material preset onto the operation cutter",
-        when_save_auto_derived_preset,
+        |world| {
+            let setup_idx = world.active_setup_idx;
+            let op_idx = world.cam_config_commands.rough_op_idx.unwrap_or(0);
+            match world.dispatch_cam_config_command(
+                CamConfigCommandRequest::SaveDerivedPresetForOp {
+                    setup_idx,
+                    op_idx,
+                    max_spindle_rpm: Some(24_000.0),
+                },
+            )? {
+                CamConfigCommandOutcome::DerivedPresetSaved { preset_id } => {
+                    world.cam_config_commands.derived_preset_id = Some(preset_id.clone());
+                    world.record_observation("saved_derived_preset_id", preset_id);
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!(
+                    "unexpected SaveDerivedPresetForOp outcome: {other:?}"
+                ))),
+            }
+        },
     );
     reg.when_param(
         "I submit an invalid {fault:OpConfigFault} operation configuration request",
@@ -92,24 +150,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then_template(
         "the roughing pocket maximum stepdown equals {stepdown:VarNum} mm",
         then_op_stepdown_equals,
-    );
-    reg.then(
-        "the roughing pocket operation is flagged out of date",
-        then_project!(|p, w| super::keepout::verify_op_dirty(
-            p,
-            w.active_setup_idx,
-            w.cam_config_commands.rough_op_idx.unwrap_or(0),
-            "roughing pocket",
-        )),
-    );
-    reg.then(
-        "the unrelated facing operation remains out of date",
-        then_project!(|p, w| super::keepout::verify_op_dirty(
-            p,
-            w.active_setup_idx,
-            w.cam_config_commands.facing_op_idx.unwrap_or(0),
-            "unrelated facing",
-        )),
     );
     reg.then(
         "the roughing pocket operation uses the assigned cutter embedded in the project",
@@ -156,15 +196,6 @@ pub fn register(reg: &mut StepRegistry) {
         },
     );
     reg.then(
-        "the contour operation is flagged out of date",
-        then_project!(|p, w| super::keepout::verify_op_dirty(
-            p,
-            w.active_setup_idx,
-            w.cam_config_commands.contour_op_idx.unwrap_or(0),
-            "contour",
-        )),
-    );
-    reg.then(
         "the active roughing operation receives the safe machinability fix",
         then_project!(|p, w| {
             let before = require_state!(w.cam_config_commands.active_rough_before_fix.as_ref());
@@ -177,15 +208,6 @@ pub fn register(reg: &mut StepRegistry) {
                 count,
             )
         }),
-    );
-    reg.then(
-        "the active roughing operation is flagged out of date",
-        then_project!(|p, w| super::keepout::verify_op_dirty(
-            p,
-            w.active_setup_idx,
-            w.cam_config_commands.rough_op_idx.unwrap_or(0),
-            "active roughing",
-        )),
     );
     reg.then(
         "the suppressed contour operation cutting parameters remain unchanged",
@@ -232,25 +254,12 @@ pub fn register(reg: &mut StepRegistry) {
             w.cam_config_commands.rough_op_idx.unwrap_or(0),
         )),
     );
-    reg.then(
-        "the operation is flagged out of date",
-        then_project!(|p, w| super::keepout::verify_op_dirty(
-            p,
-            w.active_setup_idx,
-            w.cam_config_commands.rough_op_idx.unwrap_or(0),
-            "operation",
-        )),
-    );
     reg.then_param(
         "the operation configuration request is rejected with a {fault:OpConfigFault} error",
         |w: &mut BddWorld, fault: OpConfigFault| {
             let obs = require_state!(w.cam_config_commands.op_fault.as_ref(), "p55.op_fault");
             verify_op_fault_rejected(obs, fault)
         },
-    );
-    reg.then(
-        "the active operation configuration remains unchanged",
-        then_slot!(cam_config_commands.op_fault, "p55.op_fault" => verify_op_config_unchanged),
     );
     reg.then_template(
         "the operation maximum stepdown equals {stepdown:VarNum} mm",
@@ -264,10 +273,8 @@ fn locate_rough_and_rest(world: &mut BddWorld) -> Result<(usize, usize), StepErr
     let setup_idx = world.active_setup_idx;
     let proj = world.require_project()?;
     let setup = require_state!(proj.setups.get(setup_idx), "setup #{setup_idx}");
-    let rough_idx = world
-        .cam_config_commands
-        .rough_op_idx
-        .or_else(|| {
+    let rough_idx = require_state!(
+        world.cam_config_commands.rough_op_idx.or_else(|| {
             setup.operations.iter().position(|o| {
                 o.kind == OperationKind::Pocket2D
                     && !matches!(
@@ -275,8 +282,9 @@ fn locate_rough_and_rest(world: &mut BddWorld) -> Result<(usize, usize), StepErr
                         RestMachiningMode::FromPrecedingOperations { .. }
                     )
             })
-        })
-        .ok_or_else(|| StepError::MissingState("roughing 2d-pocket operation".to_string()))?;
+        }),
+        "roughing 2d-pocket operation"
+    );
     if let Some(rest_op) = setup.operations.iter().find(|o| {
         matches!(
             o.passes.rest_machining.mode,
@@ -294,12 +302,14 @@ fn configure_aggressive_cut_on_op(
     setup_idx: usize,
     op_idx: usize,
 ) -> Result<(), StepError> {
-    let mut draft = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .and_then(|s| s.operations.get(op_idx))
-        .cloned()
-        .ok_or_else(|| StepError::MissingState(format!("op ({setup_idx},{op_idx})")))?;
+    let mut draft = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .and_then(|s| s.operations.get(op_idx))
+            .cloned(),
+        "op ({setup_idx},{op_idx})"
+    );
     // Aggressive depth of cut + excessive RPM triggers a deterministic Critical/Warning finding
     // with a safe suggested_fix under Generic & all built-in machines.
     draft.passes.multiple_depths = true;
@@ -320,15 +330,17 @@ fn configure_aggressive_cut_on_op(
 
 fn given_facing_stepover_modified_dirty(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
-    let facing_idx = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .and_then(|s| {
-            s.operations
-                .iter()
-                .position(|o| o.kind == OperationKind::Facing)
-        })
-        .ok_or_else(|| StepError::MissingState("facing operation".to_string()))?;
+    let facing_idx = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .and_then(|s| {
+                s.operations
+                    .iter()
+                    .position(|o| o.kind == OperationKind::Facing)
+            }),
+        "facing operation"
+    );
     world.cam_config_commands.facing_op_idx = Some(facing_idx);
     let _ = world.dispatch_cam_config_command(CamConfigCommandRequest::UpdateOpStepover {
         setup_idx,
@@ -372,10 +384,12 @@ fn attach_default_pocket_sketch(
             side_flip: false,
         }],
     })?;
-    let mut draft = world
-        .project_doc()
-        .map(|p| p.setups[setup_idx].operations[op_idx].clone())
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut draft = require_state!(
+        world
+            .project_doc()
+            .map(|p| p.setups[setup_idx].operations[op_idx].clone()),
+        "project"
+    );
     draft.heights.top = HeightSpec::new(HeightReference::StockTop, 0.0);
     draft.heights.bottom = HeightSpec::new(HeightReference::StockTop, -4.0);
     let _ = world.execute_project_command(ProjectCommand::UpdateOperationConfig {
@@ -385,20 +399,6 @@ fn attach_default_pocket_sketch(
         undo_label: None,
         embed_tools: Vec::new(),
     })?;
-    Ok(())
-}
-
-fn given_active_aggressive_pocket(world: &mut BddWorld) -> Result<(), StepError> {
-    let (setup_idx, op_idx) = append_contextual_operation(
-        world,
-        OperationKind::Pocket2D,
-        "Aggressive Roughing Pocket",
-        Some(ContextCutterClass::LargerFlatEndmill),
-        None,
-    )?;
-    attach_default_pocket_sketch(world, setup_idx, op_idx, "sk_advisor_pocket")?;
-    configure_aggressive_cut_on_op(world, setup_idx, op_idx)?;
-    world.cam_config_commands.rough_op_idx = Some(op_idx);
     Ok(())
 }
 
@@ -447,10 +447,12 @@ fn given_pocket_with_auto_preset_and_overrides(world: &mut BddWorld) -> Result<(
             tool.presets.clear();
         }
     });
-    let mut draft = world
-        .project_doc()
-        .map(|p| p.setups[setup_idx].operations[op_idx].clone())
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut draft = require_state!(
+        world
+            .project_doc()
+            .map(|p| p.setups[setup_idx].operations[op_idx].clone()),
+        "project"
+    );
     draft.preset_id = Some(AUTO_MATERIAL_PRESET_ID.to_string());
     draft.feed_overrides.spindle_rpm = Some(14_000.0);
     draft.feed_overrides.cutting_feed_mm_min = Some(900.0);
@@ -478,10 +480,12 @@ fn given_pocket_with_initial_stepdown(
         Some(ContextCutterClass::FlatEndmill),
         None,
     )?;
-    let mut draft = world
-        .project_doc()
-        .map(|p| p.setups[setup_idx].operations[op_idx].clone())
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
+    let mut draft = require_state!(
+        world
+            .project_doc()
+            .map(|p| p.setups[setup_idx].operations[op_idx].clone()),
+        "project"
+    );
     draft.passes.multiple_depths = true;
     draft.passes.max_stepdown = ParamLength::from_mm(stepdown);
     let _ = world.execute_project_command(ProjectCommand::UpdateOperationConfig {
@@ -496,37 +500,7 @@ fn given_pocket_with_initial_stepdown(
     Ok(())
 }
 
-fn given_op_stepdown_updated(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    world.prefix_cache_eligible = false;
-    let stepdown = args.var_num("stepdown")?;
-    let setup_idx = world.active_setup_idx;
-    let op_idx = world.cam_config_commands.rough_op_idx.unwrap_or(0);
-    let _ = world.dispatch_cam_config_command(CamConfigCommandRequest::UpdateOpMaxStepdown {
-        setup_idx,
-        op_idx,
-        stepdown_mm: stepdown,
-    })?;
-    world.cam_config_commands.has_pending_undo = true;
-    world.record_observation("updated_stepdown_mm", format!("{stepdown:.3}"));
-    Ok(())
-}
-
 // ── When ─────────────────────────────────────────────────────────────────────────────────────────
-
-fn when_update_roughing_pocket_stepdown(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let stepdown = args.var_num("stepdown")?;
-    let (setup_idx, rough_idx) = locate_rough_and_rest(world)?;
-    let _ = world.dispatch_cam_config_command(CamConfigCommandRequest::UpdateOpMaxStepdown {
-        setup_idx,
-        op_idx: rough_idx,
-        stepdown_mm: stepdown,
-    })?;
-    world.record_observation("rough_stepdown_mm", format!("{stepdown:.3}"));
-    Ok(())
-}
 
 fn when_assign_compatible_alternate_cutter(world: &mut BddWorld) -> Result<(), StepError> {
     let (setup_idx, rough_idx) = locate_rough_and_rest(world)?;
@@ -604,15 +578,17 @@ fn when_replace_roughing_pocket_selection(world: &mut BddWorld) -> Result<(), St
 fn when_place_manual_holding_tab(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let pos = args.var_num("pos")?;
     let setup_idx = world.active_setup_idx;
-    let contour_idx = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .and_then(|s| {
-            s.operations
-                .iter()
-                .position(|o| o.kind == OperationKind::Contour2D)
-        })
-        .ok_or_else(|| StepError::MissingState("2d-contour operation".to_string()))?;
+    let contour_idx = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .and_then(|s| {
+                s.operations
+                    .iter()
+                    .position(|o| o.kind == OperationKind::Contour2D)
+            }),
+        "2d-contour operation"
+    );
     world.cam_config_commands.contour_op_idx = Some(contour_idx);
     let _ = world.dispatch_cam_config_command(CamConfigCommandRequest::PlaceManualHoldingTab {
         setup_idx,
@@ -646,25 +622,6 @@ fn when_apply_safe_advisor_fixes(world: &mut BddWorld) -> Result<(), StepError> 
         }
         other => Err(StepError::Execution(format!(
             "unexpected ApplySafeMachinabilityFixes outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_save_auto_derived_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let op_idx = world.cam_config_commands.rough_op_idx.unwrap_or(0);
-    match world.dispatch_cam_config_command(CamConfigCommandRequest::SaveDerivedPresetForOp {
-        setup_idx,
-        op_idx,
-        max_spindle_rpm: Some(24_000.0),
-    })? {
-        CamConfigCommandOutcome::DerivedPresetSaved { preset_id } => {
-            world.cam_config_commands.derived_preset_id = Some(preset_id.clone());
-            world.record_observation("saved_derived_preset_id", preset_id);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected SaveDerivedPresetForOp outcome: {other:?}"
         ))),
     }
 }
@@ -1034,16 +991,11 @@ pub fn verify_op_fault_rejected(
     Ok(())
 }
 
-/// Verifies a rejected D2 operation config request left the active op and op count unchanged.
-pub fn verify_op_config_unchanged(obs: &P55OpFaultObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.before_op == obs.after_op && obs.before_op_count == obs.after_op_count,
-        "operation state mutated after rejected {:?} request (ops {} -> {})",
+define_capture_verifiers! {
+    pub fn verify_op_config_unchanged(obs: &P55OpFaultObs) => obs.before_op == obs.after_op && obs.before_op_count == obs.after_op_count, "operation state mutated after rejected {:?} request (ops {} -> {})",
         obs.fault,
         obs.before_op_count,
-        obs.after_op_count
-    );
-    Ok(())
+        obs.after_op_count;
 }
 
 // ── Shared Then Helper ───────────────────────────────────────────────────────────────────────────

@@ -358,34 +358,15 @@ pub fn verify_waterline_ramped_inside_silhouette(
     Ok(())
 }
 
-/// Verifies ramped 3D Waterline produces >= 2 cutting Z levels with cutting moves honoring stock allowance.
-pub fn verify_waterline_ramped_stock_allowance(
-    distinct_z_level_count: usize,
-    total_cut_moves: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        distinct_z_level_count >= 2 && total_cut_moves != 0,
-        "ramped 3D Waterline expected >= 2 cutting Z levels with cutting moves, got levels={distinct_z_level_count} cuts={total_cut_moves}"
-    );
-    Ok(())
-}
-
-/// Verifies ramped 3D Waterline descends along contour-following ramps (>= 3 ramp moves).
-pub fn verify_waterline_ramped_descents(
-    ramp_move_count: usize,
-    detected_entry_modes: &[DetectedEntryMode],
-) -> Result<(), StepError> {
-    ensure_step!(
-        ramp_move_count >= 3
+define_capture_verifiers! {
+    pub fn verify_waterline_ramped_stock_allowance(distinct_z_level_count: usize, total_cut_moves: usize) => distinct_z_level_count >= 2 && total_cut_moves != 0, "ramped 3D Waterline expected >= 2 cutting Z levels with cutting moves, got levels={distinct_z_level_count} cuts={total_cut_moves}";
+    pub fn verify_waterline_ramped_descents(ramp_move_count: usize, detected_entry_modes: &[DetectedEntryMode]) => ramp_move_count >= 3
             && detected_entry_modes.iter().any(|m| {
                 matches!(
                     m,
                     DetectedEntryMode::LinearRamp | DetectedEntryMode::HelicalRamp
                 )
-            }),
-        "ramped 3D Waterline expected contour-following ramp descents (ramps >= 3), got ramps={ramp_move_count} modes={detected_entry_modes:?}"
-    );
-    Ok(())
+            }), "ramped 3D Waterline expected contour-following ramp descents (ramps >= 3), got ramps={ramp_move_count} modes={detected_entry_modes:?}";
 }
 
 fn then_waterline_ramped_inside_silhouette_verified(world: &mut BddWorld) -> Result<(), StepError> {

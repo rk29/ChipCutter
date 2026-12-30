@@ -117,7 +117,14 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the source CAD file on disk remains byte-for-byte unchanged",
-        then_source_cad_file_unchanged_on_disk,
+        |world| {
+            let st = require_state!(world.cad_state.model_transform.as_ref());
+            verify_source_file_unchanged(
+                &st.temp_file.path,
+                &st.original_sha256,
+                &st.original_bytes,
+            )
+        },
     );
     reg.when_param(
         "I attempt to apply a {scale_kind:InvalidModelScaleKind} model scale factor",
@@ -252,39 +259,24 @@ pub fn verify_operation_needs_reselection(
     }
 }
 
-/// Verifies that `op` preserved its tool, preset, feed overrides, heights, passes, linking, and strategy.
-pub fn verify_operation_parameters_preserved(
-    op: &Operation,
-    snap: &OperationParamSnapshot,
-) -> Result<(), StepError> {
-    ensure_step!(
-        op.kind == snap.kind,
-        "operation kind changed from {:?} to {:?}",
+define_multi_verifiers! {
+    pub fn verify_operation_parameters_preserved(op: &Operation, snap: &OperationParamSnapshot) {
+        op.kind == snap.kind => "operation kind changed from {:?} to {:?}",
         snap.kind,
-        op.kind
-    );
-    ensure_step!(
-        op.tool_id == snap.tool_id,
-        "operation tool_id changed from {:?} to {:?}",
+        op.kind;
+        op.tool_id == snap.tool_id => "operation tool_id changed from {:?} to {:?}",
         snap.tool_id,
-        op.tool_id
-    );
-    ensure_step!(
-        op.preset_id == snap.preset_id,
-        "operation preset_id changed from {:?} to {:?}",
+        op.tool_id;
+        op.preset_id == snap.preset_id => "operation preset_id changed from {:?} to {:?}",
         snap.preset_id,
-        op.preset_id
-    );
-    ensure_step!(
+        op.preset_id;
         op.feed_overrides == snap.feed_overrides
             && op.heights == snap.heights
             && op.passes == snap.passes
             && op.linking == snap.linking
-            && op.strategy == snap.strategy,
-        "operation '{}' machining parameters were modified during missing-feature reload",
-        op.id
-    );
-    Ok(())
+            && op.strategy == snap.strategy => "operation '{}' machining parameters were modified during missing-feature reload",
+        op.id;
+    }
 }
 
 pub(super) fn then_hole_op_flagged_needs_reselection(
@@ -964,11 +956,6 @@ pub fn verify_source_file_unchanged(
         path.display()
     );
     Ok(())
-}
-
-fn then_source_cad_file_unchanged_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = require_state!(world.cad_state.model_transform.as_ref());
-    verify_source_file_unchanged(&st.temp_file.path, &st.original_sha256, &st.original_bytes)
 }
 
 fn when_attempt_non_positive_scale(

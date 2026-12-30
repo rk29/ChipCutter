@@ -6,7 +6,6 @@ use chip_demos::SampleId;
 use crate::{
     driver::nesting_patterns_types::P47SampleAuditRecord,
     registry::{StepError, StepRegistry},
-    world::BddWorld,
 };
 
 const HARDWOOD_SIGN_SAMPLES: &[SampleId] = &[
@@ -19,37 +18,41 @@ const HARDWOOD_SIGN_SAMPLES: &[SampleId] = &[
 pub fn register(reg: &mut StepRegistry) {
     reg.when(
         "I open the built-in hardwood V-carve and badge sign sample projects",
-        when_open_hardwood_sign_samples,
+        |world| {
+            for &sample_id in HARDWOOD_SIGN_SAMPLES {
+                let loaded = world.driver.load_builtin_sample(sample_id)?;
+                world.mark_driver_exercised();
+                world
+                    .project_state
+                    .p44_m4
+                    .opened_samples
+                    .push((sample_id, loaded));
+            }
+            Ok(())
+        },
     );
     reg.then(
         "every opened hardwood sign sample resolves a hardwood workpiece material",
-        then_verify_hardwood_sign_materials,
+        |world| verify_hardwood_sign_materials(&world.nesting_patterns.sample_audit_records),
     );
     reg.then(
         "every opened built-in sample project reports zero validation warnings",
-        then_verify_zero_validation_warnings,
+        |world| {
+            verify_samples_zero_validation_warnings(&world.nesting_patterns.sample_audit_records)
+        },
     );
     reg.then(
         "every opened built-in sample project reports zero material mismatch warnings",
-        then_verify_zero_material_mismatch_warnings,
+        |world| {
+            verify_samples_zero_material_mismatches(&world.nesting_patterns.sample_audit_records)
+        },
     );
     reg.then(
         "every opened built-in sample project reports zero unintended machinability warnings",
-        then_verify_zero_unintended_machinability_warnings,
+        |world| {
+            verify_samples_zero_machinability_warnings(&world.nesting_patterns.sample_audit_records)
+        },
     );
-}
-
-fn when_open_hardwood_sign_samples(world: &mut BddWorld) -> Result<(), StepError> {
-    for &sample_id in HARDWOOD_SIGN_SAMPLES {
-        let loaded = world.driver.load_builtin_sample(sample_id)?;
-        world.mark_driver_exercised();
-        world
-            .project_state
-            .p44_m4
-            .opened_samples
-            .push((sample_id, loaded));
-    }
-    Ok(())
 }
 
 /// Pure read-only verifier ensuring every opened hardwood sign sample resolves a hardwood workpiece material.
@@ -164,22 +167,4 @@ pub fn verify_samples_zero_machinability_warnings(
         errs.join("\n")
     );
     Ok(())
-}
-
-fn then_verify_hardwood_sign_materials(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_hardwood_sign_materials(&world.nesting_patterns.sample_audit_records)
-}
-
-fn then_verify_zero_validation_warnings(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_samples_zero_validation_warnings(&world.nesting_patterns.sample_audit_records)
-}
-
-fn then_verify_zero_material_mismatch_warnings(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_samples_zero_material_mismatches(&world.nesting_patterns.sample_audit_records)
-}
-
-fn then_verify_zero_unintended_machinability_warnings(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    verify_samples_zero_machinability_warnings(&world.nesting_patterns.sample_audit_records)
 }

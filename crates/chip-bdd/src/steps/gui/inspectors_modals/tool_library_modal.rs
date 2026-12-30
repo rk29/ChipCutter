@@ -35,22 +35,16 @@ pub(super) fn then_undo_restores_tool_library_embed(world: &mut BddWorld) -> Res
     verify_tool_library_embed_undo(cap)
 }
 
-/// Pure read-only verifier for Tool Library embed Undo.
-pub fn verify_tool_library_embed_undo(cap: &ToolLibraryModalCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.project_tools_after_embed > cap.project_tools_before,
-        "precondition failed: embed did not increase project tools (before={}, after_embed={})",
+define_multi_verifiers! {
+    pub fn verify_tool_library_embed_undo(cap: &ToolLibraryModalCapture) {
+        cap.project_tools_after_embed > cap.project_tools_before => "precondition failed: embed did not increase project tools (before={}, after_embed={})",
         cap.project_tools_before,
-        cap.project_tools_after_embed
-    );
-    ensure_step!(
-        cap.project_tools_after_undo == cap.project_tools_before,
-        "Undo did not restore prior project tool count: before={}, after_embed={}, after_undo={}",
+        cap.project_tools_after_embed;
+        cap.project_tools_after_undo == cap.project_tools_before => "Undo did not restore prior project tool count: before={}, after_embed={}, after_undo={}",
         cap.project_tools_before,
         cap.project_tools_after_embed,
-        cap.project_tools_after_undo
-    );
-    Ok(())
+        cap.project_tools_after_undo;
+    }
 }
 
 pub(super) fn when_open_tool_library_dialog(world: &mut BddWorld) -> Result<(), StepError> {
@@ -426,121 +420,100 @@ pub fn verify_tool_library_create_edit_preset(
     Ok(())
 }
 
-/// Pure read-only verifier for Tool Library clone & delete workflow (retained for unit tests).
-#[cfg(test)]
-pub fn verify_tool_library_clone_delete(cap: &ToolLibraryModalCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.cloned_cutter && cap.deleted_cutter,
-        "Tool Library clone/delete workflow incomplete: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for Fusion 360 import & project embed workflow (retained for unit tests).
-#[cfg(test)]
-pub fn verify_tool_library_fusion_and_embed(
-    cap: &ToolLibraryModalCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.imported_fusion_tools != 0
+define_capture_verifiers! {
+    #[cfg(test)]
+    pub fn verify_tool_library_clone_delete(cap: &ToolLibraryModalCapture) => cap.cloned_cutter && cap.deleted_cutter, "Tool Library clone/delete workflow incomplete: {cap:?}";
+    #[cfg(test)]
+    pub fn verify_tool_library_fusion_and_embed(cap: &ToolLibraryModalCapture) => cap.imported_fusion_tools != 0
             && cap.project_tool_inspector_rendered
-            && cap.project_tools_after_embed > cap.project_tools_before,
-        "Tool Library Fusion import / embed workflow incomplete: {cap:?}"
-    );
-    Ok(())
+            && cap.project_tools_after_embed > cap.project_tools_before, "Tool Library Fusion import / embed workflow incomplete: {cap:?}";
 }
 
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_tool_library_modal_capture(cap: &ToolLibraryModalCapture) -> Result<(), StepError> {
-    verify_tool_library_create_edit_preset(cap)?;
-    verify_tool_library_clone_delete(cap)?;
-    verify_tool_library_fusion_and_embed(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_tool_library_modal_capture(cap: &ToolLibraryModalCapture) => [verify_tool_library_create_edit_preset, verify_tool_library_clone_delete, verify_tool_library_fusion_and_embed];
 }
 
-pub(super) fn then_verify_global_tool_count_increased(
+pub(super) fn when_tool_library_modal_action(
     world: &mut BddWorld,
+    action: crate::steps::params::ToolLibraryModalAction,
 ) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
-    ensure_step!(
-        cap.global_tools_after == cap.global_tools_before + 1,
-        "expected global tool count to increase by 1 (before={}, after={})",
-        cap.global_tools_before,
-        cap.global_tools_after
-    );
-    Ok(())
+    use crate::steps::params::ToolLibraryModalAction as A;
+    match action {
+        A::CreateCutter => when_tool_library_create_cutter(world),
+        A::EditBallGeometry => when_tool_library_edit_ball_geometry(world),
+        A::AddPreset => when_tool_library_add_preset(world),
+        A::CloneCutter => when_tool_library_clone_cutter(world),
+        A::DeleteCutter => when_tool_library_delete_cutter(world),
+        A::ImportFusion => when_tool_library_import_fusion(world),
+        A::EmbedCutter => when_tool_library_embed_selected(world),
+    }
 }
 
-pub(super) fn then_verify_global_tool_count_decreased(
+pub(super) fn then_tool_library_modal_action(
     world: &mut BddWorld,
+    action: crate::steps::params::ToolLibraryModalAction,
 ) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
-    ensure_step!(
-        cap.global_tools_after + 1 == cap.global_tools_before,
-        "expected global tool count to decrease by 1 (before={}, after={})",
-        cap.global_tools_before,
-        cap.global_tools_after
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_selected_cutter_ball_geometry(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let app = require_state!(world.gui_state.app.as_mut(), "app");
-    let sel_idx = app.tool_library_modal_mut().selected_tool_idx;
-    ensure_step!(
-        app.global_tools()
-            .tools
-            .get(sel_idx)
-            .is_some_and(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. })),
-        "selected custom cutter does not currently have Ball Endmill geometry"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_selected_cutter_preset_increased(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
-    ensure_step!(
-        cap.presets_after == cap.presets_before + 1,
-        "expected selected cutter preset count to increase by 1 (before={}, after={})",
-        cap.presets_before,
-        cap.presets_after
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_fusion_imported_count(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
-    ensure_step!(
-        cap.imported_fusion_tools != 0,
-        "expected at least 1 Fusion cutter imported into Tool Library"
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_project_tool_count_increased(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
-    ensure_step!(
-        cap.project_tools_after_embed == cap.project_tools_before + 1,
-        "expected project tool count to increase by 1 (before={}, after={})",
-        cap.project_tools_before,
-        cap.project_tools_after_embed
-    );
-    Ok(())
-}
-
-pub(super) fn then_verify_project_tool_inspector_rendered(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
-    ensure_step!(
-        cap.project_tool_inspector_rendered,
-        "Project Tool Inspector did not render non-empty text"
-    );
+    use crate::steps::params::ToolLibraryModalAction as A;
+    match action {
+        A::CreateCutter | A::CloneCutter => {
+            let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+            ensure_step!(
+                cap.global_tools_after == cap.global_tools_before + 1,
+                "expected global tool count to increase by 1 (before={}, after={})",
+                cap.global_tools_before,
+                cap.global_tools_after
+            );
+        }
+        A::DeleteCutter => {
+            let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+            ensure_step!(
+                cap.global_tools_after + 1 == cap.global_tools_before,
+                "expected global tool count to decrease by 1 (before={}, after={})",
+                cap.global_tools_before,
+                cap.global_tools_after
+            );
+        }
+        A::EditBallGeometry => {
+            let app = require_state!(world.gui_state.app.as_mut(), "app");
+            let sel_idx = app.tool_library_modal_mut().selected_tool_idx;
+            ensure_step!(
+                app.global_tools()
+                    .tools
+                    .get(sel_idx)
+                    .is_some_and(|t| matches!(t.geometry, CutterGeometry::BallEndmill { .. })),
+                "selected custom cutter does not currently have Ball Endmill geometry"
+            );
+        }
+        A::AddPreset => {
+            let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+            ensure_step!(
+                cap.presets_after == cap.presets_before + 1,
+                "expected selected cutter preset count to increase by 1 (before={}, after={})",
+                cap.presets_before,
+                cap.presets_after
+            );
+        }
+        A::ImportFusion => {
+            let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+            ensure_step!(
+                cap.imported_fusion_tools != 0,
+                "expected at least 1 Fusion cutter imported into Tool Library"
+            );
+        }
+        A::EmbedCutter => {
+            let cap = require_state!(world.gui_state.inspectors_modals.tool_library.as_ref());
+            ensure_step!(
+                cap.project_tools_after_embed == cap.project_tools_before + 1,
+                "expected project tool count to increase by 1 (before={}, after={})",
+                cap.project_tools_before,
+                cap.project_tools_after_embed
+            );
+            ensure_step!(
+                cap.project_tool_inspector_rendered,
+                "Project Tool Inspector did not render non-empty text"
+            );
+        }
+    }
     Ok(())
 }

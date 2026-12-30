@@ -41,7 +41,16 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "the two-sided flip jig wizard has already been applied once",
-        given_flip_jig_wizard_applied_once,
+        |world| {
+            ensure_wizard_tools_embedded(world);
+            let setup_idx = world.active_setup_idx;
+            let _ =
+                world.execute_project_command_with_context(ProjectCommand::ApplyFlipJigWizard {
+                    setup_idx,
+                    config: Box::new(chip_project::FlipJigConfig::default()),
+                })?;
+            Ok(())
+        },
     );
     reg.given(
         "a metric modular fixture plate with 1 locating pin and 1 hold-down clamp",
@@ -77,19 +86,64 @@ pub fn register(reg: &mut StepRegistry) {
     // Then
     reg.then_template(
         "the fixture plate contains {count:usize} hold-down clamp(s)",
-        then_plate_clamp_count,
+        |world, args| {
+            let expected = args.usize("count")?;
+            let project = world.require_project()?;
+            let fixture_idx = world
+                .workholding_placement_commands
+                .plate_fixture_idx
+                .unwrap_or(0);
+            verify_plate_clamp_count(project, world.active_setup_idx, fixture_idx, expected)
+        },
     );
     reg.then_template(
         "the hold-down clamp bolt diameter equals {bolt_dia:VarNum} mm",
-        then_plate_clamp_bolt_diameter,
+        |world, args| {
+            let expected = args.var_num("bolt_dia")?;
+            let project = world.require_project()?;
+            let fixture_idx = world
+                .workholding_placement_commands
+                .plate_fixture_idx
+                .unwrap_or(0);
+            verify_plate_clamp_bolt_diameter(
+                project,
+                world.active_setup_idx,
+                fixture_idx,
+                0,
+                expected,
+            )
+        },
     );
     reg.then_template(
         "the hold-down clamp strap height equals {strap_h:VarNum} mm",
-        then_plate_clamp_strap_height,
+        |world, args| {
+            let expected = args.var_num("strap_h")?;
+            let project = world.require_project()?;
+            let fixture_idx = world
+                .workholding_placement_commands
+                .plate_fixture_idx
+                .unwrap_or(0);
+            verify_plate_clamp_strap_height(
+                project,
+                world.active_setup_idx,
+                fixture_idx,
+                0,
+                expected,
+            )
+        },
     );
     reg.then_template(
         "the locating pin sits at grid column {col:VarInt} and row {row:VarInt}",
-        then_locating_pin_grid_position,
+        |world, args| {
+            let col = args.var_int("col")? as i32;
+            let row = args.var_int("row")? as i32;
+            let project = world.require_project()?;
+            let fixture_idx = world
+                .workholding_placement_commands
+                .plate_fixture_idx
+                .unwrap_or(0);
+            verify_plate_pin_grid(project, 0, fixture_idx, 0, col, row)
+        },
     );
     reg.then_template(
         "the fixture plate contains {count:usize} locating pin(s)",
@@ -97,27 +151,56 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "every setup and sketch in the project has a unique identifier",
-        then_unique_setup_and_sketch_ids,
+        then_project!(verify_unique_setup_and_sketch_ids),
     );
     reg.then(
         "every wizard-generated operation has an assigned compatible cutter",
-        then_wizard_ops_have_compatible_cutters,
+        |world| {
+            let project = world.require_project()?;
+            verify_wizard_ops_have_compatible_cutters(
+                project,
+                &world.workholding_placement_commands.wizard_created_op_ids,
+            )
+        },
     );
     reg.then_template(
         "the project contains at least {count:usize} setups",
-        then_project_at_least_setups,
+        |world, args| {
+            let min_count = args.usize("count")?;
+            let project = world.require_project()?;
+            verify_project_at_least_setups(project, min_count)
+        },
     );
     reg.then_param(
         "the fixture plate hardware request is rejected with a {fault:PlateHardwareFault} error",
-        then_plate_fault_rejected,
-    );
-    reg.then(
-        "the fixture plate hardware list remains unchanged",
-        then_plate_hardware_list_unchanged,
+        |world, expected: PlateHardwareFault| {
+            let obs = require_state!(
+                world
+                    .workholding_placement_commands
+                    .last_plate_fault
+                    .as_ref()
+            );
+            verify_plate_fault_rejected(obs, expected)
+        },
     );
     reg.then(
         "the active setup work origin references the restored locating pin",
-        then_active_wcs_references_restored_pin,
+        |world| {
+            let project = world.require_project()?;
+            let fixture_id = require_state!(
+                world
+                    .workholding_placement_commands
+                    .plate_fixture_id
+                    .as_deref()
+            );
+            let pin_id = require_state!(
+                world
+                    .workholding_placement_commands
+                    .locating_pin_id
+                    .as_deref()
+            );
+            verify_wcs_references_pin(project, world.active_setup_idx, fixture_id, pin_id)
+        },
     );
 }
 
@@ -207,16 +290,6 @@ fn given_metric_plate_with_locating_pin(world: &mut BddWorld) -> Result<(), Step
     world.workholding_placement_commands.plate_fixture_idx = Some(fixture_idx);
     world.workholding_placement_commands.plate_fixture_id = Some(fixture_id);
     world.workholding_placement_commands.locating_pin_id = Some(pin_id);
-    Ok(())
-}
-
-fn given_flip_jig_wizard_applied_once(world: &mut BddWorld) -> Result<(), StepError> {
-    ensure_wizard_tools_embedded(world);
-    let setup_idx = world.active_setup_idx;
-    let _ = world.execute_project_command_with_context(ProjectCommand::ApplyFlipJigWizard {
-        setup_idx,
-        config: Box::new(chip_project::FlipJigConfig::default()),
-    })?;
     Ok(())
 }
 
@@ -450,47 +523,6 @@ fn when_submit_invalid_plate_hardware_fault(
 
 // ── Then ─────────────────────────────────────────────────────────────────────────────────────────
 
-fn then_plate_clamp_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let expected = args.usize("count")?;
-    let project = world.require_project()?;
-    let fixture_idx = world
-        .workholding_placement_commands
-        .plate_fixture_idx
-        .unwrap_or(0);
-    verify_plate_clamp_count(project, world.active_setup_idx, fixture_idx, expected)
-}
-
-fn then_plate_clamp_bolt_diameter(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let expected = args.var_num("bolt_dia")?;
-    let project = world.require_project()?;
-    let fixture_idx = world
-        .workholding_placement_commands
-        .plate_fixture_idx
-        .unwrap_or(0);
-    verify_plate_clamp_bolt_diameter(project, world.active_setup_idx, fixture_idx, 0, expected)
-}
-
-fn then_plate_clamp_strap_height(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let expected = args.var_num("strap_h")?;
-    let project = world.require_project()?;
-    let fixture_idx = world
-        .workholding_placement_commands
-        .plate_fixture_idx
-        .unwrap_or(0);
-    verify_plate_clamp_strap_height(project, world.active_setup_idx, fixture_idx, 0, expected)
-}
-
-fn then_locating_pin_grid_position(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let col = args.var_int("col")? as i32;
-    let row = args.var_int("row")? as i32;
-    let project = world.require_project()?;
-    let fixture_idx = world
-        .workholding_placement_commands
-        .plate_fixture_idx
-        .unwrap_or(0);
-    verify_plate_pin_grid(project, 0, fixture_idx, 0, col, row)
-}
-
 fn then_plate_pin_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let expected = args.usize("count")?;
     let project = world.require_project()?;
@@ -509,65 +541,6 @@ fn then_plate_pin_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), Ste
         0
     };
     verify_plate_pin_count(project, setup_idx, fixture_idx, expected)
-}
-
-fn then_unique_setup_and_sketch_ids(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_unique_setup_and_sketch_ids(project)
-}
-
-fn then_wizard_ops_have_compatible_cutters(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_wizard_ops_have_compatible_cutters(
-        project,
-        &world.workholding_placement_commands.wizard_created_op_ids,
-    )
-}
-
-fn then_project_at_least_setups(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let min_count = args.usize("count")?;
-    let project = world.require_project()?;
-    verify_project_at_least_setups(project, min_count)
-}
-
-fn then_plate_fault_rejected(
-    world: &mut BddWorld,
-    expected: PlateHardwareFault,
-) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .workholding_placement_commands
-            .last_plate_fault
-            .as_ref()
-    );
-    verify_plate_fault_rejected(obs, expected)
-}
-
-fn then_plate_hardware_list_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .workholding_placement_commands
-            .last_plate_fault
-            .as_ref()
-    );
-    verify_plate_hardware_unchanged(obs)
-}
-
-fn then_active_wcs_references_restored_pin(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let fixture_id = require_state!(
-        world
-            .workholding_placement_commands
-            .plate_fixture_id
-            .as_deref()
-    );
-    let pin_id = require_state!(
-        world
-            .workholding_placement_commands
-            .locating_pin_id
-            .as_deref()
-    );
-    verify_wcs_references_pin(project, world.active_setup_idx, fixture_id, pin_id)
 }
 
 // ── Public Falsifiable Verifiers (tested by `p56_negative_tests.rs`) ─────────────────────────────
@@ -777,16 +750,9 @@ pub fn verify_wizard_ops_have_compatible_cutters(
     Ok(())
 }
 
-pub fn verify_project_at_least_setups(
-    project: &ProjectDocument,
-    min_count: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        project.setups.len() >= min_count,
-        "expected project to contain at least {min_count} setups, found {}",
-        project.setups.len()
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_project_at_least_setups(project: &ProjectDocument, min_count: usize) => project.setups.len() >= min_count, "expected project to contain at least {min_count} setups, found {}",
+        project.setups.len();
 }
 
 pub fn verify_plate_fault_rejected(
@@ -826,16 +792,12 @@ pub fn verify_plate_fault_rejected(
     Ok(())
 }
 
-pub fn verify_plate_hardware_unchanged(obs: &P56PlateFaultObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.before == obs.after,
-        "rejected plate hardware request mutated plate hardware (pins {}->{}, clamps {}->{})",
+define_capture_verifiers! {
+    pub fn verify_plate_hardware_unchanged(obs: &P56PlateFaultObs) => obs.before == obs.after, "rejected plate hardware request mutated plate hardware (pins {}->{}, clamps {}->{})",
         obs.before.pins.len(),
         obs.after.pins.len(),
         obs.before.clamps.len(),
-        obs.after.clamps.len()
-    );
-    Ok(())
+        obs.after.clamps.len();
 }
 
 pub fn verify_wcs_references_pin(

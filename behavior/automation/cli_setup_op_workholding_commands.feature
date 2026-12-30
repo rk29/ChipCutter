@@ -29,53 +29,53 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
     And a secondary carryover setup exists in the project
-    When I link stock carryover on the secondary carryover setup from setup 0 via the command-line
-    Then the secondary carryover setup persists carryover from setup 0
+    When I apply setup configuration link-carryover via the command-line
+    Then the reloaded project persists setup configuration link-carryover
 
   Scenario: Command-line setup stock carryover clears an existing upstream link
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
     And a secondary carryover setup linked to setup 0 carryover exists in the project
-    When I clear stock carryover on the secondary carryover setup via the command-line
-    Then the secondary carryover setup has no stock carryover link
+    When I apply setup configuration clear-carryover via the command-line
+    Then the reloaded project persists setup configuration clear-carryover
 
   Scenario: Command-line setup configuration rejects invalid stock modes and work coordinate options
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    When I submit invalid setup stock and work coordinate flags via the command-line
-    Then every invalid command-line setup request exits non-zero with a non-empty diagnostic message
+    When I submit invalid setup command-line parameters
+    Then every invalid setup command-line request exits non-zero with a diagnostic message
 
   Scenario: Command-line setup set-rotary enables indexed 4th-axis kinematics
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I enable indexed 4th-axis rotary kinematics on setup 0 via the command-line
-    Then setup 0 persists indexed rotary kinematics
+    When I apply setup configuration enable-indexed-rotary via the command-line
+    Then the reloaded project persists setup configuration enable-indexed-rotary
 
   Scenario: Command-line setup set-rotary disables active rotary kinematics
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And setup 0 has indexed rotary kinematics enabled
-    When I disable rotary kinematics on setup 0 via the command-line
-    Then setup 0 has rotary kinematics disabled
+    When I apply setup configuration disable-rotary via the command-line
+    Then the reloaded project persists setup configuration disable-rotary
 
   Scenario: Command-line setup set-post overrides the setup post-processor profile
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I set setup 0 post profile to grbl via the command-line
-    Then setup 0 persists post profile grbl
+    When I apply setup configuration set-post-grbl via the command-line
+    Then the reloaded project persists setup configuration set-post-grbl
 
   Scenario: Command-line setup set-target-bodies restricts a setup to specific body indices
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I restrict setup 0 target bodies to index 0 via the command-line
-    Then setup 0 restricts target bodies to index 0
+    When I apply setup configuration restrict-target-bodies via the command-line
+    Then the reloaded project persists setup configuration restrict-target-bodies
 
   Scenario: Command-line setup set-target-bodies clears target body filtering back to all
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And setup 0 restricts target bodies to index 0
-    When I clear setup 0 target bodies back to all via the command-line
-    Then setup 0 has empty target body restrictions
+    When I apply setup configuration clear-target-bodies via the command-line
+    Then the reloaded project persists setup configuration clear-target-bodies
 
   Scenario Outline: Command-line model transforms persist at <scope> scope
     Given a prismatic-block 3D model
@@ -92,8 +92,8 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
   Scenario: Command-line setup-pose transform rejects non-rigid scaling and mirroring
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I submit non-rigid scaling and mirroring on a setup-pose transform via the command-line
-    Then both non-rigid command-line setup transform requests exit non-zero with non-empty error messages
+    When I submit invalid non-rigid-transform command-line parameters
+    Then every invalid non-rigid-transform command-line request exits non-zero with a diagnostic message
 
   Scenario Outline: Command-line op add creates a <family> operation
     Given a through-hole-plate 3D model
@@ -133,35 +133,35 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
     And a primary facing operation exists in setup 0
-    When I suppress the primary facing operation via the command-line
-    Then the primary facing operation is suppressed in setup 0
+    When I run operation lifecycle suppress on setup 0 via the command-line
+    Then setup 0 persists operation lifecycle suppress
 
   Scenario: Command-line op duplicate clones an existing setup operation
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
     And a primary facing operation exists in setup 0
-    When I duplicate the primary facing operation as Dup Op via the command-line
-    Then setup 0 contains the duplicated operation Dup Op
+    When I run operation lifecycle duplicate on setup 0 via the command-line
+    Then setup 0 persists operation lifecycle duplicate
 
   Scenario: Command-line op reorder moves a setup operation to index 0
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
     And setup 0 contains primary and secondary facing operations
-    When I reorder the secondary facing operation to index 0 via the command-line
-    Then the secondary facing operation appears first in setup 0
+    When I run operation lifecycle reorder-first on setup 0 via the command-line
+    Then setup 0 persists operation lifecycle reorder-first
 
   Scenario: Command-line op remove deletes an existing setup operation
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
     And setup 0 contains primary and secondary facing operations
-    When I remove the secondary facing operation via the command-line
-    Then the secondary facing operation is absent from setup 0
+    When I run operation lifecycle remove on setup 0 via the command-line
+    Then setup 0 persists operation lifecycle remove
 
   Scenario: Command-line operation commands reject unknown strategies and invalid parameters
     Given a through-hole-plate 3D model
     And a 3-axis setup with exact-model-box stock
-    When I submit an unknown operation strategy and invalid cutting overrides via the command-line
-    Then every invalid command-line operation request exits non-zero with a non-empty diagnostic message
+    When I submit invalid operation command-line parameters
+    Then every invalid operation command-line request exits non-zero with a diagnostic message
 
   Scenario Outline: Command-line parametric workholding adds a <fixture> fixture
     Given a prismatic-block 3D model
@@ -221,5 +221,5 @@ Feature: Command-Line Setup Stock, Work Coordinate Systems, Model Poses, Operati
   Scenario: Command-line workholding rejects invalid fixture presets and parameters
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I submit invalid workholding fixture presets and parameters via the command-line
-    Then every invalid command-line workholding request exits non-zero with a non-empty diagnostic message
+    When I submit invalid workholding command-line parameters
+    Then every invalid workholding command-line request exits non-zero with a diagnostic message

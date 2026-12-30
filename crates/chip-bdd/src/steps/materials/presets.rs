@@ -24,30 +24,88 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the operation cutting preset reverts to its prior preset ID",
-        then_undo_restores_prior_cutting_preset,
+        |world| {
+            let expected = require_state!(world.materials.expected_preset_id_after_undo.as_deref());
+            let actual = world.materials.preset_id_after_undo.as_deref();
+            ensure_step!(
+                actual == Some(expected),
+                "Undo/rollback must restore prior preset '{expected}', got {actual:?}"
+            );
+            Ok(())
+        },
     );
 
     // ── behavior/cam/workpiece_material_presets.feature ──────────────────────────────────────
     reg.given(
         "a cutting tool from the starter tool library with presets across multiple material families",
-        given_starter_library_tool_with_presets,
+        |world| {
+let starter = default_starter_tool_library();
+    let t1 = require_exec!(
+        starter.tools.first().cloned(),
+        "starter tool library is empty"
+    );
+    world.materials.starter_tool = Some(t1);
+    Ok(())
+},
     );
     reg.when_param(
         "I match cutting presets for {scope:MaterialMatchScope}",
-        when_match_cutting_presets_for_scope,
+        |world, scope: MaterialMatchScope| match scope {
+            MaterialMatchScope::ExactBuiltinMaterials => {
+                when_match_presets_for_exact_builtin_materials(world)
+            }
+            MaterialMatchScope::RelatedAlloyFallback => {
+                when_match_preset_for_related_alloy_fallback(world)
+            }
+        },
     );
     reg.then(
         "each exact built-in material selects its matching cutting preset",
-        then_exact_materials_select_matching_presets,
+        |world| {
+            ensure_step!(
+                !world.materials.exact_material_matches.is_empty(),
+                "no exact material preset matches recorded"
+            );
+            for (mat_id, expected, actual) in &world.materials.exact_material_matches {
+                ensure_step!(
+                    actual.as_deref() == Some(expected.as_str()),
+                    "material '{mat_id}' expected preset '{expected}', got {actual:?}"
+                );
+            }
+            Ok(())
+        },
     );
     reg.then(
         "the related alloy falls back to a preset in the same material family",
-        then_related_alloy_falls_back_within_family,
+        |world| {
+let (mat_id, expected, actual) =
+        require_state!(world.materials.fallback_material_match.as_ref());
+    ensure_step!(
+        actual.as_deref() == Some(expected.as_str()),
+        "related alloy '{mat_id}' expected family fallback preset '{expected}', got {actual:?}"
+    );
+    Ok(())
+},
     );
 
     reg.given(
         "a project configured for an ATC-capable machine with a selected workpiece material",
-        given_atc_project_with_workpiece_material,
+        |world| {
+            let manual_rpm_override =
+                world
+                    .rng
+                    .f64_step("manual_rpm_override", 9_000.0, 14_500.0, 250.0);
+            let expected_doc_rpm = world
+                .rng
+                .f64_step("doc_rpm_override", 8_500.0, 13_500.0, 250.0);
+            let expected_doc_feed = world.rng.f64_step("doc_feed_override", 220.0, 480.0, 20.0);
+
+            world.materials.manual_rpm_override = Some(manual_rpm_override);
+            world.materials.expected_doc_rpm = Some(expected_doc_rpm);
+            world.materials.expected_doc_feed = Some(expected_doc_feed);
+            world.materials.expected_preset_id_after_undo = Some("carvera_atc_al6063".to_string());
+            Ok(())
+        },
     );
     reg.given(
         "standard and adaptive operations with a manual spindle override exist in the project",
@@ -55,11 +113,25 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "a mixed workpiece-material project with one unmatched operation with manual overrides and one already-matched operation",
-        given_mixed_workpiece_material_project,
+        |world| {
+let expected_doc_rpm = world
+        .rng
+        .f64_step("doc_rpm_override", 8_500.0, 13_500.0, 250.0);
+    let expected_doc_feed = world.rng.f64_step("doc_feed_override", 220.0, 480.0, 20.0);
+    let doc = build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, true)?;
+    world.materials.expected_doc_rpm = Some(expected_doc_rpm);
+    world.materials.expected_doc_feed = Some(expected_doc_feed);
+    world.install_project(doc);
+    Ok(())
+},
     );
     reg.given(
         "matching cutting presets were applied after switching the project workpiece material",
-        given_presets_applied_after_material_switch,
+        |world| {
+            given_standard_and_adaptive_ops_with_override(world)?;
+            when_switch_project_workpiece_material(world)?;
+            when_apply_matching_cutting_presets(world)
+        },
     );
     reg.when(
         "I add new standard and adaptive operations to the project",
@@ -75,28 +147,92 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "newly added operations auto-match the active workpiece material preset",
-        then_new_ops_automatch_active_material_preset,
+        |world| {
+let mat_id = require_state!(world.materials.effective_initial_material_id.as_deref());
+    ensure_step!(
+        mat_id == ALUMINUM_6063_T5_ID,
+        "expected initial effective material '{ALUMINUM_6063_T5_ID}', got '{mat_id}'"
+    );
+    ensure_step!(
+        world.materials.op0_initial_preset.as_deref() == Some("carvera_atc_al6063")
+            && world.materials.op1_initial_preset.as_deref() == Some("carvera_atc_al6063"),
+        "new standard & adaptive ops must auto-match carvera_atc_al6063: op0={:?}, op1={:?}",
+        world.materials.op0_initial_preset,
+        world.materials.op1_initial_preset
+    );
+    Ok(())
+},
     );
     reg.then(
         "the operation uses the updated matching material preset",
-        then_switched_op_uses_updated_matching_preset,
+        |world| {
+            ensure_step!(
+                world.materials.op0_preset_after_apply.as_deref() == Some("carvera_atc_al6061"),
+                "Apply Matching Presets must update preset to carvera_atc_al6061, got {:?}",
+                world.materials.op0_preset_after_apply
+            );
+            Ok(())
+        },
     );
     reg.then(
         "the operation retains its manual spindle override",
-        then_switched_op_retains_manual_spindle_override,
+        |world| {
+            let manual_rpm =
+                require_state!(world.materials.manual_rpm_override, "manual_rpm_override");
+            ensure_step!(
+                !(world
+                    .materials
+                    .op0_rpm_after_apply
+                    .is_none_or(|r| (r - manual_rpm).abs() > 1e-6)),
+                "Apply Matching Presets must preserve manual RPM override {manual_rpm}, got {:?}",
+                world.materials.op0_rpm_after_apply
+            );
+            Ok(())
+        },
     );
     reg.then(
         "unmatched operations use the updated matching material presets",
-        then_mixed_project_unmatched_ops_updated,
+        |world| {
+ensure_step!(
+        world.materials.doc_unmatched_before == Some((1, 2))
+            && world.materials.doc_updated_count == Some(1)
+            && world.materials.doc_unmatched_after == Some((0, 2))
+            && world.materials.doc_op0_preset_after.as_deref() == Some("carvera_atc_al6063")
+            && world.materials.doc_op0_status_after == Some(OperationStatus::Dirty),
+        "document-level preset matching must update the unmatched operation to carvera_atc_al6063 and mark it Dirty"
+    );
+    Ok(())
+},
     );
     reg.then(
         "operations with manual overrides retain their manual overrides",
-        then_mixed_project_manual_overrides_retained,
+        |world| {
+let expected_doc_rpm = require_state!(world.materials.expected_doc_rpm, "expected_doc_rpm");
+    let expected_doc_feed = require_state!(world.materials.expected_doc_feed, "expected_doc_feed");
+    ensure_step!(
+        !(world
+            .materials
+            .doc_op0_rpm_after
+            .is_none_or(|r| (r - expected_doc_rpm).abs() > 1e-6)
+            || world
+                .materials
+                .doc_op0_feed_after
+                .is_none_or(|f| (f - expected_doc_feed).abs() > 1e-6)),
+        "document-level preset matching must preserve manual overrides (expected rpm={expected_doc_rpm}, feed={expected_doc_feed}; got rpm={:?}, feed={:?})",
+        world.materials.doc_op0_rpm_after,
+        world.materials.doc_op0_feed_after
     );
-    reg.then(
-        "already-matched operations remain up to date",
-        then_mixed_project_matched_ops_remain_clean,
+    Ok(())
+},
     );
+    reg.then("already-matched operations remain up to date", |world| {
+        ensure_step!(
+            world.materials.doc_op1_status_after == Some(OperationStatus::Clean),
+            "already-matched operation must remain Clean, got {:?}",
+            world.materials.doc_op1_status_after
+        );
+        Ok(())
+    });
 }
 
 // ── Shared canonical steps (reusable step library) ──────────────────────────────────────────────────────────────
@@ -133,43 +269,7 @@ pub(crate) fn when_invoke_undo_to_restore_prior_cutting_preset(
     Ok(())
 }
 
-pub(crate) fn then_undo_restores_prior_cutting_preset(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let expected = require_state!(world.materials.expected_preset_id_after_undo.as_deref());
-    let actual = world.materials.preset_id_after_undo.as_deref();
-    ensure_step!(
-        actual == Some(expected),
-        "Undo/rollback must restore prior preset '{expected}', got {actual:?}"
-    );
-    Ok(())
-}
-
 // ── Exact material matching & family fallback ────────────────────────────────────────────────────
-
-fn given_starter_library_tool_with_presets(world: &mut BddWorld) -> Result<(), StepError> {
-    let starter = default_starter_tool_library();
-    let t1 = require_exec!(
-        starter.tools.first().cloned(),
-        "starter tool library is empty"
-    );
-    world.materials.starter_tool = Some(t1);
-    Ok(())
-}
-
-fn when_match_cutting_presets_for_scope(
-    world: &mut BddWorld,
-    scope: MaterialMatchScope,
-) -> Result<(), StepError> {
-    match scope {
-        MaterialMatchScope::ExactBuiltinMaterials => {
-            when_match_presets_for_exact_builtin_materials(world)
-        }
-        MaterialMatchScope::RelatedAlloyFallback => {
-            when_match_preset_for_related_alloy_fallback(world)
-        }
-    }
-}
 
 fn when_match_presets_for_exact_builtin_materials(world: &mut BddWorld) -> Result<(), StepError> {
     let tool = require_state!(world.domain.materials.starter_tool.as_ref(), "starter_tool");
@@ -210,69 +310,11 @@ fn when_match_preset_for_related_alloy_fallback(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-fn then_exact_materials_select_matching_presets(world: &mut BddWorld) -> Result<(), StepError> {
-    ensure_step!(
-        !world.materials.exact_material_matches.is_empty(),
-        "no exact material preset matches recorded"
-    );
-    for (mat_id, expected, actual) in &world.materials.exact_material_matches {
-        ensure_step!(
-            actual.as_deref() == Some(expected.as_str()),
-            "material '{mat_id}' expected preset '{expected}', got {actual:?}"
-        );
-    }
-    Ok(())
-}
-
-fn then_related_alloy_falls_back_within_family(world: &mut BddWorld) -> Result<(), StepError> {
-    let (mat_id, expected, actual) =
-        require_state!(world.materials.fallback_material_match.as_ref());
-    ensure_step!(
-        actual.as_deref() == Some(expected.as_str()),
-        "related alloy '{mat_id}' expected family fallback preset '{expected}', got {actual:?}"
-    );
-    Ok(())
-}
-
 // ── Project workpiece material auto-match, selective update, overrides, Undo ─────────────────────
-
-fn given_atc_project_with_workpiece_material(world: &mut BddWorld) -> Result<(), StepError> {
-    let manual_rpm_override = world
-        .rng
-        .f64_step("manual_rpm_override", 9_000.0, 14_500.0, 250.0);
-    let expected_doc_rpm = world
-        .rng
-        .f64_step("doc_rpm_override", 8_500.0, 13_500.0, 250.0);
-    let expected_doc_feed = world.rng.f64_step("doc_feed_override", 220.0, 480.0, 20.0);
-
-    world.materials.manual_rpm_override = Some(manual_rpm_override);
-    world.materials.expected_doc_rpm = Some(expected_doc_rpm);
-    world.materials.expected_doc_feed = Some(expected_doc_feed);
-    world.materials.expected_preset_id_after_undo = Some("carvera_atc_al6063".to_string());
-    Ok(())
-}
 
 fn given_standard_and_adaptive_ops_with_override(world: &mut BddWorld) -> Result<(), StepError> {
     when_add_standard_and_adaptive_ops_for_material(world)?;
     given_apply_manual_spindle_override_to_operation(world)
-}
-
-fn given_mixed_workpiece_material_project(world: &mut BddWorld) -> Result<(), StepError> {
-    let expected_doc_rpm = world
-        .rng
-        .f64_step("doc_rpm_override", 8_500.0, 13_500.0, 250.0);
-    let expected_doc_feed = world.rng.f64_step("doc_feed_override", 220.0, 480.0, 20.0);
-    let doc = build_extrusion_bracket_preset_project(expected_doc_rpm, expected_doc_feed, true)?;
-    world.materials.expected_doc_rpm = Some(expected_doc_rpm);
-    world.materials.expected_doc_feed = Some(expected_doc_feed);
-    world.install_project(doc);
-    Ok(())
-}
-
-fn given_presets_applied_after_material_switch(world: &mut BddWorld) -> Result<(), StepError> {
-    given_standard_and_adaptive_ops_with_override(world)?;
-    when_switch_project_workpiece_material(world)?;
-    when_apply_matching_cutting_presets(world)
 }
 
 fn when_add_standard_and_adaptive_ops_for_material(world: &mut BddWorld) -> Result<(), StepError> {
@@ -374,83 +416,5 @@ fn when_apply_matching_presets_to_mixed_project(world: &mut BddWorld) -> Result<
     world.materials.doc_op0_status_after = Some(doc_op0.runtime_status.clone());
     world.materials.doc_op1_status_after = Some(doc_op1.runtime_status.clone());
     world.install_project(doc);
-    Ok(())
-}
-
-fn then_new_ops_automatch_active_material_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let mat_id = require_state!(world.materials.effective_initial_material_id.as_deref());
-    ensure_step!(
-        mat_id == ALUMINUM_6063_T5_ID,
-        "expected initial effective material '{ALUMINUM_6063_T5_ID}', got '{mat_id}'"
-    );
-    ensure_step!(
-        world.materials.op0_initial_preset.as_deref() == Some("carvera_atc_al6063")
-            && world.materials.op1_initial_preset.as_deref() == Some("carvera_atc_al6063"),
-        "new standard & adaptive ops must auto-match carvera_atc_al6063: op0={:?}, op1={:?}",
-        world.materials.op0_initial_preset,
-        world.materials.op1_initial_preset
-    );
-    Ok(())
-}
-
-fn then_switched_op_uses_updated_matching_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    ensure_step!(
-        world.materials.op0_preset_after_apply.as_deref() == Some("carvera_atc_al6061"),
-        "Apply Matching Presets must update preset to carvera_atc_al6061, got {:?}",
-        world.materials.op0_preset_after_apply
-    );
-    Ok(())
-}
-
-fn then_switched_op_retains_manual_spindle_override(world: &mut BddWorld) -> Result<(), StepError> {
-    let manual_rpm = require_state!(world.materials.manual_rpm_override, "manual_rpm_override");
-    ensure_step!(
-        !(world
-            .materials
-            .op0_rpm_after_apply
-            .is_none_or(|r| (r - manual_rpm).abs() > 1e-6)),
-        "Apply Matching Presets must preserve manual RPM override {manual_rpm}, got {:?}",
-        world.materials.op0_rpm_after_apply
-    );
-    Ok(())
-}
-
-fn then_mixed_project_unmatched_ops_updated(world: &mut BddWorld) -> Result<(), StepError> {
-    ensure_step!(
-        world.materials.doc_unmatched_before == Some((1, 2))
-            && world.materials.doc_updated_count == Some(1)
-            && world.materials.doc_unmatched_after == Some((0, 2))
-            && world.materials.doc_op0_preset_after.as_deref() == Some("carvera_atc_al6063")
-            && world.materials.doc_op0_status_after == Some(OperationStatus::Dirty),
-        "document-level preset matching must update the unmatched operation to carvera_atc_al6063 and mark it Dirty"
-    );
-    Ok(())
-}
-
-fn then_mixed_project_manual_overrides_retained(world: &mut BddWorld) -> Result<(), StepError> {
-    let expected_doc_rpm = require_state!(world.materials.expected_doc_rpm, "expected_doc_rpm");
-    let expected_doc_feed = require_state!(world.materials.expected_doc_feed, "expected_doc_feed");
-    ensure_step!(
-        !(world
-            .materials
-            .doc_op0_rpm_after
-            .is_none_or(|r| (r - expected_doc_rpm).abs() > 1e-6)
-            || world
-                .materials
-                .doc_op0_feed_after
-                .is_none_or(|f| (f - expected_doc_feed).abs() > 1e-6)),
-        "document-level preset matching must preserve manual overrides (expected rpm={expected_doc_rpm}, feed={expected_doc_feed}; got rpm={:?}, feed={:?})",
-        world.materials.doc_op0_rpm_after,
-        world.materials.doc_op0_feed_after
-    );
-    Ok(())
-}
-
-fn then_mixed_project_matched_ops_remain_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    ensure_step!(
-        world.materials.doc_op1_status_after == Some(OperationStatus::Clean),
-        "already-matched operation must remain Clean, got {:?}",
-        world.materials.doc_op1_status_after
-    );
     Ok(())
 }

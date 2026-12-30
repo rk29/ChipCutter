@@ -73,7 +73,22 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "background toolpath generation settles idle with Clean non-empty cached toolpaths across both roughing-rest and carryover setups",
-        then_background_carryover_and_rest_completed,
+        |world| {
+let outcome = require_state!(
+        world
+            .project_state
+            .p45_m3_extra
+            .bg_carryover_outcome
+            .as_ref()
+    );
+    let project = world.require_project()?;
+    verify_background_carryover_and_rest_completed(
+        outcome,
+        project,
+        &world.toolpath_cache,
+        world.cad_revision,
+    )
+},
     );
 
     // Single-fault workholding fixture & asset validation diagnostics
@@ -97,7 +112,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the unpacked mesh project preserves the Y-up-to-Z-up part model, Fixture role model, and SVG sketch source asset",
-        then_unpacked_mesh_fixture_svg_project_intact,
+        then_slot!(project_state.p45_m3_extra.mesh_bundle_obs => verify_mesh_fixture_svg_bundle_roundtrip),
     );
 }
 
@@ -347,23 +362,6 @@ pub fn verify_background_carryover_and_rest_completed(
         }
     }
     Ok(())
-}
-
-fn then_background_carryover_and_rest_completed(world: &mut BddWorld) -> Result<(), StepError> {
-    let outcome = require_state!(
-        world
-            .project_state
-            .p45_m3_extra
-            .bg_carryover_outcome
-            .as_ref()
-    );
-    let project = world.require_project()?;
-    verify_background_carryover_and_rest_completed(
-        outcome,
-        project,
-        &world.toolpath_cache,
-        world.cad_revision,
-    )
 }
 
 // ── Single-fault workholding fixture & asset validation diagnostics ───────────────
@@ -836,9 +834,4 @@ pub fn verify_mesh_fixture_svg_bundle_roundtrip(
         sk.id
     );
     Ok(())
-}
-
-fn then_unpacked_mesh_fixture_svg_project_intact(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.project_state.p45_m3_extra.mesh_bundle_obs.as_ref());
-    verify_mesh_fixture_svg_bundle_roundtrip(obs)
 }

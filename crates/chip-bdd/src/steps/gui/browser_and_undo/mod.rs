@@ -14,9 +14,8 @@ pub(super) use reorder_and_history::{
 };
 
 use crate::{
-    registry::{StepError, StepRegistry},
+    registry::StepRegistry,
     steps::params::{FormulaInputKind, ViewportPickRole},
-    world::BddWorld,
 };
 
 pub fn register(reg: &mut StepRegistry) {
@@ -110,7 +109,22 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_param(
         "I enter {kind:FormulaInputKind} into the input",
-        when_enter_formula_input,
+        |world, kind: FormulaInputKind| match kind {
+            FormulaInputKind::ValidMixedUnitAndVariables => when_enter_valid_expressions(world),
+            FormulaInputKind::InvalidExpression => when_enter_invalid_expression(world),
+            FormulaInputKind::TrigAndAngleFormulas => {
+                super::formula_functions::when_enter_trig_and_angle_formulas(world)
+            }
+            FormulaInputKind::MinMaxSqrtAbsFormulas => {
+                super::formula_functions::when_enter_min_max_sqrt_abs_formulas(world)
+            }
+            FormulaInputKind::ImperialDefaultUnitFormulas => {
+                super::formula_functions::when_enter_imperial_default_formulas(world)
+            }
+            FormulaInputKind::InvalidMathDiagnosticFormulas => {
+                super::formula_functions::when_enter_invalid_math_diagnostic_formulas(world)
+            }
+        },
     );
     reg.then(
         "the valid mixed-unit and variable expressions evaluate to exact lengths",
@@ -162,51 +176,22 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_param(
         "I pick a planar face and a cylindrical bore in the 3D viewport for {role:ViewportPickRole} targets",
-        when_pick_face_and_bore_for_targets,
-    );
-    reg.then_param(
-        "the {role:ViewportPickRole} target viewport picks bind the exact targeted planar face and cylindrical bore",
-        then_verify_viewport_picks_for_role,
-    );
-}
-
-fn when_enter_formula_input(world: &mut BddWorld, kind: FormulaInputKind) -> Result<(), StepError> {
-    match kind {
-        FormulaInputKind::ValidMixedUnitAndVariables => when_enter_valid_expressions(world),
-        FormulaInputKind::InvalidExpression => when_enter_invalid_expression(world),
-        FormulaInputKind::TrigAndAngleFormulas => {
-            super::formula_functions::when_enter_trig_and_angle_formulas(world)
-        }
-        FormulaInputKind::MinMaxSqrtAbsFormulas => {
-            super::formula_functions::when_enter_min_max_sqrt_abs_formulas(world)
-        }
-        FormulaInputKind::ImperialDefaultUnitFormulas => {
-            super::formula_functions::when_enter_imperial_default_formulas(world)
-        }
-        FormulaInputKind::InvalidMathDiagnosticFormulas => {
-            super::formula_functions::when_enter_invalid_math_diagnostic_formulas(world)
-        }
-    }
-}
-
-fn when_pick_face_and_bore_for_targets(
-    world: &mut BddWorld,
-    role: ViewportPickRole,
-) -> Result<(), StepError> {
-    match role {
+        |world, role: ViewportPickRole| {
+match role {
         ViewportPickRole::Cutting => when_pick_face_and_bore_for_cutting_targets(world),
         ViewportPickRole::KeepOut => when_pick_face_and_bore_for_keepout_targets(world),
     }
-}
-
-fn then_verify_viewport_picks_for_role(
-    world: &mut BddWorld,
-    role: ViewportPickRole,
-) -> Result<(), StepError> {
-    match role {
+},
+    );
+    reg.then_param(
+        "the {role:ViewportPickRole} target viewport picks bind the exact targeted planar face and cylindrical bore",
+        |world, role: ViewportPickRole| {
+match role {
         ViewportPickRole::Cutting => then_verify_cutting_viewport_picks(world),
         ViewportPickRole::KeepOut => then_verify_keepout_viewport_picks(world),
     }
+},
+    );
 }
 
 #[cfg(test)]
@@ -214,7 +199,10 @@ mod tests {
     use chip_gui::panels::InspectorFocus;
 
     use super::*;
-    use crate::steps::gui::state::{BrowserSelectObservation, DragReorderObservations};
+    use crate::{
+        registry::StepError,
+        steps::gui::state::{BrowserSelectObservation, DragReorderObservations},
+    };
 
     #[test]
     fn negative_browser_selection_and_drag_reorder_assertions_reject_regressions() {

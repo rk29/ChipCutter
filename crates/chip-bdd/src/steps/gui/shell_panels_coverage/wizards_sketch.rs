@@ -175,30 +175,19 @@ pub fn verify_r4_workholding_wizard_apply(
     Ok(())
 }
 
-pub fn verify_r4_workholding_wizard_undo(
-    cap: &GuiR4WorkholdingWizardCapture,
-    expected_wizard: WorkholdingWizardKind,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.wizard == expected_wizard
+define_capture_verifiers! {
+    pub fn verify_r4_workholding_wizard_undo(cap: &GuiR4WorkholdingWizardCapture, expected_wizard: WorkholdingWizardKind) => cap.wizard == expected_wizard
             && cap.setups_after_apply > cap.setups_before
-            && cap.setups_after_undo == cap.setups_before,
-        "workholding wizard {:?} Undo failed: before={} apply={} undo={}",
+            && cap.setups_after_undo == cap.setups_before, "workholding wizard {:?} Undo failed: before={} apply={} undo={}",
         cap.wizard,
         cap.setups_before,
         cap.setups_after_apply,
-        cap.setups_after_undo
-    );
-    Ok(())
+        cap.setups_after_undo;
 }
 
-#[cfg(test)]
-pub fn verify_r4_workholding_wizard(
-    cap: &GuiR4WorkholdingWizardCapture,
-    expected_wizard: WorkholdingWizardKind,
-) -> Result<(), StepError> {
-    verify_r4_workholding_wizard_apply(cap, expected_wizard)?;
-    verify_r4_workholding_wizard_undo(cap, expected_wizard)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_r4_workholding_wizard(cap: &GuiR4WorkholdingWizardCapture, expected_wizard: WorkholdingWizardKind) => [verify_r4_workholding_wizard_apply, verify_r4_workholding_wizard_undo];
 }
 
 pub fn verify_r4_import_modal_single(

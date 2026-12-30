@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use chip_cam::{
-    FixtureBody, FixturePlatePin, FixturePlatePreset, GridCoord, InceptionJawMode, OperationStatus,
-    PinWcsZDatum, VisePreset, WcsOriginMode,
+    FixtureBody, FixturePlatePin, FixturePlatePreset, GridCoord, InceptionJawMode, PinWcsZDatum,
+    VisePreset, WcsOriginMode,
 };
 use chip_project::{
     CommandOutcome, ModelEntry, ProjectCommand, ProjectDocument, compute_sha256_hex,
@@ -18,7 +18,6 @@ use crate::{
     },
     registry::{StepError, StepRegistry},
     steps::params::WorkholdingFixtureFault,
-    template::StepArgs,
     world::BddWorld,
 };
 
@@ -57,13 +56,40 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "the vise fixture has been removed from the active setup",
-        given_vise_fixture_removed,
+        |world| {
+            world.prefix_cache_eligible = false;
+            let setup_idx = world.active_setup_idx;
+            let _ = world.dispatch_workholding_placement_command(
+                WorkholdingPlacementCommandRequest::RemoveFixture {
+                    setup_idx,
+                    fixture_idx: 0,
+                },
+            )?;
+            world.workholding_placement_commands.has_pending_undo = true;
+            Ok(())
+        },
     );
 
     // When
     reg.when_template(
         "I add a rotary chuck fixture with {chuck_dia:VarNum} mm chuck diameter and {chuck_len:VarNum} mm chuck length",
-        when_add_rotary_chuck_fixture,
+        |world, args| {
+let chuck_dia = args.var_num("chuck_dia")?;
+    let chuck_len = args.var_num("chuck_len")?;
+    let setup_idx = world.active_setup_idx;
+    let _ = world.dispatch_workholding_placement_command(
+        WorkholdingPlacementCommandRequest::AddRotaryChuckFixture {
+            setup_idx,
+            chuck_diameter_mm: chuck_dia,
+            chuck_length_mm: chuck_len,
+        },
+    )?;
+    world.record_observation(
+        "rotary_chuck_fixture",
+        format!("dia={chuck_dia:.3}mm len={chuck_len:.3}mm"),
+    );
+    Ok(())
+},
     );
     reg.when(
         "I add another custom model fixture to the active setup",
@@ -71,11 +97,31 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I remove the vise fixture from the upstream setup",
-        when_remove_vise_from_upstream_setup,
+        |world| {
+            let _ = world.dispatch_workholding_placement_command(
+                WorkholdingPlacementCommandRequest::RemoveFixture {
+                    setup_idx: 0,
+                    fixture_idx: 0,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I remove the modular fixture plate from the upstream setup",
-        when_remove_plate_from_upstream_setup,
+        |world| {
+            let fixture_idx = world
+                .workholding_placement_commands
+                .plate_fixture_idx
+                .unwrap_or(0);
+            let _ = world.dispatch_workholding_placement_command(
+                WorkholdingPlacementCommandRequest::RemoveFixture {
+                    setup_idx: 0,
+                    fixture_idx,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I duplicate the first workholding fixture in the active setup",
@@ -83,7 +129,18 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I move the second workholding fixture ahead of the first fixture",
-        when_move_second_fixture_ahead_of_first,
+        |world| {
+            let setup_idx = 0;
+            world.set_active_setup(setup_idx);
+            let _ = world.dispatch_workholding_placement_command(
+                WorkholdingPlacementCommandRequest::ReorderFixture {
+                    setup_idx,
+                    from_idx: 1,
+                    to_slot: 0,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when_param(
         "I submit an invalid {fault:WorkholdingFixtureFault} workholding fixture request",
@@ -93,59 +150,139 @@ pub fn register(reg: &mut StepRegistry) {
     // Then
     reg.then_template(
         "the active setup contains {count:usize} fixture(s)",
-        then_active_setup_fixture_count,
+        |world, args| {
+            let expected = args.usize("count")?;
+            let project = world.require_project()?;
+            verify_setup_fixture_count(project, world.active_setup_idx, expected)
+        },
     );
     reg.then_template(
         "the upstream setup contains {count:usize} fixture(s)",
-        then_upstream_setup_fixture_count,
+        |world, args| {
+            let expected = args.usize("count")?;
+            let project = world.require_project()?;
+            verify_setup_fixture_count(project, 0, expected)
+        },
     );
     reg.then_template(
         "the setup rotary chuck length equals {chuck_len:VarNum} mm",
-        then_setup_rotary_chuck_length_equals,
+        |world, args| {
+            let expected = args.var_num("chuck_len")?;
+            let project = world.require_project()?;
+            verify_rotary_chuck_length(project, world.active_setup_idx, expected)
+        },
     );
     reg.then_template(
         "the active setup contains {count:usize} fixtures with distinct identifiers",
-        then_active_setup_fixtures_distinct_ids,
-    );
-    reg.then(
-        "the facing operation is flagged out of date",
-        then_facing_op_out_of_date,
+        |world, args| {
+            let expected = args.usize("count")?;
+            let project = world.require_project()?;
+            verify_setup_fixtures_distinct_ids(project, world.active_setup_idx, expected)
+        },
     );
     reg.then(
         "the roughing operation has no dangling fixture references",
-        then_roughing_op_no_dangling_fixture_refs,
+        |world| {
+            let project = world.require_project()?;
+            let removed_id = require_state!(
+                world
+                    .workholding_placement_commands
+                    .removed_fixture_id
+                    .as_deref()
+            );
+            verify_op_has_no_dangling_fixture_ref(project, 0, 0, removed_id)
+        },
     );
     reg.then(
         "the shared keep-out region has no dangling fixture references",
-        then_shared_keepout_no_dangling_fixture_refs,
-    );
-    reg.then(
-        "the roughing operation is flagged out of date",
-        then_roughing_op_out_of_date,
+        |world| {
+            let project = world.require_project()?;
+            let removed_id = require_state!(
+                world
+                    .workholding_placement_commands
+                    .removed_fixture_id
+                    .as_deref()
+            );
+            let region_id = require_state!(
+                world
+                    .workholding_placement_commands
+                    .shared_keepout_id
+                    .as_deref()
+            );
+            verify_shared_keepout_no_dangling_fixture_ref(project, region_id, removed_id)
+        },
     );
     reg.then(
         "the upstream setup work origin reverts from the removed locating pin to stock box origin",
-        then_upstream_wcs_reverted_to_stock_box,
+        then_project!(|p, _w| verify_wcs_reverted_to_stock_box(p, 0)),
     );
     reg.then(
         "the duplicated fixture sits immediately after the first fixture",
-        then_duplicated_fixture_sits_after_first,
+        |world| {
+            let project = world.require_project()?;
+            let first_id = require_state!(
+                world
+                    .workholding_placement_commands
+                    .original_first_fixture_id
+                    .as_deref()
+            );
+            let dup_id = require_state!(
+                world
+                    .workholding_placement_commands
+                    .duplicated_fixture_id
+                    .as_deref()
+            );
+            verify_duplicated_fixture_sits_after_first(
+                project,
+                world.active_setup_idx,
+                first_id,
+                dup_id,
+            )
+        },
     );
     reg.then(
         "the moved fixture appears first in the active setup fixture list",
-        then_moved_fixture_appears_first,
+        |world| {
+            let project = world.require_project()?;
+            let moved_id = require_state!(
+                world
+                    .workholding_placement_commands
+                    .original_second_fixture_id
+                    .as_deref()
+            );
+            verify_fixture_appears_first(project, world.active_setup_idx, moved_id)
+        },
     );
     reg.then_param(
         "the workholding fixture request is rejected with a {fault:WorkholdingFixtureFault} error",
-        then_fixture_fault_rejected,
-    );
-    reg.then(
-        "the active setup fixture list remains unchanged",
-        then_active_setup_fixtures_unchanged,
+        |world, expected: WorkholdingFixtureFault| {
+            let obs = require_state!(
+                world
+                    .workholding_placement_commands
+                    .last_fixture_fault
+                    .as_ref()
+            );
+            verify_fixture_fault_rejected(obs, expected)
+        },
     );
     reg.then(
         "the shared keep-out region references the restored vise fixture",
-        then_shared_keepout_references_restored_vise,
+        |world| {
+            let project = world.require_project()?;
+            let region_id = require_state!(
+                world
+                    .workholding_placement_commands
+                    .shared_keepout_id
+                    .as_deref()
+            );
+            let vise_id = require_state!(
+                world
+                    .workholding_placement_commands
+                    .removed_fixture_id
+                    .as_deref()
+            );
+            verify_shared_keepout_references_fixture(project, region_id, vise_id)
+        },
     );
 }
 
@@ -198,12 +335,14 @@ fn given_vise_referenced_by_roughing_and_keepout(world: &mut BddWorld) -> Result
     };
 
     // Reference the vise directly on the roughing operation (op 0) via UpdateOperationConfig.
-    let mut op0 = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .and_then(|s| s.operations.first())
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("roughing operation".to_string()))?;
+    let mut op0 = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .and_then(|s| s.operations.first())
+            .cloned(),
+        "roughing operation"
+    );
     op0.avoid.fixture_ids.push(fixture_id.clone());
     let _ = world.execute_project_command(ProjectCommand::UpdateOperationConfig {
         setup_idx,
@@ -416,38 +555,7 @@ fn given_vise_linked_to_shared_keepout(world: &mut BddWorld) -> Result<(), StepE
     Ok(())
 }
 
-fn given_vise_fixture_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    world.prefix_cache_eligible = false;
-    let setup_idx = world.active_setup_idx;
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::RemoveFixture {
-            setup_idx,
-            fixture_idx: 0,
-        },
-    )?;
-    world.workholding_placement_commands.has_pending_undo = true;
-    Ok(())
-}
-
 // ── When ─────────────────────────────────────────────────────────────────────────────────────────
-
-fn when_add_rotary_chuck_fixture(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let chuck_dia = args.var_num("chuck_dia")?;
-    let chuck_len = args.var_num("chuck_len")?;
-    let setup_idx = world.active_setup_idx;
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::AddRotaryChuckFixture {
-            setup_idx,
-            chuck_diameter_mm: chuck_dia,
-            chuck_length_mm: chuck_len,
-        },
-    )?;
-    world.record_observation(
-        "rotary_chuck_fixture",
-        format!("dia={chuck_dia:.3}mm len={chuck_len:.3}mm"),
-    );
-    Ok(())
-}
 
 fn when_add_another_custom_model_fixture(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
@@ -466,30 +574,6 @@ fn when_add_another_custom_model_fixture(world: &mut BddWorld) -> Result<(), Ste
             setup_idx,
             model_id,
             fixture_file_name: file_name,
-        },
-    )?;
-    Ok(())
-}
-
-fn when_remove_vise_from_upstream_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::RemoveFixture {
-            setup_idx: 0,
-            fixture_idx: 0,
-        },
-    )?;
-    Ok(())
-}
-
-fn when_remove_plate_from_upstream_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    let fixture_idx = world
-        .workholding_placement_commands
-        .plate_fixture_idx
-        .unwrap_or(0);
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::RemoveFixture {
-            setup_idx: 0,
-            fixture_idx,
         },
     )?;
     Ok(())
@@ -521,19 +605,6 @@ fn when_duplicate_first_fixture(world: &mut BddWorld) -> Result<(), StepError> {
     }
 }
 
-fn when_move_second_fixture_ahead_of_first(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = 0;
-    world.set_active_setup(setup_idx);
-    let _ = world.dispatch_workholding_placement_command(
-        WorkholdingPlacementCommandRequest::ReorderFixture {
-            setup_idx,
-            from_idx: 1,
-            to_slot: 0,
-        },
-    )?;
-    Ok(())
-}
-
 fn when_submit_invalid_fixture_fault(
     world: &mut BddWorld,
     fault: WorkholdingFixtureFault,
@@ -560,150 +631,6 @@ fn when_submit_invalid_fixture_fault(
 }
 
 // ── Then ─────────────────────────────────────────────────────────────────────────────────────────
-
-fn then_active_setup_fixture_count(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let expected = args.usize("count")?;
-    let project = world.require_project()?;
-    verify_setup_fixture_count(project, world.active_setup_idx, expected)
-}
-
-fn then_upstream_setup_fixture_count(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected = args.usize("count")?;
-    let project = world.require_project()?;
-    verify_setup_fixture_count(project, 0, expected)
-}
-
-fn then_setup_rotary_chuck_length_equals(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected = args.var_num("chuck_len")?;
-    let project = world.require_project()?;
-    verify_rotary_chuck_length(project, world.active_setup_idx, expected)
-}
-
-fn then_active_setup_fixtures_distinct_ids(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected = args.usize("count")?;
-    let project = world.require_project()?;
-    verify_setup_fixtures_distinct_ids(project, world.active_setup_idx, expected)
-}
-
-fn then_facing_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_op_dirty(project, world.active_setup_idx, 0, "facing")
-}
-
-fn then_roughing_op_no_dangling_fixture_refs(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let removed_id = require_state!(
-        world
-            .workholding_placement_commands
-            .removed_fixture_id
-            .as_deref()
-    );
-    verify_op_has_no_dangling_fixture_ref(project, 0, 0, removed_id)
-}
-
-fn then_shared_keepout_no_dangling_fixture_refs(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let removed_id = require_state!(
-        world
-            .workholding_placement_commands
-            .removed_fixture_id
-            .as_deref()
-    );
-    let region_id = require_state!(
-        world
-            .workholding_placement_commands
-            .shared_keepout_id
-            .as_deref()
-    );
-    verify_shared_keepout_no_dangling_fixture_ref(project, region_id, removed_id)
-}
-
-fn then_roughing_op_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_op_dirty(project, 0, 0, "roughing")
-}
-
-fn then_upstream_wcs_reverted_to_stock_box(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    verify_wcs_reverted_to_stock_box(project, 0)
-}
-
-fn then_duplicated_fixture_sits_after_first(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let first_id = require_state!(
-        world
-            .workholding_placement_commands
-            .original_first_fixture_id
-            .as_deref()
-    );
-    let dup_id = require_state!(
-        world
-            .workholding_placement_commands
-            .duplicated_fixture_id
-            .as_deref()
-    );
-    verify_duplicated_fixture_sits_after_first(project, world.active_setup_idx, first_id, dup_id)
-}
-
-fn then_moved_fixture_appears_first(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let moved_id = require_state!(
-        world
-            .workholding_placement_commands
-            .original_second_fixture_id
-            .as_deref()
-    );
-    verify_fixture_appears_first(project, world.active_setup_idx, moved_id)
-}
-
-fn then_fixture_fault_rejected(
-    world: &mut BddWorld,
-    expected: WorkholdingFixtureFault,
-) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .workholding_placement_commands
-            .last_fixture_fault
-            .as_ref()
-    );
-    verify_fixture_fault_rejected(obs, expected)
-}
-
-fn then_active_setup_fixtures_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .workholding_placement_commands
-            .last_fixture_fault
-            .as_ref()
-    );
-    verify_fixture_list_unchanged(obs)
-}
-
-fn then_shared_keepout_references_restored_vise(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let region_id = require_state!(
-        world
-            .workholding_placement_commands
-            .shared_keepout_id
-            .as_deref()
-    );
-    let vise_id = require_state!(
-        world
-            .workholding_placement_commands
-            .removed_fixture_id
-            .as_deref()
-    );
-    verify_shared_keepout_references_fixture(project, region_id, vise_id)
-}
 
 // ── Public Falsifiable Verifiers (tested by `p56_negative_tests.rs`) ─────────────────────────────
 
@@ -761,28 +688,6 @@ pub fn verify_setup_fixtures_distinct_ids(
             setup.id
         );
     }
-    Ok(())
-}
-
-pub fn verify_op_dirty(
-    project: &ProjectDocument,
-    setup_idx: usize,
-    op_idx: usize,
-    label: &str,
-) -> Result<(), StepError> {
-    let op = require_step!(
-        project
-            .setups
-            .get(setup_idx)
-            .and_then(|s| s.operations.get(op_idx)),
-        "missing {label} op ({setup_idx}, {op_idx})"
-    );
-    ensure_step!(
-        op.runtime_status == OperationStatus::Dirty,
-        "{label} operation '{}' expected Dirty (out of date), got {:?}",
-        op.id,
-        op.runtime_status
-    );
     Ok(())
 }
 
@@ -921,14 +826,10 @@ pub fn verify_fixture_fault_rejected(
     Ok(())
 }
 
-pub fn verify_fixture_list_unchanged(obs: &P56FixtureFaultObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.before == obs.after,
-        "rejected workholding fixture request mutated setup fixtures (before {} != after {})",
+define_capture_verifiers! {
+    pub fn verify_fixture_list_unchanged(obs: &P56FixtureFaultObs) => obs.before == obs.after, "rejected workholding fixture request mutated setup fixtures (before {} != after {})",
         obs.before.len(),
-        obs.after.len()
-    );
-    Ok(())
+        obs.after.len();
 }
 
 pub fn verify_shared_keepout_references_fixture(

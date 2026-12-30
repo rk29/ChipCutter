@@ -41,29 +41,108 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "the V-Carve flat clearing cutter has been force-removed from the project tool library",
-        given_vcarve_clearing_cutter_force_removed,
+        |world| {
+            world.prefix_cache_eligible = false;
+            let clearing_tid = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .vcarve_clearing_tool_id
+                    .clone()
+            );
+            let _ = world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::ForceRemoveProjectTool {
+                    tool_id: clearing_tid,
+                },
+            )?;
+            world.project_tools_sketch_commands.has_pending_undo = true;
+            Ok(())
+        },
     );
 
     // When
     reg.when_template(
         "I add a new flat-endmill cutter of diameter {dia:VarNum} mm to the project tool library",
-        when_add_flat_endmill_to_project,
+        |world, args| {
+            let dia = args.var_num("dia")?;
+            match world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::AddProjectFlatEndmill { diameter_mm: dia },
+            )? {
+                ProjectToolsSketchCommandOutcome::ToolAdded { tool_id } => {
+                    world.project_tools_sketch_commands.added_tool_id = Some(tool_id.clone());
+                    world.record_observation("added_tool_id", tool_id);
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!(
+                    "unexpected AddProjectFlatEndmill outcome: {other:?}"
+                ))),
+            }
+        },
     );
     reg.when_template(
         "I update the embedded larger flat-endmill cutter diameter to {dia:VarNum} mm",
-        when_update_larger_flat_diameter,
+        |world, args| {
+            sync_shared_op_cursors(world);
+            let dia = args.var_num("dia")?;
+            let tid = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .larger_flat_tool_id
+                    .clone()
+            );
+            let _ = world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::UpdateProjectToolDiameter {
+                    tool_id: tid,
+                    diameter_mm: dia,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I synchronize embedded project cutters from the global library with overwrite enabled",
-        when_sync_embedded_cutters_from_global,
+        |world| {
+            sync_shared_op_cursors(world);
+            let global_tool = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .global_tool_override
+                    .clone()
+            );
+            let _ = world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::SyncProjectToolsFromGlobal {
+                    global_tool: Box::new(global_tool),
+                    overwrite_existing: true,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I force-remove the V-Carve flat clearing cutter from the project tool library",
-        when_force_remove_vcarve_clearing_cutter,
+        |world| {
+            sync_shared_op_cursors(world);
+            let clearing_tid = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .vcarve_clearing_tool_id
+                    .clone()
+            );
+            let _ = world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::ForceRemoveProjectTool {
+                    tool_id: clearing_tid,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I prune unused cutters from the project tool library",
-        when_prune_unused_project_cutters,
+        |world| {
+            let _ = world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::PruneUnusedProjectTools,
+            )?;
+            Ok(())
+        },
     );
     reg.when_template(
         "I upsert a workpiece material preset with {rpm:VarInt} RPM and {feed:VarNum} mm/min feedrate on the roughing cutter",
@@ -77,59 +156,146 @@ pub fn register(reg: &mut StepRegistry) {
     // Then
     reg.then_template(
         "the project tool library contains the added cutter with diameter {dia:VarNum} mm",
-        then_project_contains_added_cutter_dia,
+        |world, args| {
+            let expected_dia = args.var_num("dia")?;
+            let proj = world.require_project()?;
+            let tid = require_state!(world.project_tools_sketch_commands.added_tool_id.as_deref());
+            verify_project_tool_diameter(proj, tid, expected_dia)
+        },
     );
     reg.then(
         "the project tool library is ordered deterministically by cutter identifier",
-        then_project_tool_library_sorted,
+        then_project!(verify_project_tools_sorted),
     );
     reg.then(
         "the unrelated facing operation remains up to date",
-        then_unrelated_facing_op_clean,
+        then_project!(|p, _w| verify_facing_op_up_to_date(p, 0)),
     );
     reg.then_template(
         "the embedded larger flat-endmill cutter diameter equals {dia:VarNum} mm",
-        then_larger_flat_diameter_equals,
-    );
-    reg.then(
-        "the V-Carve engraving operation is flagged out of date",
-        then_vcarve_op_flagged_out_of_date,
+        |world, args| {
+            let expected_dia = args.var_num("dia")?;
+            let proj = world.require_project()?;
+            let tid = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .larger_flat_tool_id
+                    .as_deref()
+            );
+            verify_project_tool_diameter(proj, tid, expected_dia)
+        },
     );
     reg.then_template(
         "the embedded larger flat-endmill cutter flute length equals {flute_len:VarNum} mm",
-        then_larger_flat_flute_len_equals,
+        |world, args| {
+            let expected_flute = args.var_num("flute_len")?;
+            let proj = world.require_project()?;
+            let tid = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .larger_flat_tool_id
+                    .as_deref()
+            );
+            verify_project_tool_flute_length(proj, tid, expected_flute)
+        },
     );
     reg.then(
         "the project tool library no longer contains the removed clearing cutter",
-        then_removed_clearing_cutter_absent,
+        |world| {
+            let proj = world.require_project()?;
+            let tid = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .vcarve_clearing_tool_id
+                    .as_deref()
+            );
+            verify_tool_absent_from_project(proj, tid)
+        },
     );
     reg.then(
         "the V-Carve engraving operation has no flat clearing cutter assigned",
-        then_vcarve_has_no_clearing_cutter,
+        then_project!(|p, _w| verify_vcarve_clearing_tool_is(p, 0, None)),
     );
     reg.then(
         "the project tool library no longer contains the unused ball-nose cutter",
-        then_unused_ball_nose_absent,
+        |world| {
+            let proj = world.require_project()?;
+            let tid = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .unused_ball_tool_id
+                    .as_deref()
+            );
+            verify_tool_absent_from_project(proj, tid)
+        },
     );
     reg.then(
         "the project tool library retains the V-Carve flat clearing cutter",
-        then_project_retains_vcarve_clearing_cutter,
+        |world| {
+            let proj = world.require_project()?;
+            let tid = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .vcarve_clearing_tool_id
+                    .as_deref()
+            );
+            verify_tool_present_in_project(proj, tid)
+        },
     );
     reg.then_template(
         "the embedded roughing cutter stores the preset at {rpm:VarInt} RPM and {feed:VarNum} mm/min feedrate",
-        then_roughing_cutter_stores_preset,
+        |world, args| {
+let expected_rpm = args.var_int("rpm")? as f64;
+    let expected_feed = args.var_num("feed")?;
+    let proj = world.require_project()?;
+    let tid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .larger_flat_tool_id
+            .as_deref()
+    );
+    let pid = require_state!(
+        world
+            .project_tools_sketch_commands
+            .upserted_preset_id
+            .as_deref()
+    );
+    verify_tool_preset_rpm_and_feed(proj, tid, pid, expected_rpm, expected_feed)
+},
     );
     reg.then_param(
         "the project tool library request is rejected with a {fault:ToolLibraryFault} error",
-        then_tool_library_fault_rejected,
+        |world, fault: ToolLibraryFault| {
+            let obs = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .last_tool_library_fault
+                    .as_ref()
+            );
+            verify_tool_library_fault_rejected(obs, fault)
+        },
     );
-    reg.then(
-        "the project tool library remains unchanged",
-        then_tool_library_unchanged,
-    );
+    reg.then("the project tool library remains unchanged", |world| {
+        let obs = require_state!(
+            world
+                .project_tools_sketch_commands
+                .last_tool_library_fault
+                .as_ref()
+        );
+        verify_tool_library_unchanged(obs)
+    });
     reg.then(
         "the V-Carve engraving operation references the restored flat clearing cutter",
-        then_vcarve_references_restored_clearing_cutter,
+        |world| {
+            let proj = world.require_project()?;
+            let tid = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .vcarve_clearing_tool_id
+                    .as_deref()
+            );
+            verify_vcarve_clearing_tool_is(proj, 0, Some(tid))
+        },
     );
 }
 
@@ -225,12 +391,14 @@ fn given_vcarve_sharing_larger_flat_as_clearing(world: &mut BddWorld) -> Result<
             "unexpected AddOperation(VCarve) outcome: {out:?}"
         )));
     };
-    let mut op = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .and_then(|s| s.operations.get(op_idx))
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("vcarve op".to_string()))?;
+    let mut op = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .and_then(|s| s.operations.get(op_idx))
+            .cloned(),
+        "vcarve op"
+    );
     op.tool_id = Some(vbit.id);
     op.strategy = Some(StrategyParams::VCarve(VCarveParams {
         flat_depth: Some(ParamLength::from_mm(2.0)),
@@ -269,10 +437,10 @@ fn given_global_copy_has_flute_length(
         .larger_flat_tool_id
         .clone()
         .unwrap_or_else(|| find_roughing_tool_id(proj).unwrap_or_default());
-    let mut copy = proj
-        .tool(&ToolId(tid.clone()))
-        .cloned()
-        .ok_or_else(|| StepError::MissingState(format!("embedded cutter '{tid}'")))?;
+    let mut copy = require_state!(
+        proj.tool(&ToolId(tid.clone())).cloned(),
+        "embedded cutter '{tid}'"
+    );
     if let CutterGeometry::FlatEndmill {
         ref mut flute_length_mm,
         ref mut overall_length_mm,
@@ -287,104 +455,7 @@ fn given_global_copy_has_flute_length(
     Ok(())
 }
 
-fn given_vcarve_clearing_cutter_force_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    world.prefix_cache_eligible = false;
-    let clearing_tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .vcarve_clearing_tool_id
-            .clone()
-    );
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::ForceRemoveProjectTool {
-            tool_id: clearing_tid,
-        },
-    )?;
-    world.project_tools_sketch_commands.has_pending_undo = true;
-    Ok(())
-}
-
 // ── When ─────────────────────────────────────────────────────────────────────────────────────────
-
-fn when_add_flat_endmill_to_project(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let dia = args.var_num("dia")?;
-    match world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::AddProjectFlatEndmill { diameter_mm: dia },
-    )? {
-        ProjectToolsSketchCommandOutcome::ToolAdded { tool_id } => {
-            world.project_tools_sketch_commands.added_tool_id = Some(tool_id.clone());
-            world.record_observation("added_tool_id", tool_id);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected AddProjectFlatEndmill outcome: {other:?}"
-        ))),
-    }
-}
-
-fn when_update_larger_flat_diameter(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    sync_shared_op_cursors(world);
-    let dia = args.var_num("dia")?;
-    let tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .larger_flat_tool_id
-            .clone()
-    );
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::UpdateProjectToolDiameter {
-            tool_id: tid,
-            diameter_mm: dia,
-        },
-    )?;
-    Ok(())
-}
-
-fn when_sync_embedded_cutters_from_global(world: &mut BddWorld) -> Result<(), StepError> {
-    sync_shared_op_cursors(world);
-    let global_tool = require_state!(
-        world
-            .project_tools_sketch_commands
-            .global_tool_override
-            .clone()
-    );
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::SyncProjectToolsFromGlobal {
-            global_tool: Box::new(global_tool),
-            overwrite_existing: true,
-        },
-    )?;
-    Ok(())
-}
-
-fn when_force_remove_vcarve_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    sync_shared_op_cursors(world);
-    let clearing_tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .vcarve_clearing_tool_id
-            .clone()
-    );
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::ForceRemoveProjectTool {
-            tool_id: clearing_tid,
-        },
-    )?;
-    Ok(())
-}
-
-fn when_prune_unused_project_cutters(world: &mut BddWorld) -> Result<(), StepError> {
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::PruneUnusedProjectTools,
-    )?;
-    Ok(())
-}
 
 fn when_upsert_material_preset_on_roughing_cutter(
     world: &mut BddWorld,
@@ -480,155 +551,6 @@ fn when_submit_invalid_tool_library_fault(
 
 // ── Then ─────────────────────────────────────────────────────────────────────────────────────────
 
-fn then_project_contains_added_cutter_dia(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected_dia = args.var_num("dia")?;
-    let proj = world.require_project()?;
-    let tid = require_state!(world.project_tools_sketch_commands.added_tool_id.as_deref());
-    verify_project_tool_diameter(proj, tid, expected_dia)
-}
-
-fn then_project_tool_library_sorted(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_project_tools_sorted(proj)
-}
-
-fn then_unrelated_facing_op_clean(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_facing_op_up_to_date(proj, 0)
-}
-
-fn then_larger_flat_diameter_equals(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected_dia = args.var_num("dia")?;
-    let proj = world.require_project()?;
-    let tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .larger_flat_tool_id
-            .as_deref()
-    );
-    verify_project_tool_diameter(proj, tid, expected_dia)
-}
-
-fn then_vcarve_op_flagged_out_of_date(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_vcarve_op_dirty(proj, 0)
-}
-
-fn then_larger_flat_flute_len_equals(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected_flute = args.var_num("flute_len")?;
-    let proj = world.require_project()?;
-    let tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .larger_flat_tool_id
-            .as_deref()
-    );
-    verify_project_tool_flute_length(proj, tid, expected_flute)
-}
-
-fn then_removed_clearing_cutter_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .vcarve_clearing_tool_id
-            .as_deref()
-    );
-    verify_tool_absent_from_project(proj, tid)
-}
-
-fn then_vcarve_has_no_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_vcarve_clearing_tool_is(proj, 0, None)
-}
-
-fn then_unused_ball_nose_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .unused_ball_tool_id
-            .as_deref()
-    );
-    verify_tool_absent_from_project(proj, tid)
-}
-
-fn then_project_retains_vcarve_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .vcarve_clearing_tool_id
-            .as_deref()
-    );
-    verify_tool_present_in_project(proj, tid)
-}
-
-fn then_roughing_cutter_stores_preset(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected_rpm = args.var_int("rpm")? as f64;
-    let expected_feed = args.var_num("feed")?;
-    let proj = world.require_project()?;
-    let tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .larger_flat_tool_id
-            .as_deref()
-    );
-    let pid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .upserted_preset_id
-            .as_deref()
-    );
-    verify_tool_preset_rpm_and_feed(proj, tid, pid, expected_rpm, expected_feed)
-}
-
-fn then_tool_library_fault_rejected(
-    world: &mut BddWorld,
-    fault: ToolLibraryFault,
-) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .project_tools_sketch_commands
-            .last_tool_library_fault
-            .as_ref()
-    );
-    verify_tool_library_fault_rejected(obs, fault)
-}
-
-fn then_tool_library_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .project_tools_sketch_commands
-            .last_tool_library_fault
-            .as_ref()
-    );
-    verify_tool_library_unchanged(obs)
-}
-
-fn then_vcarve_references_restored_clearing_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .vcarve_clearing_tool_id
-            .as_deref()
-    );
-    verify_vcarve_clearing_tool_is(proj, 0, Some(tid))
-}
-
 // ── Public Falsifiable Verifiers (tested by `p57_negative_tests.rs`) ─────────────────────────────
 
 /// Verifies `project.tools` contains `tool_id` with cutting diameter equal to `expected_dia_mm`.
@@ -637,9 +559,10 @@ pub fn verify_project_tool_diameter(
     tool_id: &str,
     expected_dia_mm: f64,
 ) -> Result<(), StepError> {
-    let tool = project
-        .tool(&ToolId(tool_id.to_string()))
-        .ok_or_else(|| StepError::Assertion(format!("tool '{tool_id}' missing from project")))?;
+    let tool = require_step!(
+        project.tool(&ToolId(tool_id.to_string())),
+        "tool '{tool_id}' missing from project"
+    );
     let actual = tool.geometry.cutting_diameter_mm();
     ensure_approx_eq!(
         actual,
@@ -656,9 +579,10 @@ pub fn verify_project_tool_flute_length(
     tool_id: &str,
     expected_flute_mm: f64,
 ) -> Result<(), StepError> {
-    let tool = project
-        .tool(&ToolId(tool_id.to_string()))
-        .ok_or_else(|| StepError::Assertion(format!("tool '{tool_id}' missing from project")))?;
+    let tool = require_step!(
+        project.tool(&ToolId(tool_id.to_string())),
+        "tool '{tool_id}' missing from project"
+    );
     let actual = tool.geometry.flute_length_mm();
     ensure_approx_eq!(
         actual,
@@ -691,15 +615,14 @@ pub fn verify_facing_op_up_to_date(
     project: &ProjectDocument,
     setup_idx: usize,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| {
+    let op = require_step!(
+        project.setups.get(setup_idx).and_then(|s| {
             s.operations
                 .iter()
                 .find(|o| o.kind == OperationKind::Facing)
-        })
-        .ok_or_else(|| StepError::Assertion(format!("facing op missing in setup #{setup_idx}")))?;
+        }),
+        "facing op missing in setup #{setup_idx}"
+    );
     ensure_step!(
         matches!(op.runtime_status, OperationStatus::Clean),
         "unrelated facing op '{}' expected Clean (up to date), found {:?}",
@@ -714,28 +637,19 @@ pub fn verify_vcarve_op_dirty(
     project: &ProjectDocument,
     setup_idx: usize,
 ) -> Result<(), StepError> {
-    let op_idx = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| {
+    let op_idx = require_step!(
+        project.setups.get(setup_idx).and_then(|s| {
             s.operations
                 .iter()
                 .position(|o| o.kind == OperationKind::VCarve)
-        })
-        .ok_or_else(|| StepError::Assertion(format!("V-Carve op missing in setup #{setup_idx}")))?;
+        }),
+        "V-Carve op missing in setup #{setup_idx}"
+    );
     verify_op_dirty(project, setup_idx, op_idx, "V-Carve")
 }
 
-/// Verifies `tool_id` is present in `project.tools`.
-pub fn verify_tool_present_in_project(
-    project: &ProjectDocument,
-    tool_id: &str,
-) -> Result<(), StepError> {
-    ensure_step!(
-        !project.tool(&ToolId(tool_id.to_string())).is_none(),
-        "expected tool '{tool_id}' to remain in project tool library, but it is absent"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_tool_present_in_project(project: &ProjectDocument, tool_id: &str) => !project.tool(&ToolId(tool_id.to_string())).is_none(), "expected tool '{tool_id}' to remain in project tool library, but it is absent";
 }
 
 /// Verifies the V-Carve operation's `clearing_tool_id` equals `expected_clearing_id`.
@@ -744,15 +658,14 @@ pub fn verify_vcarve_clearing_tool_is(
     setup_idx: usize,
     expected_clearing_id: Option<&str>,
 ) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .get(setup_idx)
-        .and_then(|s| {
+    let op = require_step!(
+        project.setups.get(setup_idx).and_then(|s| {
             s.operations
                 .iter()
                 .find(|o| o.kind == OperationKind::VCarve)
-        })
-        .ok_or_else(|| StepError::Assertion(format!("V-Carve op missing in setup #{setup_idx}")))?;
+        }),
+        "V-Carve op missing in setup #{setup_idx}"
+    );
     let actual = op.clearing_tool_id().map(|t| t.0.as_str());
     ensure_step!(
         actual == expected_clearing_id,
@@ -770,9 +683,10 @@ pub fn verify_tool_preset_rpm_and_feed(
     expected_rpm: f64,
     expected_feed_mm_min: f64,
 ) -> Result<(), StepError> {
-    let tool = project
-        .tool(&ToolId(tool_id.to_string()))
-        .ok_or_else(|| StepError::Assertion(format!("tool '{tool_id}' missing from project")))?;
+    let tool = require_step!(
+        project.tool(&ToolId(tool_id.to_string())),
+        "tool '{tool_id}' missing from project"
+    );
     let preset = require_step!(
         tool.presets.iter().find(|p| p.id == preset_id),
         "preset '{preset_id}' missing on tool '{tool_id}'"
@@ -828,14 +742,9 @@ pub fn verify_tool_library_fault_rejected(
     Ok(())
 }
 
-/// Verifies `obs.before_tools == obs.after_tools` after a rejected tool library fault.
-pub fn verify_tool_library_unchanged(obs: &P57ToolLibraryFaultObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.before_tools == obs.after_tools,
-        "project tool library mutated after rejected {:?} fault ({} -> {} tools)",
+define_capture_verifiers! {
+    pub fn verify_tool_library_unchanged(obs: &P57ToolLibraryFaultObs) => obs.before_tools == obs.after_tools, "project tool library mutated after rejected {:?} fault ({} -> {} tools)",
         obs.fault,
         obs.before_tools.len(),
-        obs.after_tools.len()
-    );
-    Ok(())
+        obs.after_tools.len();
 }

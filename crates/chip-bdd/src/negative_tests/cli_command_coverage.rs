@@ -1,450 +1,377 @@
-//! Deterministic negative unit tests for every `Then` verifier added in
-//! Phase 45 Wave 2.5 Remediation `p45-r2` (`steps/cli_command_coverage.rs`).
+//! Deterministic negative unit tests for every live parameterized `Then` verifier in
+//! `steps/cli_command_coverage/` (12 tests preserving 100% negative mutation coverage).
 
-use std::collections::BTreeSet;
-
-use crate::{driver::cli_command_coverage_types::*, steps::cli_command_coverage::*};
-
-fn ok_set(items: &[&str]) -> BTreeSet<String> {
-    items.iter().map(|s| (*s).to_string()).collect()
-}
+use crate::{
+    driver::cli_command_coverage_types::*,
+    steps::{
+        cli_command_coverage::*,
+        params::{
+            CliCustomProfileAction, CliGlobalToolAction, CliOpLifecycleAction,
+            CliPipelineCommandAction, CliPresetCrudAction, CliProfileDomain,
+            CliProjectKeepoutAction, CliSetupConfigAction, CliSimEngineKind, CliSketchEntityAction,
+            CliStockMode, CliTransformScope, WorkholdingFixtureKind, WorkholdingWizardKind,
+        },
+    },
+};
 
 #[test]
 fn negative_r2_sketch_authoring_rejects_missing_or_corrupt_fields() {
+    let base = CliR2SketchEditOutcome {
+        moved_entity_id: "e_rect_1".into(),
+        position_updated: true,
+        construction_toggled: true,
+        removed_entity_id: "e_rect_1".into(),
+        entity_absent: true,
+        human_output_non_empty: true,
+    };
     assert_rejects_mutations!(
-        CliR2SketchAuthoringCapture {
-            layers: Some(CliR2SketchLayersPart {
-                setup_xy_sketch_id: "sk_xy".into(),
-                planar_face_sketch_id: "sk_face".into(),
-                plane_refs_created: 4,
-                human_output_non_empty: true,
-                json_output_valid: true,
-            }),
-            entities: Some(CliR2SketchEntitiesPart {
-                added_entity_kinds: ok_set(&[
-                    "rectangle",
-                    "circle",
-                    "slot",
-                    "polygon",
-                    "polyline",
-                    "bolt-circle",
-                    "text",
-                ]),
-                entity_count: 8,
-                region_count: 4,
-                hole_count: 7,
-                human_and_json_ok: true,
-            }),
-            edit_extract: Some(CliR2SketchEditExtractPart {
-                moved_entity_kinds: 6,
-                reordered_entity_ok: true,
-                construction_toggled_ok: true,
-                removed_entity_ok: true,
-                rebuilt_single_and_all_ok: true,
-                list_human_and_json_ok: true,
-                inspect_human_and_json_ok: true,
-                extracted_feature_count: 3,
-                extract_human_and_json_ok: true,
-            }),
-        },
-        verify_r2_sketch_authoring,
-        [
-            |c| c.layers = None,
-            |c| {
-                if let Some(e) = &mut c.entities {
-                    e.added_entity_kinds.remove("bolt-circle");
-                }
-            },
-            |c| {
-                if let Some(e) = &mut c.edit_extract {
-                    e.extracted_feature_count = 0;
-                }
-            },
-        ]
+        fields: base.clone(),
+        |o| verify_r2_sketch_entity_action(o, CliSketchEntityAction::Move),
+        [position_updated = false, moved_entity_id = "other".into()]
+    );
+    assert_rejects_mutations!(
+        fields: base.clone(),
+        |o| verify_r2_sketch_entity_action(o, CliSketchEntityAction::SetConstruction),
+        [construction_toggled = false]
+    );
+    assert_rejects_mutations!(
+        fields: base,
+        |o| verify_r2_sketch_entity_action(o, CliSketchEntityAction::Remove),
+        [entity_absent = false, removed_entity_id = String::new()]
     );
 }
 
 #[test]
 fn negative_r2_sketch_errors_rejects_unflagged_misalignment() {
     assert_rejects_mutations!(
-        fields: CliR2SketchErrorsCapture {
-            rejected_error_cases: 10,
-            expected_error_cases: 10,
-            misaligned_json_flagged: true,
-            misaligned_human_failed: true,
-            all_messages_non_empty: true,
+        fields: CliR2SketchMisalignedOutcome {
+            exited_nonzero: true,
+            aligned_flag: Some(false),
+            error_kind: "sketch_not_aligned_with_setup_z".into(),
+            human_failed: true,
         },
-        verify_r2_sketch_errors,
-        [misaligned_json_flagged = false, rejected_error_cases = 5]
+        verify_r2_sketch_misaligned,
+        [exited_nonzero = false, aligned_flag = Some(true), human_failed = false]
     );
 }
 
 #[test]
 fn negative_r2_tool_geometries_rejects_missing_cutter_type_or_global_failure() {
+    let base = CliR2ToolsGlobalCrudOutcome {
+        preferred_count: 3,
+        tool_listed: true,
+        tool_absent: true,
+        duplicate_succeeded: true,
+        remove_succeeded: true,
+        human_output_non_empty: true,
+    };
     assert_rejects_mutations!(
-        CliR2ToolGeometriesCapture {
-            added_geometry_types: ok_set(&[
-                "flat",
-                "bull-nose",
-                "ball",
-                "chamfer",
-                "drill",
-                "face-mill",
-                "thread-mill",
-                "lollipop",
-                "slot-mill",
-                "dovetail",
-            ]),
-            edited_geometry_groups: 6,
-            global_library_crud_ok: true,
-            preferred_filter_ok: true,
-            human_and_json_outputs_ok: true,
-            invalid_type_rejected: true,
-            duplicate_id_rejected: true,
-        },
-        verify_r2_tool_geometries,
-        [
-            |c| {
-                c.added_geometry_types.remove("dovetail");
-            },
-            |c| c.invalid_type_rejected = false,
-        ]
+        fields: base.clone(),
+        |o| verify_r2_global_tool_action(o, CliGlobalToolAction::Add),
+        [tool_listed = false, human_output_non_empty = false]
+    );
+    assert_rejects_mutations!(
+        fields: base.clone(),
+        |o| verify_r2_global_tool_action(o, CliGlobalToolAction::ListPreferred),
+        [preferred_count = 0]
+    );
+    assert_rejects_mutations!(
+        fields: base.clone(),
+        |o| verify_r2_global_tool_action(o, CliGlobalToolAction::Duplicate),
+        [duplicate_succeeded = false, tool_listed = false]
+    );
+    assert_rejects_mutations!(
+        fields: base,
+        |o| verify_r2_global_tool_action(o, CliGlobalToolAction::Remove),
+        [remove_succeeded = false, tool_absent = false]
     );
 }
 
 #[test]
 fn negative_r2_presets_calc_fusion_rejects_defective_physics_or_import() {
+    let base = CliR2PresetsCrudOutcome {
+        manual_preset_id: "al_manual_sfm".into(),
+        derived_preset_id: "al_derived_ovr".into(),
+        preset_present: true,
+        preset_absent: true,
+        persisted_rpm: 14000.0,
+        overwrite_succeeded: true,
+        deleted_preset_id: "al_derived_ovr".into(),
+    };
     assert_rejects_mutations!(
-        CliR2PresetsCalcFusionCapture {
-            presets: Some(CliR2PresetsPart {
-                manual_presets_saved: 2,
-                derived_presets_saved: 2,
-                preset_overwritten_ok: true,
-                preset_deleted_ok: true,
-                human_and_json_ok: true,
-                rejected_invalid_cases: 6,
-            }),
-            calc_match_fusion: Some(CliR2CalcMatchFusionPart {
-                calc_sfm_chipload_ok: true,
-                calc_rpm_feed_ok: true,
-                calc_thinning_active_boosted: true,
-                calc_thinning_inactive_unity: true,
-                calc_human_and_json_ok: true,
-                calc_errors_rejected: 5,
-                match_preset_project_and_global_ok: true,
-                match_preset_derived_fallback_ok: true,
-                fusion_imported_tool_count: 2,
-                fusion_imported_preset_count: 2,
-            }),
-        },
-        verify_r2_presets_calc_fusion,
-        [
-            |c| {
-                if let Some(p) = &mut c.presets {
-                    p.preset_deleted_ok = false;
-                }
-            },
-            |c| {
-                if let Some(m) = &mut c.calc_match_fusion {
-                    m.fusion_imported_tool_count = 0;
-                }
-            },
-        ]
+        fields: base.clone(),
+        |o| verify_r2_preset_crud_action(o, CliPresetCrudAction::AddManual),
+        [preset_present = false, manual_preset_id = String::new()]
+    );
+    assert_rejects_mutations!(
+        fields: base.clone(),
+        |o| verify_r2_preset_crud_action(o, CliPresetCrudAction::DeriveMaterial),
+        [preset_present = false, derived_preset_id = String::new()]
+    );
+    assert_rejects_mutations!(
+        fields: base,
+        |o| verify_r2_preset_crud_action(o, CliPresetCrudAction::DeleteDerived),
+        [preset_absent = false, deleted_preset_id = String::new()]
     );
 }
 
 #[test]
 fn negative_r2_stock_wcs_rejects_missing_mode_or_wcs_failure() {
-    let mode = |m: &str| CliR2StockModeRecord {
-        mode: m.into(),
-        configured_ok: true,
-        persisted_kind_matches: true,
-        human_and_json_ok: true,
-        stock_transform_applied: true,
-    };
     assert_rejects_mutations!(
-        CliR2StockWcsCapture {
-            stock_modes: vec![
-                mode("relative-box"),
-                mode("fixed-box"),
-                mode("relative-cylinder"),
-                mode("fixed-cylinder"),
-            ],
-            wcs_carryover: Some(CliR2WcsCarryoverPart {
-                wcs_slots_verified: 6,
-                box_anchors_verified: 6,
-                feature_origins_verified: 6,
-                fixture_pin_origin_verified: true,
-                orientation_modes_verified: 3,
-                carryover_set_and_cleared_ok: true,
-                invalid_inputs_rejected: 6,
-                human_and_json_ok: true,
-            }),
+        fields: CliR2StockModeRecord {
+            mode: "relative-box".into(),
+            configured_ok: true,
+            persisted_kind_matches: true,
+            human_and_json_ok: true,
+            stock_transform_applied: true,
         },
-        verify_r2_stock_wcs,
-        [
-            |c| {
-                c.stock_modes.pop();
-            },
-            |c| {
-                if let Some(w) = &mut c.wcs_carryover {
-                    w.fixture_pin_origin_verified = false;
-                }
-            },
-        ]
+        |r| verify_r2_single_stock_mode(r, CliStockMode::RelativeBox),
+        [configured_ok = false, persisted_kind_matches = false, mode = "fixed-box".into()]
+    );
+    let carry = CliR2CarryoverOutcome {
+        link_succeeded: true,
+        carryover_linked_to_setup0: true,
+        clear_succeeded: true,
+        carryover_cleared_in_project: true,
+    };
+    assert!(
+        verify_r2_setup_config_action(
+            &CliCommandCoverageOutcome::CarryoverLinkClear(carry.clone()),
+            CliSetupConfigAction::LinkCarryover
+        )
+        .is_ok()
+    );
+    assert!(
+        verify_r2_setup_config_action(
+            &CliCommandCoverageOutcome::CarryoverLinkClear(CliR2CarryoverOutcome {
+                carryover_linked_to_setup0: false,
+                ..carry
+            }),
+            CliSetupConfigAction::LinkCarryover
+        )
+        .is_err()
     );
 }
 
 #[test]
 fn negative_r2_rotary_pose_transform_rejects_unrejected_non_rigid_setup_scale() {
-    let tr = |s: &str, nr: bool| CliR2TransformScopeRecord {
-        scope: s.into(),
-        applied_ok: true,
-        persisted_matches: true,
-        human_or_json_ok: true,
-        non_rigid_setup_rejected: nr,
-    };
     assert_rejects_mutations!(
-        CliR2RotaryPoseTransformCapture {
-            rotary_bodies: Some(CliR2RotaryBodiesPart {
-                rotary_modes_verified: 4,
-                rotary_axes_and_unwinds_ok: true,
-                set_post_human_and_json_ok: true,
-                target_bodies_set_and_cleared_ok: true,
-                rotary_invalid_inputs_rejected: 5,
-                ..Default::default()
-            }),
-            transforms: vec![
-                tr("project-model", false),
-                tr("setup-pose", true),
-                tr("part-placement", false),
-            ],
+        fields: CliR2TransformScopeRecord {
+            scope: "setup-pose".into(),
+            applied_ok: true,
+            persisted_matches: true,
+            human_or_json_ok: true,
+            non_rigid_setup_rejected: true,
         },
-        verify_r2_rotary_pose_transform,
-        [
-            |c| c.transforms[1].non_rigid_setup_rejected = false,
-            |c| c.rotary_bodies = None,
-        ]
+        |r| verify_r2_single_transform_scope(r, CliTransformScope::SetupPose),
+        [applied_ok = false, persisted_matches = false]
     );
+    let rot = CliR2RotaryBodiesPart {
+        rotary_indexed_enabled: true,
+        rotary_disabled: true,
+        set_post_human_and_json_ok: true,
+        target_bodies_restricted_to_0: true,
+        target_bodies_empty: true,
+        ..Default::default()
+    };
+    for action in [
+        CliSetupConfigAction::EnableIndexedRotary,
+        CliSetupConfigAction::DisableRotary,
+        CliSetupConfigAction::SetPostGrbl,
+        CliSetupConfigAction::RestrictTargetBodies,
+        CliSetupConfigAction::ClearTargetBodies,
+    ] {
+        assert!(
+            verify_r2_setup_config_action(
+                &CliCommandCoverageOutcome::RotaryPostBodies(rot.clone()),
+                action
+            )
+            .is_ok()
+        );
+        assert!(
+            verify_r2_setup_config_action(
+                &CliCommandCoverageOutcome::RotaryPostBodies(CliR2RotaryBodiesPart::default()),
+                action
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]
 fn negative_r2_operations_rejects_incomplete_strategy_or_selection_coverage() {
-    assert_rejects_mutations!(
-        CliR2OperationsCapture {
-            strategies: Some(CliR2OpStrategiesPart {
-                added_strategy_count: 19,
-                heights_and_passes_verified: true,
-                boundaries_and_tabs_verified: true,
-                rest_and_feed_opt_verified: true,
-                rotary_op_modes_verified: true,
-                json_patches_and_overrides_cleared: true,
-                invalid_op_inputs_rejected: 6,
-            }),
-            select_lifecycle: Some(CliR2OpSelectLifecyclePart {
-                cad_face_edge_hole_bound: true,
-                sketch_specs_bound: 5,
-                list_and_inspect_human_json_ok: true,
-                suppress_duplicate_reorder_remove_ok: true,
-                invalid_selection_inputs_rejected: 4,
-            }),
-        },
-        verify_r2_operations,
-        [
-            |c| {
-                if let Some(s) = &mut c.strategies {
-                    s.added_strategy_count = 10;
-                }
-            },
-            |c| {
-                if let Some(l) = &mut c.select_lifecycle {
-                    l.cad_face_edge_hole_bound = false;
-                }
-            },
-        ]
-    );
+    let base = CliR2OpLifecycleOutcome {
+        suppress_succeeded: true,
+        op_suppressed_in_project: true,
+        duplicate_succeeded: true,
+        dup_present_in_project: true,
+        reorder_succeeded: true,
+        op_first_in_project: true,
+        remove_succeeded: true,
+        duplicate_removed_in_project: true,
+    };
+    for action in [
+        CliOpLifecycleAction::Suppress,
+        CliOpLifecycleAction::Duplicate,
+        CliOpLifecycleAction::ReorderFirst,
+        CliOpLifecycleAction::Remove,
+    ] {
+        assert!(verify_r2_op_lifecycle_action(&base, action).is_ok());
+        assert!(
+            verify_r2_op_lifecycle_action(&CliR2OpLifecycleOutcome::default(), action).is_err()
+        );
+    }
 }
 
 #[test]
 fn negative_r2_workholding_wizards_rejects_missing_fixture_or_wizard() {
     assert_rejects_mutations!(
-        CliR2WorkholdingWizardsCapture {
-            parametric: Some(CliR2WorkholdingParametricPart {
-                fixture_kinds_added: ok_set(&[
-                    "vise",
-                    "clamp",
-                    "spoilboard",
-                    "vblock",
-                    "parallels",
-                    "block-123",
-                    "rotary",
-                ]),
-                list_human_and_json_ok: true,
-                remove_human_and_json_ok: true,
-                invalid_workholding_inputs_rejected: 6,
-            }),
-            plate_wizards: Some(CliR2WorkholdingPlateWizardsPart {
-                plate_presets_verified: 5,
-                pin_and_clamp_snapped_ok: true,
-                flip_jig_wizard_ok: true,
-                plate_flip_wizard_ok: true,
-                soft_jaws_setup_and_stl_ok: true,
-                human_and_json_ok: true,
-                invalid_plate_inputs_rejected: 5,
-            }),
+        fields: CliR2FixtureKindOutcome {
+            kind: "v-block".into(),
+            fixture_id: "fix_1".into(),
+            listed_in_setup: true,
+            remaining_fixture_count: 0,
+            removed_id: "fix_1".into(),
         },
-        verify_r2_workholding_wizards,
-        [
-            |c| {
-                if let Some(p) = &mut c.parametric {
-                    p.fixture_kinds_added.remove("vblock");
-                }
-            },
-            |c| {
-                if let Some(w) = &mut c.plate_wizards {
-                    w.soft_jaws_setup_and_stl_ok = false;
-                }
-            },
-        ]
+        |o| verify_r2_workholding_fixture_added(o, WorkholdingFixtureKind::VBlock),
+        [listed_in_setup = false, fixture_id = String::new()]
+    );
+    assert_rejects_mutations!(
+        fields: CliR2WizardOutcome {
+            wizard: "soft-jaw".into(),
+            pin_count: 0,
+            setup2_id: String::new(),
+            fixed_jaw_triangles: 120,
+            stl_files_exist: true,
+        },
+        |o| verify_r2_workholding_wizard(o, WorkholdingWizardKind::SoftJaw),
+        [fixed_jaw_triangles = 0, stl_files_exist = false]
     );
 }
 
 #[test]
 fn negative_r2_project_keepout_rejects_failed_swap_or_keepout() {
-    assert_rejects_mutations!(
-        CliR2ProjectKeepoutCapture {
-            project: Some(CliR2ProjectManagePart {
-                created_3d_and_pure_2d_ok: true,
-                info_human_and_json_ok: true,
-                set_properties_ok: true,
-                swap_machine_dry_run_and_apply_ok: true,
-                model_add_list_remove_ok: true,
-                canonical_save_ok: true,
-                invalid_project_inputs_rejected: 4,
-            }),
-            keepout: Some(CliR2KeepoutManagePart {
-                added_box_and_geom_keepouts: true,
-                edited_and_cleared_ok: true,
-                linked_unlinked_applied_ok: true,
-                list_and_remove_human_json_ok: true,
-                invalid_keepout_inputs_rejected: 4,
-            }),
-        },
-        verify_r2_project_keepout,
-        [
-            |c| {
-                if let Some(p) = &mut c.project {
-                    p.canonical_save_ok = false;
-                }
-            },
-            |c| {
-                if let Some(k) = &mut c.keepout {
-                    k.linked_unlinked_applied_ok = false;
-                }
-            },
-        ]
-    );
+    let proj = CliCommandCoverageOutcome::ProjectLifecycle(CliR2ProjectLifecycleOutcome {
+        pure_2d: true,
+        material_id: "aluminum-6061-t6".into(),
+        schema_version: 1,
+    });
+    let swap = CliCommandCoverageOutcome::MachineSwap(CliR2MachineSwapOutcome {
+        dry_run_human_non_empty: true,
+        target_machine_id: "generic".into(),
+    });
+    let ko = CliCommandCoverageOutcome::KeepoutLifecycle(CliR2KeepoutLifecycleOutcome {
+        created_keepout_id: "ko_box_1".into(),
+        keepout_present: true,
+        radial_clearance_mm: 2.0,
+        applied_setup_id: "s0".into(),
+        removed_keepout_id: "ko_box_1".into(),
+        keepout_absent: true,
+    });
+    for (act, ok_out) in [
+        (CliProjectKeepoutAction::NewPure2d, &proj),
+        (CliProjectKeepoutAction::SetMaterialAl6061, &proj),
+        (CliProjectKeepoutAction::CanonicalSave, &proj),
+        (CliProjectKeepoutAction::MachineSwapDryRun, &swap),
+        (CliProjectKeepoutAction::MachineSwapApply, &swap),
+        (CliProjectKeepoutAction::KeepoutAddBox, &ko),
+        (CliProjectKeepoutAction::KeepoutApplySetup, &ko),
+        (CliProjectKeepoutAction::KeepoutRemoveBox, &ko),
+    ] {
+        assert!(verify_r2_project_keepout_action(ok_out, act).is_ok());
+        assert!(verify_r2_project_keepout_action(&CliCommandCoverageOutcome::Seeded, act).is_err());
+    }
 }
 
 #[test]
 fn negative_r2_profiles_rejects_missing_domain_or_builtin_mutation() {
-    let rec = |d: &str| CliR2ProfileDomainRecord {
-        domain: d.into(),
-        list_and_inspect_human_json_ok: true,
-        cloned_ok: true,
-        edited_all_fields_ok: true,
-        exported_and_imported_ok: true,
-        deleted_ok: true,
-        builtin_edit_and_delete_rejected: true,
-        invalid_flag_inputs_rejected: 3,
+    let base = CliR2ProfileRoundTripOutcome {
+        domain: "post-processor".into(),
+        clone_action: "clone".into(),
+        edit_action: "edit".into(),
+        export_action: "export".into(),
+        delete_action: "delete".into(),
+        import_action: "import".into(),
+        profile_listed: true,
+        profile_absent: true,
+        exported_file_exists: true,
     };
-    assert_rejects_mutations!(
-        CliR2ProfilesCapture {
-            records: vec![rec("post-processor"), rec("machine-definition")],
-        },
-        verify_r2_profiles,
-        [
-            |c| c.records[0].builtin_edit_and_delete_rejected = false,
-            |c| {
-                c.records.pop();
-            },
-        ]
-    );
+    for action in [
+        CliCustomProfileAction::Clone,
+        CliCustomProfileAction::Edit,
+        CliCustomProfileAction::Export,
+        CliCustomProfileAction::Delete,
+        CliCustomProfileAction::Import,
+    ] {
+        assert!(
+            verify_r2_custom_profile_action(&base, CliProfileDomain::PostProcessor, action).is_ok()
+        );
+        assert!(
+            verify_r2_custom_profile_action(
+                &CliR2ProfileRoundTripOutcome::default(),
+                CliProfileDomain::PostProcessor,
+                action
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]
 fn negative_r2_pipeline_verify_rejects_missing_cl_or_advisor_fix() {
-    assert_rejects_mutations!(
-        CliR2PipelineVerifyCapture {
-            gen_inspect: Some(CliR2PipelineGenInspectPart {
-                filtered_generate_passed: true,
-                emitted_cl_bundle_valid: true,
-                suppressed_op_reported: true,
-                generate_filter_errors_rejected: 3,
-                inspect_step_mesh_vector_ok: true,
-                measure_faces_and_units_ok: true,
-            }),
-            advisor_reach_verify: Some(CliR2PipelineAdvisorReachVerifyPart {
-                advisor_check_strict_failed_on_aggressive: true,
-                advisor_fix_applied_count: 1,
-                advisor_fix_human_and_json_ok: true,
-                reach_tool_op_default_ok: true,
-                reach_human_and_json_ok: true,
-                verify_gcode_box_bounds_cyl_ok: true,
-                verify_gcode_tool_specs_and_lib_ok: true,
-                verify_gcode_human_warnings_and_errors_ok: true,
-                invalid_pipeline_inputs_rejected: 6,
-            }),
-        },
-        verify_r2_pipeline_verify,
-        [
-            |c| {
-                if let Some(g) = &mut c.gen_inspect {
-                    g.emitted_cl_bundle_valid = false;
-                }
-            },
-            |c| {
-                if let Some(a) = &mut c.advisor_reach_verify {
-                    a.advisor_fix_applied_count = 0;
-                }
-            },
-        ]
-    );
+    let adv = CliCommandCoverageOutcome::AdvisorFix(CliR2AdvisorFixOutcome {
+        strict_check_failed: true,
+        strict_human_non_empty: true,
+        applied_fix_count: 1,
+    });
+    let crash = CliCommandCoverageOutcome::VerifyGcodeCrash(CliR2VerifyGcodeCrashOutcome {
+        exited_nonzero: true,
+        human_output_non_empty: true,
+    });
+    let val = CliCommandCoverageOutcome::ValidateRejections(CliR2RejectBatchOutcome {
+        rejected_count: 1,
+        expected_count: 1,
+        all_messages_non_empty: true,
+    });
+    let bnd = CliCommandCoverageOutcome::BundleRoundTrip(CliR2BundleRoundTripOutcome {
+        pack_banner_present: true,
+        unpack_banner_present: true,
+        unpacked_setup_count: 1,
+        expected_setup_count: 1,
+    });
+    for (act, ok_out) in [
+        (CliPipelineCommandAction::AdvisorStrictCheck, &adv),
+        (CliPipelineCommandAction::AdvisorAutoFix, &adv),
+        (CliPipelineCommandAction::VerifyGcodeStrictCrash, &crash),
+        (CliPipelineCommandAction::ValidateMissingTool, &val),
+        (CliPipelineCommandAction::ValidateStrictPhysics, &val),
+        (CliPipelineCommandAction::BundlePack, &bnd),
+        (CliPipelineCommandAction::BundleUnpack, &bnd),
+    ] {
+        assert!(verify_r2_pipeline_command_action(ok_out, act).is_ok());
+        assert!(
+            verify_r2_pipeline_command_action(&CliCommandCoverageOutcome::Seeded, act).is_err()
+        );
+    }
 }
 
 #[test]
 fn negative_r2_validate_sim_bundle_rejects_missing_ray_probe_or_bundle_roundtrip() {
+    let sim = CliR2SimulateMetrologyOutcome {
+        tridexel_ray_hits: 3,
+        heightmap_ray_hits: 2,
+        smooth_preview_present: true,
+        surface_finish_present: true,
+        stock_stl_exists: true,
+    };
     assert_rejects_mutations!(
-        CliR2ValidateSimBundleCapture {
-            validate_physics: Some(CliR2ValidatePhysicsPart {
-                human_generate_physics_ok: true,
-                json_physics_ok: true,
-                strict_physics_rejected_aggressive: true,
-                invalid_project_validation_failed: true,
-            }),
-            sim_build_reload_bundle: Some(CliR2SimBuildReloadBundlePart {
-                tridexel_oblique_probe_and_human_metrics_ok: true,
-                heightmap_oblique_probe_and_json_ok: true,
-                initial_stock_from_part_ok: true,
-                all_setups_carryover_human_ok: true,
-                filtered_and_carryover_builds_ok: true,
-                reload_step_inplace_human_and_json_ok: true,
-                bundle_pack_and_unpack_ok: true,
-                invalid_sim_and_build_inputs_rejected: 7,
-            }),
-        },
-        verify_r2_validate_sim_bundle,
-        [
-            |c| {
-                if let Some(v) = &mut c.validate_physics {
-                    v.strict_physics_rejected_aggressive = false;
-                }
-            },
-            |c| {
-                if let Some(s) = &mut c.sim_build_reload_bundle {
-                    s.bundle_pack_and_unpack_ok = false;
-                }
-            },
-        ]
+        fields: sim.clone(),
+        |o| verify_r2_sim_engine_probes(o, CliSimEngineKind::TriDexel),
+        [tridexel_ray_hits = 0]
+    );
+    assert_rejects_mutations!(
+        fields: sim,
+        |o| verify_r2_sim_engine_probes(o, CliSimEngineKind::Heightmap),
+        [heightmap_ray_hits = 0]
     );
 }

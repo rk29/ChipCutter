@@ -38,21 +38,26 @@ pub fn register(reg: &mut StepRegistry) {
         "simulation resolution is configured to {tier:SimResolutionTier}",
         given_sim_resolution_configured,
     );
-    reg.given(
-        "stock simulation targets all setups",
-        given_sim_targets_all_setups,
-    );
+    reg.given("stock simulation targets all setups", |world| {
+        world.cursor.sim_config.all_setups = true;
+        Ok(())
+    });
     reg.given(
         "stock simulation starts from the machined part solid",
-        given_sim_starts_from_machined_part,
+        |world| {
+            world.cursor.sim_config.initial_stock_from_part = true;
+            Ok(())
+        },
     );
     reg.given(
         "a CPU stock simulation baseline has been recorded for the setup",
-        given_cpu_sim_baseline_recorded,
+        |world| execute_stock_simulation(world, Some(SimComputeBackendChoice::Cpu), true),
     );
 
     // Canonical single-pass stock simulation `When` step
-    reg.when("I run stock simulation", when_run_stock_simulation);
+    reg.when("I run stock simulation", |world| {
+        execute_stock_simulation(world, None, false)
+    });
     reg.when(
         "I configure a cutter pass encroaching into the setup fixture",
         when_configure_encroaching_fixture_pass,
@@ -119,24 +124,6 @@ fn given_sim_resolution_configured(
     world.cursor.sim_config.resolution = Some(tier.to_sim_resolution());
     world.cursor.sim_config.resolution_tier = Some(tier);
     Ok(())
-}
-
-fn given_sim_targets_all_setups(world: &mut BddWorld) -> Result<(), StepError> {
-    world.cursor.sim_config.all_setups = true;
-    Ok(())
-}
-
-fn given_sim_starts_from_machined_part(world: &mut BddWorld) -> Result<(), StepError> {
-    world.cursor.sim_config.initial_stock_from_part = true;
-    Ok(())
-}
-
-fn given_cpu_sim_baseline_recorded(world: &mut BddWorld) -> Result<(), StepError> {
-    execute_stock_simulation(world, Some(SimComputeBackendChoice::Cpu), true)
-}
-
-fn when_run_stock_simulation(world: &mut BddWorld) -> Result<(), StepError> {
-    execute_stock_simulation(world, None, false)
 }
 
 /// Runs a single stock simulation pass honoring `world.cursor.sim_config` (explicit user

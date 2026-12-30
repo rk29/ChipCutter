@@ -116,15 +116,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the mathematical formula functions evaluate to exact lengths",
-        then_math_formula_functions_exact,
+        |world| verify_formula_eval_records(&world.gui_state.formula_p45.function_records, 6, 1e-4),
     );
     reg.then(
         "the bare imperial expressions evaluate to exact millimeter lengths",
-        then_bare_imperial_expressions_exact,
+        |world| verify_formula_eval_records(&world.gui_state.formula_p45.imperial_records, 4, 1e-4),
     );
     reg.then(
         "each invalid math formula reports its specific diagnostic without corrupting the stored value",
-        then_invalid_math_diagnostics_reported_safely,
+        |world| verify_invalid_math_diagnostics(&world.gui_state.formula_p45.diagnostic_records, 5),
     );
     reg.when(
         "I format generated machining speed, feed, and area readouts in imperial display units",
@@ -132,7 +132,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the imperial display formatters produce exact inch-per-minute, surface-feet-per-minute, inch-per-tooth, and square-inch readouts",
-        then_imperial_display_formatters_exact,
+        then_slot!(gui_state.formula_p45.imperial_readout => verify_imperial_display_readouts),
     );
 }
 
@@ -635,20 +635,3 @@ pub fn verify_imperial_display_readouts(obs: &ImperialReadoutObservation) -> Res
 }
 
 // ── Then step bindings ───────────────────────────────────────────────────────────────────────────
-
-fn then_math_formula_functions_exact(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_formula_eval_records(&world.gui_state.formula_p45.function_records, 6, 1e-4)
-}
-
-fn then_bare_imperial_expressions_exact(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_formula_eval_records(&world.gui_state.formula_p45.imperial_records, 4, 1e-4)
-}
-
-fn then_invalid_math_diagnostics_reported_safely(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_invalid_math_diagnostics(&world.gui_state.formula_p45.diagnostic_records, 5)
-}
-
-fn then_imperial_display_formatters_exact(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.gui_state.formula_p45.imperial_readout.as_ref());
-    verify_imperial_display_readouts(obs)
-}

@@ -26,7 +26,14 @@ pub struct McpBridgeWorkflowCapture {
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "the workspace contains an imported 3D model, a setup, and a cutting operation",
-        given_workspace_contains_model_setup_and_op,
+        |world| {
+            world.driver.require_gui("live desktop MCP bridge")?;
+            let ctx = require_state!(world.gui_state.app_ctx.clone());
+            let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
+            crate::workflows::mcp_bridge::gui_mcp_seed_model_setup_and_op(app, &ctx)?;
+            world.mark_driver_exercised();
+            Ok(())
+        },
     );
     reg.given(
         "the connected automation agent has added a setup operation, fixture, and keep-out region on the live workspace",
@@ -39,7 +46,21 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "the connected automation agent queries live workspace state and project details",
-        when_agent_queries_live_workspace_state_and_project,
+        |world| {
+            world.driver.require_gui("live desktop MCP bridge")?;
+            let (sid, auth_token) = active_bridge_session(world)?;
+            let ctx = require_state!(world.gui_state.app_ctx.clone());
+            let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
+            let cap = crate::workflows::mcp_bridge::gui_mcp_query_live_state_and_project(
+                app,
+                &ctx,
+                &sid,
+                auth_token.as_deref(),
+            )?;
+            world.mark_driver_exercised();
+            world.gui_state.mcp_bridge.inspection = Some(cap);
+            Ok(())
+        },
     );
     reg.when(
         "the connected automation agent adds a setup operation, fixture, and keep-out region on the live workspace",
@@ -51,16 +72,46 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "the connected automation agent invokes live workspace redo",
-        when_agent_invokes_redo,
+        |world| {
+            world.driver.require_gui("live desktop MCP bridge")?;
+            let (sid, auth_token) = active_bridge_session(world)?;
+            let ctx = require_state!(world.gui_state.app_ctx.clone());
+            let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
+            let mut cap = require_state!(world.gui_state.mcp_bridge.author_undo.clone());
+            crate::workflows::mcp_bridge::gui_mcp_invoke_redo(
+                app,
+                &ctx,
+                &sid,
+                auth_token.as_deref(),
+                &mut cap,
+            )?;
+            world.mark_driver_exercised();
+            world.gui_state.mcp_bridge.author_undo = Some(cap);
+            Ok(())
+        },
     );
     reg.when(
         "the connected automation agent runs live toolpath generation and stock simulation",
-        when_agent_runs_live_generate_and_simulate,
+        |world| {
+            world.driver.require_gui("live desktop MCP bridge")?;
+            let (sid, auth_token) = active_bridge_session(world)?;
+            let ctx = require_state!(world.gui_state.app_ctx.clone());
+            let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
+            let cap = crate::workflows::mcp_bridge::gui_mcp_run_live_generate_and_simulate(
+                app,
+                &ctx,
+                &sid,
+                auth_token.as_deref(),
+            )?;
+            world.mark_driver_exercised();
+            world.gui_state.mcp_bridge.async_pipeline = Some(cap);
+            Ok(())
+        },
     );
 
     reg.then(
         "the live automation query returns the open project setup, operation, and active viewport focus",
-        then_live_query_returns_setup_op_and_focus,
+        then_slot!(gui_state.mcp_bridge.inspection => verify_live_mcp_inspection_query),
     );
     reg.then(
         "the desktop workspace remains responsive with stable layout",
@@ -68,23 +119,23 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the live desktop workspace increments operation, fixture, and keep-out counts by 1",
-        then_live_workspace_increments_item_counts,
+        then_slot!(gui_state.mcp_bridge.author_undo => verify_live_mcp_authoring_counts),
     );
     reg.then(
         "live workspace setup counts match the baseline before authoring",
-        then_live_workspace_undo_restores_baseline_counts,
+        then_slot!(gui_state.mcp_bridge.author_undo => verify_live_mcp_undo_restores_baseline),
     );
     reg.then(
         "live workspace setup counts include the re-applied operation, fixture, and keep-out region",
-        then_live_workspace_redo_reapplies_counts,
+        then_slot!(gui_state.mcp_bridge.author_undo => verify_live_mcp_redo_reapplies_items),
     );
     reg.then(
         "the background toolpath generation produces cutting segments",
-        then_background_generate_produces_segments,
+        then_slot!(gui_state.mcp_bridge.async_pipeline => verify_live_mcp_generate_segments),
     );
     reg.then(
         "stock simulation reports positive removed volume and cycle time",
-        then_background_simulate_reports_positive_metrics,
+        then_slot!(gui_state.mcp_bridge.async_pipeline => verify_live_mcp_simulate_metrics),
     );
 }
 
@@ -94,33 +145,6 @@ fn active_bridge_session(world: &BddWorld) -> Result<(String, Option<String>), S
     let sid = require_state!(world.gui_state.mcp_agent_status.active_session_id.clone());
     let token = world.gui_state.mcp_agent_status.auth_token.clone();
     Ok((sid, token))
-}
-
-fn given_workspace_contains_model_setup_and_op(world: &mut BddWorld) -> Result<(), StepError> {
-    world.driver.require_gui("live desktop MCP bridge")?;
-    let ctx = require_state!(world.gui_state.app_ctx.clone());
-    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
-    crate::workflows::mcp_bridge::gui_mcp_seed_model_setup_and_op(app, &ctx)?;
-    world.mark_driver_exercised();
-    Ok(())
-}
-
-fn when_agent_queries_live_workspace_state_and_project(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    world.driver.require_gui("live desktop MCP bridge")?;
-    let (sid, auth_token) = active_bridge_session(world)?;
-    let ctx = require_state!(world.gui_state.app_ctx.clone());
-    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
-    let cap = crate::workflows::mcp_bridge::gui_mcp_query_live_state_and_project(
-        app,
-        &ctx,
-        &sid,
-        auth_token.as_deref(),
-    )?;
-    world.mark_driver_exercised();
-    world.gui_state.mcp_bridge.inspection = Some(cap);
-    Ok(())
 }
 
 fn when_agent_adds_op_fixture_keepout(world: &mut BddWorld) -> Result<(), StepError> {
@@ -157,268 +181,131 @@ fn when_agent_invokes_undo(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn when_agent_invokes_redo(world: &mut BddWorld) -> Result<(), StepError> {
-    world.driver.require_gui("live desktop MCP bridge")?;
-    let (sid, auth_token) = active_bridge_session(world)?;
-    let ctx = require_state!(world.gui_state.app_ctx.clone());
-    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
-    let mut cap = require_state!(world.gui_state.mcp_bridge.author_undo.clone());
-    crate::workflows::mcp_bridge::gui_mcp_invoke_redo(
-        app,
-        &ctx,
-        &sid,
-        auth_token.as_deref(),
-        &mut cap,
-    )?;
-    world.mark_driver_exercised();
-    world.gui_state.mcp_bridge.author_undo = Some(cap);
-    Ok(())
-}
-
-fn when_agent_runs_live_generate_and_simulate(world: &mut BddWorld) -> Result<(), StepError> {
-    world.driver.require_gui("live desktop MCP bridge")?;
-    let (sid, auth_token) = active_bridge_session(world)?;
-    let ctx = require_state!(world.gui_state.app_ctx.clone());
-    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
-    let cap = crate::workflows::mcp_bridge::gui_mcp_run_live_generate_and_simulate(
-        app,
-        &ctx,
-        &sid,
-        auth_token.as_deref(),
-    )?;
-    world.mark_driver_exercised();
-    world.gui_state.mcp_bridge.async_pipeline = Some(cap);
-    Ok(())
-}
-
 // ── Pure Verifiers (public for negative unit testing) ─────────────────────────────────────
 
-/// Verifies Lever A live query completeness and matching setup/operation/focus state.
-pub fn verify_live_mcp_inspection_query(cap: &GuiMcpInspectionCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.tools_count != 0 && cap.has_gui_tools,
-        "live GUI MCP server must expose full core + GUI tools (tools_count={}, has_gui_tools={})",
+define_multi_verifiers! {
+    pub fn verify_live_mcp_inspection_query(cap: &GuiMcpInspectionCapture) {
+        cap.tools_count != 0 && cap.has_gui_tools => "live GUI MCP server must expose full core + GUI tools (tools_count={}, has_gui_tools={})",
         cap.tools_count,
-        cap.has_gui_tools
-    );
-    ensure_step!(
-        cap.has_gui_state_resource,
-        "resources/list missing chipcutter://gui/state"
-    );
-    ensure_step!(
+        cap.has_gui_tools;
+        cap.has_gui_state_resource => "resources/list missing chipcutter://gui/state";
         cap.gui_state_resource_project_name == cap.expected_project_name
-            && cap.summary_resource_project_name == cap.expected_project_name,
-        "live MCP resource project name mismatch: expected '{}', gui/state='{}', summary='{}'",
+            && cap.summary_resource_project_name == cap.expected_project_name => "live MCP resource project name mismatch: expected '{}', gui/state='{}', summary='{}'",
         cap.expected_project_name,
         cap.gui_state_resource_project_name,
-        cap.summary_resource_project_name
-    );
-    ensure_step!(
-        cap.session_state_setup_id.as_deref() == Some(cap.expected_setup_id.as_str()),
-        "gui_get_session_state active_setup_id mismatch: expected '{}', got {:?}",
+        cap.summary_resource_project_name;
+        cap.session_state_setup_id.as_deref() == Some(cap.expected_setup_id.as_str()) => "gui_get_session_state active_setup_id mismatch: expected '{}', got {:?}",
         cap.expected_setup_id,
-        cap.session_state_setup_id
-    );
-    ensure_step!(
-        cap.project_info_has_setup_and_op,
-        "project_info/setup_inspect/op_inspect did not report setup '{}' and op '{}'",
+        cap.session_state_setup_id;
+        cap.project_info_has_setup_and_op => "project_info/setup_inspect/op_inspect did not report setup '{}' and op '{}'",
         cap.expected_setup_id,
-        cap.expected_op_id
-    );
-    ensure_step!(
+        cap.expected_op_id;
         cap.camera_set_ok
             && cap.visibility_set_ok
             && cap.focus_item_ok
             && cap.focused_op_matches
             && cap.select_model_ok
             && cap.focus_setup_part_ok
-            && cap.capture_viewport_png_ok,
-        "live GUI MCP view/focus/capture tool check failed: camera={} vis={} focus={} focused_op={} select_model={} focus_part={} capture_png={}",
+            && cap.capture_viewport_png_ok => "live GUI MCP view/focus/capture tool check failed: camera={} vis={} focus={} focused_op={} select_model={} focus_part={} capture_png={}",
         cap.camera_set_ok,
         cap.visibility_set_ok,
         cap.focus_item_ok,
         cap.focused_op_matches,
         cap.select_model_ok,
         cap.focus_setup_part_ok,
-        cap.capture_viewport_png_ok
-    );
-    ensure_step!(
-        cap.telemetry_total_calls != 0 && cap.telemetry_recent_count != 0,
-        "expected live MCP telemetry to record recent calls, got total={} recent={}",
+        cap.capture_viewport_png_ok;
+        cap.telemetry_total_calls != 0 && cap.telemetry_recent_count != 0 => "expected live MCP telemetry to record recent calls, got total={} recent={}",
         cap.telemetry_total_calls,
-        cap.telemetry_recent_count
-    );
-    Ok(())
-}
-
-/// Verifies 10-frame headless desktop workspace layout stability (`<= 1.0 px` drift) and zero
-/// forbidden exotic Unicode glyphs.
-pub fn verify_workspace_layout_stability_and_ascii(
-    frame_count: usize,
-    max_height_drift_px: f32,
-    exotic_glyph_violations: &[String],
-) -> Result<(), StepError> {
-    ensure_step!(
-        frame_count >= 10,
-        "expected >= 10 settled workspace frames for layout stability audit, got {frame_count}"
-    );
-    ensure_step!(
-        max_height_drift_px.is_finite() && max_height_drift_px <= MAX_LAYOUT_DRIFT_PX,
-        "desktop workspace layout drifted {max_height_drift_px:.2} px (max allowed {MAX_LAYOUT_DRIFT_PX:.2} px)"
-    );
-    ensure_step!(
-        exotic_glyph_violations.is_empty(),
-        "desktop workspace rendered forbidden exotic Unicode glyph(s): {}",
-        exotic_glyph_violations.join("; ")
-    );
-    Ok(())
-}
-
-/// Verifies live MCP authoring incremented operation, fixture, and keep-out counts by 1.
-pub fn verify_live_mcp_authoring_counts(cap: &GuiMcpAuthorUndoCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.all_add_calls_ok,
-        "one or more live MCP authoring calls (op_add / workholding_add / keepout_manage) failed"
-    );
-    ensure_step!(
+        cap.telemetry_recent_count;
+    }
+    pub fn verify_workspace_layout_stability_and_ascii(frame_count: usize, max_height_drift_px: f32, exotic_glyph_violations: &[String]) {
+        frame_count >= 10 => "expected >= 10 settled workspace frames for layout stability audit, got {frame_count}";
+        max_height_drift_px.is_finite() && max_height_drift_px <= MAX_LAYOUT_DRIFT_PX => "desktop workspace layout drifted {max_height_drift_px:.2} px (max allowed {MAX_LAYOUT_DRIFT_PX:.2} px)";
+        exotic_glyph_violations.is_empty() => "desktop workspace rendered forbidden exotic Unicode glyph(s): {}",
+        exotic_glyph_violations.join("; ");
+    }
+    pub fn verify_live_mcp_authoring_counts(cap: &GuiMcpAuthorUndoCapture) {
+        cap.all_add_calls_ok => "one or more live MCP authoring calls (op_add / workholding_add / keepout_manage) failed";
         cap.ops_after_add == cap.ops_before + 1
             && cap.fixtures_after_add == cap.fixtures_before + 1
-            && cap.keepouts_after_add == cap.keepouts_before + 1,
-        "live workspace did not reflect added items: ops {}->{}, fixtures {}->{}, keepouts {}->{}",
+            && cap.keepouts_after_add == cap.keepouts_before + 1 => "live workspace did not reflect added items: ops {}->{}, fixtures {}->{}, keepouts {}->{}",
         cap.ops_before,
         cap.ops_after_add,
         cap.fixtures_before,
         cap.fixtures_after_add,
         cap.keepouts_before,
-        cap.keepouts_after_add
-    );
-    ensure_step!(
-        cap.undo_len_after_add >= 3,
-        "expected >= 3 atomic Undo snapshots after 3 live MCP edits, got {}",
-        cap.undo_len_after_add
-    );
-    Ok(())
-}
-
-/// Verifies live MCP Undo restores baseline item counts (current state).
-pub fn verify_live_mcp_undo_restores_baseline(
-    cap: &GuiMcpAuthorUndoCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.undo_calls_applied == 3,
-        "expected 3 undo calls applied, got {}",
-        cap.undo_calls_applied
-    );
-    ensure_step!(
+        cap.keepouts_after_add;
+        cap.undo_len_after_add >= 3 => "expected >= 3 atomic Undo snapshots after 3 live MCP edits, got {}",
+        cap.undo_len_after_add;
+    }
+    pub fn verify_live_mcp_undo_restores_baseline(cap: &GuiMcpAuthorUndoCapture) {
+        cap.undo_calls_applied == 3 => "expected 3 undo calls applied, got {}",
+        cap.undo_calls_applied;
         cap.ops_after_undo == cap.ops_before
             && cap.fixtures_after_undo == cap.fixtures_before
-            && cap.keepouts_after_undo == cap.keepouts_before,
-        "Undo did not restore pre-edit counts: ops {} vs {}, fixtures {} vs {}, keepouts {} vs {}",
+            && cap.keepouts_after_undo == cap.keepouts_before => "Undo did not restore pre-edit counts: ops {} vs {}, fixtures {} vs {}, keepouts {} vs {}",
         cap.ops_after_undo,
         cap.ops_before,
         cap.fixtures_after_undo,
         cap.fixtures_before,
         cap.keepouts_after_undo,
-        cap.keepouts_before
-    );
-    Ok(())
-}
-
-/// Verifies live MCP Redo re-applies the authored item counts (current state).
-pub fn verify_live_mcp_redo_reapplies_items(
-    cap: &GuiMcpAuthorUndoCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.redo_calls_applied == 3,
-        "expected 3 redo calls applied, got {}",
-        cap.redo_calls_applied
-    );
-    ensure_step!(
+        cap.keepouts_before;
+    }
+    pub fn verify_live_mcp_redo_reapplies_items(cap: &GuiMcpAuthorUndoCapture) {
+        cap.redo_calls_applied == 3 => "expected 3 redo calls applied, got {}",
+        cap.redo_calls_applied;
         cap.ops_after_redo == cap.ops_after_add
             && cap.fixtures_after_redo == cap.fixtures_after_add
-            && cap.keepouts_after_redo == cap.keepouts_after_add,
-        "Redo did not restore post-edit counts: ops {} vs {}, fixtures {} vs {}, keepouts {} vs {}",
+            && cap.keepouts_after_redo == cap.keepouts_after_add => "Redo did not restore post-edit counts: ops {} vs {}, fixtures {} vs {}, keepouts {} vs {}",
         cap.ops_after_redo,
         cap.ops_after_add,
         cap.fixtures_after_redo,
         cap.fixtures_after_add,
         cap.keepouts_after_redo,
-        cap.keepouts_after_add
-    );
-    Ok(())
+        cap.keepouts_after_add;
+    }
 }
 
-/// Verifies live MCP Undo restores baseline item counts and Redo re-applies the added items.
-#[cfg(test)]
-pub fn verify_live_mcp_undo_redo_counts(cap: &GuiMcpAuthorUndoCapture) -> Result<(), StepError> {
-    verify_live_mcp_undo_restores_baseline(cap)?;
-    verify_live_mcp_redo_reapplies_items(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_live_mcp_undo_redo_counts(cap: &GuiMcpAuthorUndoCapture) => [verify_live_mcp_undo_restores_baseline, verify_live_mcp_redo_reapplies_items];
+    #[cfg(test)]
+    pub fn verify_live_mcp_authoring_and_undo_redo(cap: &GuiMcpAuthorUndoCapture) => [verify_live_mcp_authoring_counts, verify_live_mcp_undo_redo_counts];
 }
 
-/// Verifies Lever A live authoring and atomic Undo/Redo restoration.
-#[cfg(test)]
-pub fn verify_live_mcp_authoring_and_undo_redo(
-    cap: &GuiMcpAuthorUndoCapture,
-) -> Result<(), StepError> {
-    verify_live_mcp_authoring_counts(cap)?;
-    verify_live_mcp_undo_redo_counts(cap)
-}
-
-/// Verifies live MCP background `generate` produced cutting segments.
-pub fn verify_live_mcp_generate_segments(
-    cap: &GuiMcpAsyncPipelineCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.generate_http_status == 200
+define_capture_verifiers! {
+    pub fn verify_live_mcp_generate_segments(cap: &GuiMcpAsyncPipelineCapture) => cap.generate_http_status == 200
             && !cap.generate_is_error
             && cap.generate_passed
             && cap.generated_op_count != 0
-            && cap.total_segment_count != 0,
-        "live MCP generate failed or returned empty toolpaths: http={} is_err={} passed={} ops={} segments={}",
+            && cap.total_segment_count != 0, "live MCP generate failed or returned empty toolpaths: http={} is_err={} passed={} ops={} segments={}",
         cap.generate_http_status,
         cap.generate_is_error,
         cap.generate_passed,
         cap.generated_op_count,
-        cap.total_segment_count
-    );
-    Ok(())
-}
-
-/// Verifies live MCP background `simulate` reported positive removed volume and cycle time.
-pub fn verify_live_mcp_simulate_metrics(cap: &GuiMcpAsyncPipelineCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.simulate_http_status == 200
+        cap.total_segment_count;
+    pub fn verify_live_mcp_simulate_metrics(cap: &GuiMcpAsyncPipelineCapture) => cap.simulate_http_status == 200
             && !cap.simulate_is_error
             && cap.simulate_passed
             && cap.sim_total_time_sec > 0.0
             && cap.sim_initial_volume_mm3 > 0.0
             && cap.sim_remaining_volume_mm3 < cap.sim_initial_volume_mm3
-            && cap.app_has_active_sim_result,
-        "live MCP simulate failed or reported invalid metrics: http={} is_err={} passed={} time={} init_vol={} rem_vol={} app_has_res={}",
+            && cap.app_has_active_sim_result, "live MCP simulate failed or reported invalid metrics: http={} is_err={} passed={} time={} init_vol={} rem_vol={} app_has_res={}",
         cap.simulate_http_status,
         cap.simulate_is_error,
         cap.simulate_passed,
         cap.sim_total_time_sec,
         cap.sim_initial_volume_mm3,
         cap.sim_remaining_volume_mm3,
-        cap.app_has_active_sim_result
-    );
-    Ok(())
+        cap.app_has_active_sim_result;
 }
 
-/// Verifies Lever A async background `generate` & `simulate` completions.
-#[cfg(test)]
-pub fn verify_live_mcp_async_pipeline(cap: &GuiMcpAsyncPipelineCapture) -> Result<(), StepError> {
-    verify_live_mcp_generate_segments(cap)?;
-    verify_live_mcp_simulate_metrics(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_live_mcp_async_pipeline(cap: &GuiMcpAsyncPipelineCapture) => [verify_live_mcp_generate_segments, verify_live_mcp_simulate_metrics];
 }
 
 // ── Then Steps ───────────────────────────────────────────────────────────────────────────────────
-
-fn then_live_query_returns_setup_op_and_focus(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.mcp_bridge.inspection.as_ref());
-    verify_live_mcp_inspection_query(cap)
-}
 
 fn then_desktop_workspace_remains_responsive_and_stable(
     world: &mut BddWorld,
@@ -429,33 +316,4 @@ fn then_desktop_workspace_remains_responsive_and_stable(
         cap.layout_max_height_drift_px,
         &cap.layout_exotic_glyph_violations,
     )
-}
-
-fn then_live_workspace_increments_item_counts(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.mcp_bridge.author_undo.as_ref());
-    verify_live_mcp_authoring_counts(cap)
-}
-
-fn then_live_workspace_undo_restores_baseline_counts(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.mcp_bridge.author_undo.as_ref());
-    verify_live_mcp_undo_restores_baseline(cap)
-}
-
-fn then_live_workspace_redo_reapplies_counts(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.mcp_bridge.author_undo.as_ref());
-    verify_live_mcp_redo_reapplies_items(cap)
-}
-
-fn then_background_generate_produces_segments(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.mcp_bridge.async_pipeline.as_ref());
-    verify_live_mcp_generate_segments(cap)
-}
-
-fn then_background_simulate_reports_positive_metrics(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.mcp_bridge.async_pipeline.as_ref());
-    verify_live_mcp_simulate_metrics(cap)
 }

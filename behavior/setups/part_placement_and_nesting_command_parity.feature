@@ -16,8 +16,8 @@ Feature: Part Placement, Model Pose, Pattern, and Sheet Nesting Command Parity A
     When I set the upstream part placement to X-mirrored with $shift_x mm X shift and $shift_y mm Y shift
     Then the upstream part placement has X mirroring enabled with $shift_x mm X shift and $shift_y mm Y shift
     And the mirrored part bounds reflect the mirrored placement
-    And every operation in the upstream setup is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the upstream-setup scope is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario: Updating the setup model pose applies the requested translation and flags active and carryover operations out of date
     Given a variable "pose_x" with an arbitrary value between 4.0 and 18.0
@@ -30,8 +30,8 @@ Feature: Part Placement, Model Pose, Pattern, and Sheet Nesting Command Parity A
     And baseline toolpaths have been generated for all setups
     When I update the upstream setup model pose translation by $pose_x mm in X and $pose_y mm in Y
     Then the upstream setup model pose translation equals $pose_x mm in X and $pose_y mm in Y
-    And every operation in the upstream setup is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the upstream-setup scope is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario: Arranging multiple parts in a grid applies the requested inter-part spacing across surfaces
     Given a variable "part_gap" with an arbitrary value between 6.0 and 14.0
@@ -75,7 +75,7 @@ Feature: Part Placement, Model Pose, Pattern, and Sheet Nesting Command Parity A
     And a 3-axis setup with rectangular-box stock
     When I submit an invalid <fault> part placement or nesting request
     Then the part placement request is rejected with a <fault> error
-    And the active setup part placements remain unchanged
+    And the part-placements state remains unchanged
 
     Examples:
       | fault                    |

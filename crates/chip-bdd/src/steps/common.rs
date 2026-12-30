@@ -214,18 +214,18 @@ macro_rules! then_slot {
     };
 }
 
-/// Declares concise pure read-only `fn(&Capture) -> Result<(), StepError>` verifier functions
-/// backed by `ensure_step!`.
+/// Declares concise pure read-only `fn(...) -> Result<(), StepError>` verifier functions
+/// backed by one or more `ensure_step!` checks.
 macro_rules! define_capture_verifiers {
     (
         $(
             $(#[$meta:meta])*
-            $vis:vis fn $name:ident($cap:ident: &$ty:ty) => $cond:expr, $fmt:literal $(, $arg:expr)* ;
+            $vis:vis fn $name:ident($($cap:ident: $ty:ty),+ $(,)?) => $cond:expr, $fmt:literal $(, $arg:expr)* ;
         )*
     ) => {
         $(
             $(#[$meta])*
-            $vis fn $name($cap: &$ty) -> ::std::result::Result<(), $crate::registry::StepError> {
+            $vis fn $name($($cap: $ty),+) -> ::std::result::Result<(), $crate::registry::StepError> {
                 ensure_step!($cond, $fmt $(, $arg)*);
                 Ok(())
             }
@@ -233,22 +233,65 @@ macro_rules! define_capture_verifiers {
     };
 }
 
-/// Declares composite `fn(&Capture) -> Result<(), StepError>` verifiers that sequence
-/// multiple existing single-responsibility verifiers.
-macro_rules! define_composite_verifiers {
+/// Declares concise multi-check pure read-only `fn(...) -> Result<(), StepError>` verifiers.
+macro_rules! define_multi_verifiers {
     (
         $(
             $(#[$meta:meta])*
-            $vis:vis fn $name:ident($cap:ident: &$ty:ty) => [$($sub:path),+ $(,)?];
+            $vis:vis fn $name:ident($($cap:ident: $ty:ty),+ $(,)?) {
+                $( $cond:expr => $fmt:literal $(, $arg:expr)* ; )+
+            }
         )*
     ) => {
         $(
             $(#[$meta])*
-            $vis fn $name($cap: &$ty) -> ::std::result::Result<(), $crate::registry::StepError> {
-                $( $sub($cap)?; )+
+            $vis fn $name($($cap: $ty),+) -> ::std::result::Result<(), $crate::registry::StepError> {
+                $( ensure_step!($cond, $fmt $(, $arg)*); )+
                 Ok(())
             }
         )*
+    };
+}
+
+/// Declares composite `fn(...) -> Result<(), StepError>` verifiers that sequence
+/// multiple existing single-responsibility verifiers.
+macro_rules! define_composite_verifiers {
+    () => {};
+    (
+        $(#[$meta:meta])*
+        $vis:vis fn $name:ident($cap:ident: $ty:ty $(,)?) => [$($sub:path),+ $(,)?];
+        $($rest:tt)*
+    ) => {
+        $(#[$meta])*
+        $vis fn $name($cap: $ty) -> ::std::result::Result<(), $crate::registry::StepError> {
+            $( $sub($cap)?; )+
+            Ok(())
+        }
+        define_composite_verifiers! { $($rest)* }
+    };
+    (
+        $(#[$meta:meta])*
+        $vis:vis fn $name:ident($cap1:ident: $ty1:ty, $cap2:ident: $ty2:ty $(,)?) => [$($sub:path),+ $(,)?];
+        $($rest:tt)*
+    ) => {
+        $(#[$meta])*
+        $vis fn $name($cap1: $ty1, $cap2: $ty2) -> ::std::result::Result<(), $crate::registry::StepError> {
+            $( $sub($cap1, $cap2)?; )+
+            Ok(())
+        }
+        define_composite_verifiers! { $($rest)* }
+    };
+    (
+        $(#[$meta:meta])*
+        $vis:vis fn $name:ident($cap1:ident: $ty1:ty, $cap2:ident: $ty2:ty, $cap3:ident: $ty3:ty $(,)?) => [$($sub:path),+ $(,)?];
+        $($rest:tt)*
+    ) => {
+        $(#[$meta])*
+        $vis fn $name($cap1: $ty1, $cap2: $ty2, $cap3: $ty3) -> ::std::result::Result<(), $crate::registry::StepError> {
+            $( $sub($cap1, $cap2, $cap3)?; )+
+            Ok(())
+        }
+        define_composite_verifiers! { $($rest)* }
     };
 }
 

@@ -107,7 +107,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the imported specialty tools preserve Flood and Disabled default coolant modes",
-        then_fusion_coolant_modes_preserved,
+        then_slot!(cam_2d.fusion_report, "cam_2d.fusion_report" => verify_fusion_coolant_modes),
     );
     reg.given(
         "a Fusion 360 library containing a zero-diameter invalid tool",
@@ -115,7 +115,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the Fusion 360 import skips the zero-diameter tool and emits a warning",
-        then_fusion_zero_diameter_skipped,
+        then_slot!(cam_2d.fusion_report, "cam_2d.fusion_report" => verify_fusion_zero_diameter_skipped),
     );
 }
 
@@ -395,13 +395,8 @@ pub fn verify_blind_slot_entry_bore_and_multipass(
     Ok(())
 }
 
-/// Verifies blind T-slot emits vertical plunge/retract moves at the entry bore center.
-pub fn verify_blind_slot_entry_bore(plunge_and_rapid_moves: usize) -> Result<(), StepError> {
-    ensure_step!(
-        plunge_and_rapid_moves != 0,
-        "blind T-slot produced 0 vertical plunge/retract moves"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_blind_slot_entry_bore(plunge_and_rapid_moves: usize) => plunge_and_rapid_moves != 0, "blind T-slot produced 0 vertical plunge/retract moves";
 }
 
 /// Verifies blind T-slot executes multiple axial Z levels and lateral Y passes down to expected bottom Z.
@@ -1369,11 +1364,6 @@ pub fn verify_fusion_coolant_modes(report: &FusionImportReport) -> Result<(), St
     Ok(())
 }
 
-fn then_fusion_coolant_modes_preserved(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = require_state!(world.cam_2d.fusion_report.as_ref(), "cam_2d.fusion_report");
-    verify_fusion_coolant_modes(rep)
-}
-
 fn given_fusion_zero_diameter_archive(world: &mut BddWorld) -> Result<(), StepError> {
     let json = r#"{
   "data": [
@@ -1391,24 +1381,12 @@ fn given_fusion_zero_diameter_archive(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-/// Verifies a zero-diameter Fusion 360 tool is skipped with an import warning.
-/// Exposed publicly for negative unit testing.
-pub fn verify_fusion_zero_diameter_skipped(report: &FusionImportReport) -> Result<(), StepError> {
-    ensure_step!(
-        report.imported_tool_count == 0,
-        "expected zero-diameter Fusion tool to be skipped (0 imported), got {}",
-        report.imported_tool_count
-    );
-    ensure_step!(
-        !report.warnings.is_empty(),
-        "expected import warning for skipped zero-diameter Fusion tool"
-    );
-    Ok(())
-}
-
-fn then_fusion_zero_diameter_skipped(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = require_state!(world.cam_2d.fusion_report.as_ref(), "cam_2d.fusion_report");
-    verify_fusion_zero_diameter_skipped(rep)
+define_multi_verifiers! {
+    pub fn verify_fusion_zero_diameter_skipped(report: &FusionImportReport) {
+        report.imported_tool_count == 0 => "expected zero-diameter Fusion tool to be skipped (0 imported), got {}",
+        report.imported_tool_count;
+        !report.warnings.is_empty() => "expected import warning for skipped zero-diameter Fusion tool";
+    }
 }
 
 /// Legacy combined specialty Fusion 360 verifier kept for `p45_r1_negative_tests.rs`.

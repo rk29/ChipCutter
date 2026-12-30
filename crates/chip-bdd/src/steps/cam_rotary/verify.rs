@@ -177,61 +177,28 @@ pub fn verify_indexed_rotary_retract_and_angle(
     Ok(())
 }
 
-/// Verifies machined-zone rotary surface accuracy metrics against tolerances.
-pub fn verify_rotary_zone_quality_metrics(
-    label: &str,
-    m: &RotaryZoneQualityMetrics,
-    max_rms_mm: f64,
-    max_abs_bias_mm: f64,
-    max_gouge_mm: f64,
-    min_in_tol_pct: f64,
-) -> Result<(), StepError> {
-    ensure_step!(
-        m.critical_count == 0,
-        "{label}: expected 0 critical simulation errors, got {} ({})",
+define_multi_verifiers! {
+    pub fn verify_rotary_zone_quality_metrics(label: &str, m: &RotaryZoneQualityMetrics, max_rms_mm: f64, max_abs_bias_mm: f64, max_gouge_mm: f64, min_in_tol_pct: f64) {
+        m.critical_count == 0 => "{label}: expected 0 critical simulation errors, got {} ({})",
         m.critical_count,
-        m.critical_summary
-    );
-    ensure_step!(
-        m.sample_count >= 10_000,
-        "{label}: insufficient machined-zone samples ({})",
-        m.sample_count
-    );
-    ensure_step!(
-        m.rms_mm <= max_rms_mm,
-        "{label}: RMS {:.4} mm exceeded {max_rms_mm:.4} mm",
-        m.rms_mm
-    );
-    ensure_step!(
-        m.signed_bias_mm.abs() < max_abs_bias_mm,
-        "{label}: |bias| {:.4} mm >= {max_abs_bias_mm:.4} mm",
-        m.signed_bias_mm.abs()
-    );
-    ensure_step!(
-        m.max_gouge_mm <= max_gouge_mm,
-        "{label}: max_gouge {:.4} mm exceeded {max_gouge_mm:.4} mm",
-        m.max_gouge_mm
-    );
-    ensure_step!(
-        m.in_tol_pct >= min_in_tol_pct,
-        "{label}: in-tolerance coverage {:.1}% fell below {min_in_tol_pct:.1}%",
-        m.in_tol_pct
-    );
-    Ok(())
+        m.critical_summary;
+        m.sample_count >= 10_000 => "{label}: insufficient machined-zone samples ({})",
+        m.sample_count;
+        m.rms_mm <= max_rms_mm => "{label}: RMS {:.4} mm exceeded {max_rms_mm:.4} mm",
+        m.rms_mm;
+        m.signed_bias_mm.abs() < max_abs_bias_mm => "{label}: |bias| {:.4} mm >= {max_abs_bias_mm:.4} mm",
+        m.signed_bias_mm.abs();
+        m.max_gouge_mm <= max_gouge_mm => "{label}: max_gouge {:.4} mm exceeded {max_gouge_mm:.4} mm",
+        m.max_gouge_mm;
+        m.in_tol_pct >= min_in_tol_pct => "{label}: in-tolerance coverage {:.1}% fell below {min_in_tol_pct:.1}%",
+        m.in_tol_pct;
+    }
 }
 
-/// Verifies monotonic in-tolerance surface coverage when tolerance is loosened.
-pub fn verify_monotonic_tolerance_coverage(
-    tight: &StockErrorReport,
-    loose: &StockErrorReport,
-) -> Result<(), StepError> {
-    ensure_step!(
-        loose.in_tolerance_surface_pct + 1e-6 >= tight.in_tolerance_surface_pct,
-        "loose tolerance coverage ({:.2}%) dropped below tight tolerance coverage ({:.2}%)",
+define_capture_verifiers! {
+    pub fn verify_monotonic_tolerance_coverage(tight: &StockErrorReport, loose: &StockErrorReport) => loose.in_tolerance_surface_pct + 1e-6 >= tight.in_tolerance_surface_pct, "loose tolerance coverage ({:.2}%) dropped below tight tolerance coverage ({:.2}%)",
         loose.in_tolerance_surface_pct,
-        tight.in_tolerance_surface_pct
-    );
-    Ok(())
+        tight.in_tolerance_surface_pct;
 }
 
 // ── Negative assertion unit tests (step-library self-testing) ──────────────────────────────────────────

@@ -67,19 +67,62 @@ pub fn register(reg: &mut StepRegistry) {
     // When stock caliper probes
     reg.when(
         "I probe the simulated stock surface at the pocket floor center",
-        when_probe_stock_surface_at_pocket_center,
+        |world| {
+            let depth = world
+                .cursor
+                .model_features
+                .as_ref()
+                .and_then(|f| f.pocket_depth_mm)
+                .unwrap_or(3.0);
+            run_stock_probe_and_store(
+                world,
+                world.active_setup_idx,
+                StockCaliperProbe::Point {
+                    point_wcs: [0.0, 0.0, -depth],
+                },
+            )
+        },
     );
     reg.when(
         "I cast a vertical caliper ray through the simulated T-slot overhang",
-        when_cast_vertical_ray_through_tslot,
+        |world| {
+            let [slot_width, throat_width, _base_h, _roof_bot_z, _lz] = require_state!(
+                world
+                    .cursor
+                    .model_features
+                    .as_ref()
+                    .and_then(|f| f.overhang_roof_spec)
+            );
+            let wing_y = 0.25 * (throat_width + slot_width);
+            run_stock_probe_and_store(
+                world,
+                world.active_setup_idx,
+                StockCaliperProbe::Ray {
+                    origin_wcs: [0.0, wing_y, 10.0],
+                    dir_wcs: [0.0, 0.0, -1.0],
+                },
+            )
+        },
     );
     reg.when(
         "I measure holding-tab bridges on the simulated stock",
-        when_measure_holding_tab_bridges,
+        |world| {
+            run_stock_probe_and_store(world, world.active_setup_idx, StockCaliperProbe::VerifyTabs)
+        },
     );
     reg.when(
         "I measure the simulated groove cross-section width",
-        when_measure_groove_cross_section,
+        |world| {
+            run_stock_probe_and_store(
+                world,
+                world.active_setup_idx,
+                StockCaliperProbe::GrooveSection {
+                    start_xy_wcs: [0.0, -14.0],
+                    end_xy_wcs: [0.0, 14.0],
+                    z_ref_wcs: 0.0,
+                },
+            )
+        },
     );
     reg.when(
         "I measure rotary axial zones on the simulated cylindrical stock",
@@ -121,7 +164,19 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that measured groove depth is between {low:VarNum} and {high:VarNum} mm",
-        then_measured_groove_depth_between,
+        |world, args| {
+            let low = args.var_num("low")?;
+            let high = args.var_num("high")?;
+            let depth = match world.measurement_queries.last_stock_caliper.as_ref() {
+                Some(StockCaliperReport::GrooveSection(g)) => g.groove_depth_mm,
+                other => {
+                    return Err(StepError::Assertion(format!(
+                        "expected GrooveSection stock caliper report, got {other:?}"
+                    )));
+                }
+            };
+            assert_quant_between(world, "caliper.groove.depth_mm", depth, low, high, "mm")
+        },
     );
     reg.then(
         "I expect that measured rotary stub minimum radius is > measured rotary machined maximum radius",
@@ -580,57 +635,6 @@ fn run_stock_probe_and_store(
     }
 }
 
-fn when_probe_stock_surface_at_pocket_center(world: &mut BddWorld) -> Result<(), StepError> {
-    let depth = world
-        .cursor
-        .model_features
-        .as_ref()
-        .and_then(|f| f.pocket_depth_mm)
-        .unwrap_or(3.0);
-    run_stock_probe_and_store(
-        world,
-        world.active_setup_idx,
-        StockCaliperProbe::Point {
-            point_wcs: [0.0, 0.0, -depth],
-        },
-    )
-}
-
-fn when_cast_vertical_ray_through_tslot(world: &mut BddWorld) -> Result<(), StepError> {
-    let [slot_width, throat_width, _base_h, _roof_bot_z, _lz] = require_state!(
-        world
-            .cursor
-            .model_features
-            .as_ref()
-            .and_then(|f| f.overhang_roof_spec)
-    );
-    let wing_y = 0.25 * (throat_width + slot_width);
-    run_stock_probe_and_store(
-        world,
-        world.active_setup_idx,
-        StockCaliperProbe::Ray {
-            origin_wcs: [0.0, wing_y, 10.0],
-            dir_wcs: [0.0, 0.0, -1.0],
-        },
-    )
-}
-
-fn when_measure_holding_tab_bridges(world: &mut BddWorld) -> Result<(), StepError> {
-    run_stock_probe_and_store(world, world.active_setup_idx, StockCaliperProbe::VerifyTabs)
-}
-
-fn when_measure_groove_cross_section(world: &mut BddWorld) -> Result<(), StepError> {
-    run_stock_probe_and_store(
-        world,
-        world.active_setup_idx,
-        StockCaliperProbe::GrooveSection {
-            start_xy_wcs: [0.0, -14.0],
-            end_xy_wcs: [0.0, 14.0],
-            z_ref_wcs: 0.0,
-        },
-    )
-}
-
 fn when_measure_rotary_axial_zones(world: &mut BddWorld) -> Result<(), StepError> {
     let setup_idx = world.active_setup_idx;
     let setup_rep = require_exec_ok!(
@@ -898,23 +902,6 @@ fn then_measured_groove_top_gt_bottom(world: &mut BddWorld) -> Result<(), StepEr
         bot_w,
         "mm",
     )
-}
-
-fn then_measured_groove_depth_between(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let low = args.var_num("low")?;
-    let high = args.var_num("high")?;
-    let depth = match world.measurement_queries.last_stock_caliper.as_ref() {
-        Some(StockCaliperReport::GrooveSection(g)) => g.groove_depth_mm,
-        other => {
-            return Err(StepError::Assertion(format!(
-                "expected GrooveSection stock caliper report, got {other:?}"
-            )));
-        }
-    };
-    assert_quant_between(world, "caliper.groove.depth_mm", depth, low, high, "mm")
 }
 
 fn then_rotary_stub_min_gt_machined_max(world: &mut BddWorld) -> Result<(), StepError> {

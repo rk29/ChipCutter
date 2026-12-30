@@ -506,51 +506,29 @@ pub(super) fn then_verify_browser_child_ops_visible(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-/// Pure read-only verifier for Project Browser arrow-key focus and expand/collapse transitions.
-#[cfg(test)]
-pub fn verify_browser_kbd_arrows_only(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.frames_audited >= STABILITY_FRAMES,
-        "Project Browser keyboard nav audited only {} frames (expected >= {})",
+define_multi_verifiers! {
+    #[cfg(test)]
+    pub fn verify_browser_kbd_arrows_only(cap: &BrowserKeyboardNavCapture) {
+        cap.frames_audited >= STABILITY_FRAMES => "Project Browser keyboard nav audited only {} frames (expected >= {})",
         cap.frames_audited,
-        STABILITY_FRAMES
-    );
-    ensure_step!(
+        STABILITY_FRAMES;
         cap.focus_moved_down_and_up
             && cap.collapse_hid_child_row
             && cap.expand_revealed_child_row
-            && cap.nav_resolver_transitions_valid,
-        "Project Browser arrow-key focus/expand/collapse incomplete: {cap:?}"
-    );
-    Ok(())
+            && cap.nav_resolver_transitions_valid => "Project Browser arrow-key focus/expand/collapse incomplete: {cap:?}";
+    }
 }
 
-/// Pure read-only verifier for Project Browser keyboard rename shortcut.
-pub fn verify_browser_kbd_rename_only(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.renamed_item_applied,
-        "Project Browser keyboard rename shortcut did not commit new item name"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for Project Browser keyboard delete shortcut.
-pub fn verify_browser_kbd_delete_only(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.deleted_item_count_after + 1 == cap.deleted_item_count_before,
-        "Project Browser keyboard delete shortcut did not decrement item count by 1 (before={}, after={})",
+define_capture_verifiers! {
+    pub fn verify_browser_kbd_rename_only(cap: &BrowserKeyboardNavCapture) => cap.renamed_item_applied, "Project Browser keyboard rename shortcut did not commit new item name";
+    pub fn verify_browser_kbd_delete_only(cap: &BrowserKeyboardNavCapture) => cap.deleted_item_count_after + 1 == cap.deleted_item_count_before, "Project Browser keyboard delete shortcut did not decrement item count by 1 (before={}, after={})",
         cap.deleted_item_count_before,
-        cap.deleted_item_count_after
-    );
-    Ok(())
+        cap.deleted_item_count_after;
 }
 
-/// Pure read-only verifier for (Project Browser tree keyboard navigation).
-#[cfg(test)]
-pub fn verify_browser_kbd_nav_capture(cap: &BrowserKeyboardNavCapture) -> Result<(), StepError> {
-    verify_browser_kbd_arrows_only(cap)?;
-    verify_browser_kbd_rename_only(cap)?;
-    verify_browser_kbd_delete_only(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_browser_kbd_nav_capture(cap: &BrowserKeyboardNavCapture) => [verify_browser_kbd_arrows_only, verify_browser_kbd_rename_only, verify_browser_kbd_delete_only];
 }
 
 pub(super) fn then_verify_browser_kbd_rename_only(world: &mut BddWorld) -> Result<(), StepError> {

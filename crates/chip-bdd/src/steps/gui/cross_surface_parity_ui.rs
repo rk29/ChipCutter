@@ -41,7 +41,17 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given_template(
         "a patterned part instance placed at X offset {offset_x:VarNum} mm",
-        given_patterned_part_instance_at_x_offset,
+        |world, args| {
+            let offset_x = args.var_num("offset_x")?;
+            let _ = dispatch_p50_gui(
+                world,
+                CrossSurfaceParityGuiRequest::SetupMirroredMultiPartWorkspace {
+                    offset_x_mm: offset_x,
+                },
+            )?;
+            world.record_observation("patterned_part_offset_x_mm", format!("{offset_x:.3}"));
+            Ok(())
+        },
     );
     reg.when(
         "I mirror the patterned part instance across X in the Setup Inspector",
@@ -49,21 +59,35 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the 3D transform gizmo pivot matches the mirrored part bounds center within 0.01 mm",
-        then_gizmo_pivot_matches_mirrored_bounds_center,
+        then_slot!(cross_surface_parity.gui_mirrored_part => verify_mirrored_gizmo_pivot_parity),
     );
     reg.then(
         "the mirrored part viewport picker bounds match the canonical posed part bounds within 0.01 mm",
-        then_picker_bounds_match_canonical_posed_bounds,
+        then_slot!(cross_surface_parity.gui_mirrored_part => verify_mirrored_picker_bounds_parity),
     );
 
     // ── Rotary Heights tab square-stock circumscribed corner radius + 10-frame stability ─────────
     reg.given_template(
         "a 4th-axis rotary setup with square box stock of width {bar_width:VarNum} mm",
-        given_rotary_setup_with_square_box_stock,
+        |world, args| {
+            let bar_width = args.var_num("bar_width")?;
+            world.cross_surface_parity.gui_rotary_bar_width_mm = Some(bar_width);
+            world.record_observation("rotary_square_bar_width_mm", format!("{bar_width:.3}"));
+            Ok(())
+        },
     );
     reg.given(
         "a rotary-finishing operation using stock-top outer height",
-        given_rotary_finishing_using_stock_top,
+        |world| {
+            let bar_width = require_state!(world.cross_surface_parity.gui_rotary_bar_width_mm);
+            let _ = dispatch_p50_gui(
+                world,
+                CrossSurfaceParityGuiRequest::SetupRotarySquareBarWorkspace {
+                    bar_width_mm: bar_width,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I inspect the Heights tab for the active rotary operation",
@@ -71,11 +95,15 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "the Heights tab displays outer radius matching the circumscribed corner radius of {bar_width:VarNum} mm square stock within 0.05 mm",
-        then_heights_tab_displays_circumscribed_corner_radius,
+        |world, args| {
+let bar_width = args.var_num("bar_width")?;
+    let obs = require_state!(world.cross_surface_parity.gui_rotary_heights.as_ref());
+    verify_rotary_heights_circumscribed_radius(obs, bar_width)
+},
     );
     reg.then(
         "the Operation Inspector stays within 1 px drift across 10 frames",
-        then_operation_inspector_stays_within_1px_drift,
+        then_slot!(cross_surface_parity.gui_rotary_heights => verify_operation_inspector_stability),
     );
 }
 
@@ -134,21 +162,14 @@ pub fn verify_tool_library_holder_stability(obs: &P50ToolHolderVisualObs) -> Res
     verify_modal_stability_report("Tool Library (Holder Stickout Parity)", &obs.stability)
 }
 
-/// Verifies the 3D viewport cutter mesh matches the canonical holder & stickout envelope within 0.01 mm.
-/// Exposed publicly for negative unit testing.
-pub fn verify_3d_holder_mesh_parity(obs: &P50ToolHolderVisualObs) -> Result<(), StepError> {
-    ensure_step!(
-        !obs.selected_tool.is_none() && obs.mesh_vertex_count != 0 && obs.mesh_triangle_count != 0,
-        "3D viewport cutter mesh is empty (verts={}, tris={})",
+define_multi_verifiers! {
+    pub fn verify_3d_holder_mesh_parity(obs: &P50ToolHolderVisualObs) {
+        !obs.selected_tool.is_none() && obs.mesh_vertex_count != 0 && obs.mesh_triangle_count != 0 => "3D viewport cutter mesh is empty (verts={}, tris={})",
         obs.mesh_vertex_count,
-        obs.mesh_triangle_count
-    );
-    ensure_step!(
-        obs.max_3d_holder_mesh_dev_mm.is_finite() && obs.max_3d_holder_mesh_dev_mm <= 0.01,
-        "3D cutter+holder mesh deviated by {:.5} mm (max allowed 0.01 mm)",
-        obs.max_3d_holder_mesh_dev_mm
-    );
-    Ok(())
+        obs.mesh_triangle_count;
+        obs.max_3d_holder_mesh_dev_mm.is_finite() && obs.max_3d_holder_mesh_dev_mm <= 0.01 => "3D cutter+holder mesh deviated by {:.5} mm (max allowed 0.01 mm)",
+        obs.max_3d_holder_mesh_dev_mm;
+    }
 }
 
 /// Verifies the 2D cutter schematic renders the holder silhouette starting at `expected_stickout_mm`
@@ -267,21 +288,6 @@ fn given_open_desktop_workspace_with_multipart_setup(
     Ok(())
 }
 
-fn given_patterned_part_instance_at_x_offset(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let offset_x = args.var_num("offset_x")?;
-    let _ = dispatch_p50_gui(
-        world,
-        CrossSurfaceParityGuiRequest::SetupMirroredMultiPartWorkspace {
-            offset_x_mm: offset_x,
-        },
-    )?;
-    world.record_observation("patterned_part_offset_x_mm", format!("{offset_x:.3}"));
-    Ok(())
-}
-
 fn when_mirror_patterned_part_in_setup_inspector(world: &mut BddWorld) -> Result<(), StepError> {
     let out = dispatch_p50_gui(
         world,
@@ -353,38 +359,7 @@ pub fn verify_mirrored_picker_bounds_parity(obs: &P50MirroredPartObs) -> Result<
     Ok(())
 }
 
-fn then_gizmo_pivot_matches_mirrored_bounds_center(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.cross_surface_parity.gui_mirrored_part.as_ref());
-    verify_mirrored_gizmo_pivot_parity(obs)
-}
-
-fn then_picker_bounds_match_canonical_posed_bounds(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.cross_surface_parity.gui_mirrored_part.as_ref());
-    verify_mirrored_picker_bounds_parity(obs)
-}
-
 // ── 3. Rotary Heights Tab Square-Stock Circumscribed Corner Radius + 10-Frame Stability ──────────
-
-fn given_rotary_setup_with_square_box_stock(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bar_width = args.var_num("bar_width")?;
-    world.cross_surface_parity.gui_rotary_bar_width_mm = Some(bar_width);
-    world.record_observation("rotary_square_bar_width_mm", format!("{bar_width:.3}"));
-    Ok(())
-}
-
-fn given_rotary_finishing_using_stock_top(world: &mut BddWorld) -> Result<(), StepError> {
-    let bar_width = require_state!(world.cross_surface_parity.gui_rotary_bar_width_mm);
-    let _ = dispatch_p50_gui(
-        world,
-        CrossSurfaceParityGuiRequest::SetupRotarySquareBarWorkspace {
-            bar_width_mm: bar_width,
-        },
-    )?;
-    Ok(())
-}
 
 fn when_inspect_heights_tab_for_rotary_op(world: &mut BddWorld) -> Result<(), StepError> {
     let out = dispatch_p50_gui(world, CrossSurfaceParityGuiRequest::InspectRotaryHeightsTab)?;
@@ -429,39 +404,15 @@ pub fn verify_rotary_heights_circumscribed_radius(
     Ok(())
 }
 
-/// Verifies the Operation Inspector stayed within `<= 1.0 px` drift across `>= 8` frames with zero
-/// exotic glyphs. Exposed publicly for negative unit testing.
-pub fn verify_operation_inspector_stability(obs: &P50RotaryHeightsObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.frames_checked >= 8,
-        "Operation Inspector stability checked only {} frames (expected >= 8)",
-        obs.frames_checked
-    );
-    ensure_step!(
-        obs.max_width_drift_px <= 1.0 && obs.max_height_drift_px <= 1.0,
-        "Operation Inspector drifted beyond 1 px across {} frames: dw={:.2} px, dh={:.2} px",
+define_multi_verifiers! {
+    pub fn verify_operation_inspector_stability(obs: &P50RotaryHeightsObs) {
+        obs.frames_checked >= 8 => "Operation Inspector stability checked only {} frames (expected >= 8)",
+        obs.frames_checked;
+        obs.max_width_drift_px <= 1.0 && obs.max_height_drift_px <= 1.0 => "Operation Inspector drifted beyond 1 px across {} frames: dw={:.2} px, dh={:.2} px",
         obs.frames_checked,
         obs.max_width_drift_px,
-        obs.max_height_drift_px
-    );
-    ensure_step!(
-        obs.exotic_glyph_violations.is_empty(),
-        "Operation Inspector rendered forbidden exotic glyphs: {}",
-        obs.exotic_glyph_violations.join("; ")
-    );
-    Ok(())
-}
-
-fn then_heights_tab_displays_circumscribed_corner_radius(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let bar_width = args.var_num("bar_width")?;
-    let obs = require_state!(world.cross_surface_parity.gui_rotary_heights.as_ref());
-    verify_rotary_heights_circumscribed_radius(obs, bar_width)
-}
-
-fn then_operation_inspector_stays_within_1px_drift(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.cross_surface_parity.gui_rotary_heights.as_ref());
-    verify_operation_inspector_stability(obs)
+        obs.max_height_drift_px;
+        obs.exotic_glyph_violations.is_empty() => "Operation Inspector rendered forbidden exotic glyphs: {}",
+        obs.exotic_glyph_violations.join("; ");
+    }
 }

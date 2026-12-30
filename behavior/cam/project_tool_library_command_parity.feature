@@ -29,10 +29,10 @@ Feature: Project Tool Library and Cutting Preset Command Parity
     And baseline toolpaths have been generated for all setups
     When I update the embedded larger flat-endmill cutter diameter to $updated_dia mm
     Then the embedded larger flat-endmill cutter diameter equals $updated_dia mm
-    And the roughing pocket operation is flagged out of date
-    And the V-Carve engraving operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
+    And the vcarve-engraving scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario: Synchronizing embedded cutters from the global library overwrites matching definitions and flags primary, V-Carve clearing, and rest operations out of date
     Given a variable "global_flute_len" with an arbitrary value between 12.0 and 24.0
@@ -47,8 +47,8 @@ Feature: Project Tool Library and Cutting Preset Command Parity
     And baseline toolpaths have been generated for the setup
     When I synchronize embedded project cutters from the global library with overwrite enabled
     Then the embedded larger flat-endmill cutter flute length equals $global_flute_len mm
-    And the roughing pocket operation is flagged out of date
-    And the V-Carve engraving operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
+    And the vcarve-engraving scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
 
   Scenario: Force-removing a cutter referenced as a V-Carve flat clearing cutter detaches its reference and flags dependent rest and carryover operations out of date
@@ -61,8 +61,8 @@ Feature: Project Tool Library and Cutting Preset Command Parity
     When I force-remove the V-Carve flat clearing cutter from the project tool library
     Then the project tool library no longer contains the removed clearing cutter
     And the V-Carve engraving operation has no flat clearing cutter assigned
-    And the V-Carve engraving operation is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the vcarve-engraving scope is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario: Pruning unused project cutters removes idle cutters and keeps an active V-Carve flat clearing cutter
     Given a prismatic-block 3D model
@@ -85,7 +85,7 @@ Feature: Project Tool Library and Cutting Preset Command Parity
     And baseline toolpaths have been generated for the setup
     When I upsert a workpiece material preset with $preset_rpm RPM and $preset_feed mm/min feedrate on the roughing cutter
     Then the embedded roughing cutter stores the preset at $preset_rpm RPM and $preset_feed mm/min feedrate
-    And the roughing pocket operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
 
   Scenario Outline: Submitting an invalid <fault> project tool library request leaves the project tool library unchanged and reports a specific error

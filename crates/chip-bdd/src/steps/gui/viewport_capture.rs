@@ -31,41 +31,58 @@ pub struct ViewportCaptureStateP45 {
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.given(
         "the workspace contains an imported 3D model, raw stock, and enabled fixtures",
-        given_workspace_has_part_stock_and_fixtures,
+        |world| prepare_scene(world, ViewportCaptureScene::PartStockAndFixtures),
     );
     reg.given(
         "the workspace contains generated toolpaths and completed stock simulation results",
-        given_workspace_has_toolpaths_and_simulation,
+        |world| {
+            prepare_scene(
+                world,
+                ViewportCaptureScene::ToolpathsCutterAndSimulatedStock,
+            )
+        },
     );
     reg.given(
         "the workspace contains machining boundaries, keep-out regions, reach analysis, and an active measurement",
-        given_workspace_has_boundaries_keepouts_reach_measure,
+        |world| prepare_scene( world, ViewportCaptureScene::BoundariesKeepoutsReachAndMeasure, ),
     );
     reg.given(
         "the workspace contains a placed part, a 4th-axis rotary setup, and an active 2D sketch",
-        given_workspace_has_placed_part_rotary_and_sketch,
+        |world| {
+            prepare_scene(
+                world,
+                ViewportCaptureScene::TransformWcsRotaryAndSketchGuides,
+            )
+        },
     );
 
     reg.when_param(
         "I capture a shaded 3D viewport snapshot for {scene:ViewportCaptureScene}",
-        when_capture_shaded_viewport_snapshot,
+        |world, scene: ViewportCaptureScene| {
+            let ctx = require_state!(world.gui_state.app_ctx.clone());
+            let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
+            let audit = world.driver.gui_viewport_capture_scene(app, &ctx, scene)?;
+            world.mark_driver_exercised();
+            world.gui_state.viewport_capture.audit = Some(audit);
+            Ok(())
+        },
     );
 
     reg.then(
         "the captured 3D viewport snapshot contains a non-blank shaded render of the part, stock, origin triad, and fixtures",
-        then_snapshot_renders_part_stock_triad_and_fixtures,
+        then_slot!(gui_state.viewport_capture.audit => verify_part_stock_fixtures_capture),
     );
     reg.then(
         "the captured 3D viewport snapshot contains a non-blank shaded render with changed pixels over baseline for cutting passes, cutter assembly, and simulated stock",
-        then_snapshot_renders_toolpaths_cutter_and_sim_stock,
+        then_slot!(gui_state.viewport_capture.audit => verify_toolpaths_cutter_sim_capture),
     );
     reg.then(
         "the captured 3D viewport snapshot contains a non-blank shaded render with changed pixels over baseline for boundaries, keep-out volume, reach shading, and measurement overlay",
-        then_snapshot_renders_boundaries_keepouts_reach_measure,
+        then_slot!(gui_state.viewport_capture.audit => verify_boundaries_keepouts_reach_measure_capture),
     );
     reg.then(
         "the captured 3D viewport snapshot contains a non-blank shaded render with changed pixels over baseline for part transform handle, triad, rotary axis, and 2D sketch guides",
-        then_snapshot_renders_transform_wcs_rotary_and_sketch,
+        then_slot!(gui_state.viewport_capture.audit => verify_transform_wcs_rotary_sketch_capture),
     );
 }
 
@@ -76,47 +93,6 @@ fn prepare_scene(world: &mut BddWorld, scene: ViewportCaptureScene) -> Result<()
     let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
     world.driver.gui_viewport_prepare_scene(app, &ctx, scene)?;
     world.mark_driver_exercised();
-    Ok(())
-}
-
-fn given_workspace_has_part_stock_and_fixtures(world: &mut BddWorld) -> Result<(), StepError> {
-    prepare_scene(world, ViewportCaptureScene::PartStockAndFixtures)
-}
-
-fn given_workspace_has_toolpaths_and_simulation(world: &mut BddWorld) -> Result<(), StepError> {
-    prepare_scene(
-        world,
-        ViewportCaptureScene::ToolpathsCutterAndSimulatedStock,
-    )
-}
-
-fn given_workspace_has_boundaries_keepouts_reach_measure(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    prepare_scene(
-        world,
-        ViewportCaptureScene::BoundariesKeepoutsReachAndMeasure,
-    )
-}
-
-fn given_workspace_has_placed_part_rotary_and_sketch(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    prepare_scene(
-        world,
-        ViewportCaptureScene::TransformWcsRotaryAndSketchGuides,
-    )
-}
-
-fn when_capture_shaded_viewport_snapshot(
-    world: &mut BddWorld,
-    scene: ViewportCaptureScene,
-) -> Result<(), StepError> {
-    let ctx = require_state!(world.gui_state.app_ctx.clone());
-    let app = require_state!(world.gui_state.app.as_mut(), "open desktop workspace app");
-    let audit = world.driver.gui_viewport_capture_scene(app, &ctx, scene)?;
-    world.mark_driver_exercised();
-    world.gui_state.viewport_capture.audit = Some(audit);
     Ok(())
 }
 
@@ -281,31 +257,3 @@ pub fn verify_transform_wcs_rotary_sketch_capture(
 }
 
 // ── Then Steps ───────────────────────────────────────────────────────────────────────────────────
-
-fn then_snapshot_renders_part_stock_triad_and_fixtures(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let audit = require_state!(world.gui_state.viewport_capture.audit.as_ref());
-    verify_part_stock_fixtures_capture(audit)
-}
-
-fn then_snapshot_renders_toolpaths_cutter_and_sim_stock(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let audit = require_state!(world.gui_state.viewport_capture.audit.as_ref());
-    verify_toolpaths_cutter_sim_capture(audit)
-}
-
-fn then_snapshot_renders_boundaries_keepouts_reach_measure(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let audit = require_state!(world.gui_state.viewport_capture.audit.as_ref());
-    verify_boundaries_keepouts_reach_measure_capture(audit)
-}
-
-fn then_snapshot_renders_transform_wcs_rotary_and_sketch(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let audit = require_state!(world.gui_state.viewport_capture.audit.as_ref());
-    verify_transform_wcs_rotary_sketch_capture(audit)
-}

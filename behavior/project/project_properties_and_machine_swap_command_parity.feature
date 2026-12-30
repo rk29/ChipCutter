@@ -27,7 +27,7 @@ Feature: Project Properties, Material Presets, and Machine Swap Command Parity
     When I switch the project display units from millimeter to inch
     Then the project display units equal inch
     And the parametric sketch expressions evaluate consistently under inch display units
-    And the contour operation is flagged out of date
+    And the contour scope is flagged out of date
 
   Scenario: Applying matching workpiece material presets updates primary and V-Carve clearing operations and flags rest and carryover operations out of date
     Given a prismatic-block 3D model
@@ -44,9 +44,9 @@ Feature: Project Properties, Material Presets, and Machine Swap Command Parity
     Then the project workpiece material equals aluminum-6061
     And the roughing pocket operation uses an aluminum-6061 cutting preset
     And the V-Carve clearing cutter uses an aluminum-6061 cutting preset
-    And the roughing pocket operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario: Swapping the target machine remaps primary and V-Carve clearing cutters, prunes unused cutters, and flags rest and carryover operations out of date
     Given a prismatic-block 3D model
@@ -64,16 +64,16 @@ Feature: Project Properties, Material Presets, and Machine Swap Command Parity
     Then the active project uses the alternate target machine profile
     And the roughing pocket and V-Carve clearing cutters reference the target machine cutters
     And the unused ball-nose cutter is removed from the project tool library
-    And the roughing pocket operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario Outline: Submitting an invalid <fault> project property or machine swap request leaves project configuration unchanged and reports a specific error
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     When I submit an invalid <fault> project property or machine swap request
     Then the project property or machine swap request is rejected with a <fault> error
-    And the project properties and machine profile remain unchanged
+    And the project-properties state remains unchanged
 
     Examples:
       | fault                           |

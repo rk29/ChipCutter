@@ -48,7 +48,28 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the generated fixed and movable 3D-printable jaw meshes are valid closed triangle meshes",
-        then_soft_jaw_stls_are_closed_meshes,
+        |world| {
+            let outcome = require_state!(world.setups_state.soft_jaw_outcome.as_ref());
+
+            let fixed = outcome.fixed_jaw_stl.as_deref().ok_or_else(|| {
+                StepError::Assertion("SoftJawPlan missing fixed_jaw_stl".to_string())
+            })?;
+            let movable = outcome.movable_jaw_stl.as_deref().ok_or_else(|| {
+                StepError::Assertion("SoftJawPlan missing movable_jaw_stl".to_string())
+            })?;
+
+            verify_closed_binary_stl_mesh(
+                "fixed soft jaw",
+                fixed,
+                outcome.fixed_jaw_triangle_count,
+            )?;
+            verify_closed_binary_stl_mesh(
+                "movable soft jaw",
+                movable,
+                outcome.movable_jaw_triangle_count,
+            )?;
+            Ok(())
+        },
     );
 }
 
@@ -472,26 +493,5 @@ pub fn verify_closed_binary_stl_mesh(
         volume_mm3 > 1.0,
         "{label} STL mesh enclosed volume is non-positive ({volume_mm3:.3} mm³)"
     );
-    Ok(())
-}
-
-fn then_soft_jaw_stls_are_closed_meshes(world: &mut BddWorld) -> Result<(), StepError> {
-    let outcome = require_state!(world.setups_state.soft_jaw_outcome.as_ref());
-
-    let fixed = outcome
-        .fixed_jaw_stl
-        .as_deref()
-        .ok_or_else(|| StepError::Assertion("SoftJawPlan missing fixed_jaw_stl".to_string()))?;
-    let movable = outcome
-        .movable_jaw_stl
-        .as_deref()
-        .ok_or_else(|| StepError::Assertion("SoftJawPlan missing movable_jaw_stl".to_string()))?;
-
-    verify_closed_binary_stl_mesh("fixed soft jaw", fixed, outcome.fixed_jaw_triangle_count)?;
-    verify_closed_binary_stl_mesh(
-        "movable soft jaw",
-        movable,
-        outcome.movable_jaw_triangle_count,
-    )?;
     Ok(())
 }

@@ -195,31 +195,18 @@ pub fn verify_standard_camera_views_only(
     Ok(())
 }
 
-/// Pure read-only verifier for perspective/orthographic projection toggle (retained for unit tests).
-#[cfg(test)]
-pub fn verify_projection_toggle_only(cap: &CameraViewsProjectionCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.after_first_toggle_orthographic != cap.started_orthographic,
-        "first projection toggle did not switch between orthographic and perspective"
-    );
-    ensure_step!(
-        cap.after_second_toggle_orthographic == cap.started_orthographic,
-        "second projection toggle did not restore original projection mode"
-    );
-    ensure_step!(
-        cap.projection_params_finite,
-        "camera projection parameters became non-finite or non-positive"
-    );
-    Ok(())
+define_multi_verifiers! {
+    #[cfg(test)]
+    pub fn verify_projection_toggle_only(cap: &CameraViewsProjectionCapture) {
+        cap.after_first_toggle_orthographic != cap.started_orthographic => "first projection toggle did not switch between orthographic and perspective";
+        cap.after_second_toggle_orthographic == cap.started_orthographic => "second projection toggle did not restore original projection mode";
+        cap.projection_params_finite => "camera projection parameters became non-finite or non-positive";
+    }
 }
 
-/// Pure read-only verifier for (standard camera views & projection toggle).
-#[cfg(test)]
-pub fn verify_camera_views_projection_capture(
-    cap: &CameraViewsProjectionCapture,
-) -> Result<(), StepError> {
-    verify_standard_camera_views_only(cap)?;
-    verify_projection_toggle_only(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_camera_views_projection_capture(cap: &CameraViewsProjectionCapture) => [verify_standard_camera_views_only, verify_projection_toggle_only];
 }
 
 pub(super) fn then_verify_standard_camera_views_only(

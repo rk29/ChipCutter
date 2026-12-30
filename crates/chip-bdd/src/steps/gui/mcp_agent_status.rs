@@ -77,7 +77,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     reg.when_template(
         "I connect {count:usize} external automation agent(s) to the running automation server",
-        when_connect_external_agents,
+        |world, args| {
+            let count = args.usize("count")?;
+            connect_additional_agents(world, count)
+        },
     );
     reg.when_template(
         "I disconnect {count:usize} connected automation agent(s)",
@@ -92,10 +95,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "the bottom status bar displays {count:usize} active connection(s)",
         then_status_bar_displays_active_connections,
     );
-    reg.then(
-        "the local automation server remains running",
-        then_local_automation_server_remains_running,
-    );
+    reg.then("the local automation server remains running", |world| {
+        let app = require_exec!(
+            world.gui_state.app.as_ref(),
+            "missing open desktop workspace app"
+        );
+        verify_local_automation_server_running(app.is_mcp_server_running())
+    });
     reg.then(
         "the connected-agent details are sanitized with stable layout",
         then_connected_agent_details_sanitized_and_stable,
@@ -403,21 +409,8 @@ fn when_connected_agent_session_idle_expires(world: &mut BddWorld) -> Result<(),
     Ok(())
 }
 
-/// Pure read-only verifier proving the local automation server stays running after disconnects.
-pub fn verify_local_automation_server_running(running: bool) -> Result<(), StepError> {
-    ensure_step!(
-        running,
-        "expected local automation server to remain running"
-    );
-    Ok(())
-}
-
-fn then_local_automation_server_remains_running(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = require_exec!(
-        world.gui_state.app.as_ref(),
-        "missing open desktop workspace app"
-    );
-    verify_local_automation_server_running(app.is_mcp_server_running())
+define_capture_verifiers! {
+    pub fn verify_local_automation_server_running(running: bool) => running, "expected local automation server to remain running";
 }
 
 fn then_access_token_never_exposed(world: &mut BddWorld) -> Result<(), StepError> {
@@ -602,11 +595,6 @@ fn given_mcp_has_active_connections(
     );
     world.gui_state.mcp_agent_status.last_snapshot = Some(snap);
     Ok(())
-}
-
-fn when_connect_external_agents(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let count = args.usize("count")?;
-    connect_additional_agents(world, count)
 }
 
 fn when_disconnect_connected_agents(

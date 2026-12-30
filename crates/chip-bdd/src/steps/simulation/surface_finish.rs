@@ -41,7 +41,13 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.when(
         "I enable surface cutting-speed and finish analysis for stock simulation",
-        when_enable_surface_finish_analysis,
+        |world| {
+            if let Some(baseline) = world.driver_sim_results.pop() {
+                world.simulation.baseline_sim_without_surface_finish = Some(baseline);
+            }
+            world.cursor.sim_plan.surface_finish = true;
+            Ok(())
+        },
     );
     reg.when_param(
         "I switch the stock simulation viewport display to the {mode:ViewportHeatmapMode} heatmap",
@@ -58,23 +64,53 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "stock simulation reports combined linear-and-rotary effective surface velocity",
-        then_reports_combined_rotary_velocity,
+        |world| {
+            let rep = query_surface_finish_report(world)?;
+            verify_combined_rotary_surface_velocity(&rep)
+        },
     );
     reg.then(
         "stock simulation reports finite dwell and speed-spike percentages",
-        then_reports_dwell_and_speed_spikes,
+        |world| {
+            let rep = query_surface_finish_report(world)?;
+            verify_rotary_dwell_and_speed_spikes(&rep)
+        },
     );
     reg.then(
         "remaining-stock metrology matches identically with surface finish analysis enabled",
-        then_remaining_stock_metrology_matches_identically,
+        |world| {
+            let base = require_state!(
+                world
+                    .simulation
+                    .baseline_sim_without_surface_finish
+                    .as_ref()
+            );
+            let rerun = require_state!(world.simulation.surface_finish_rerun_sim.as_ref());
+            verify_remaining_stock_metrology_matches(base, rerun)
+        },
     );
     reg.then(
         "collision verification diagnostics match identically with surface finish analysis enabled",
-        then_collision_diagnostics_match_identically,
+        |world| {
+            let base = require_state!(
+                world
+                    .simulation
+                    .baseline_sim_without_surface_finish
+                    .as_ref()
+            );
+            let rerun = require_state!(world.simulation.surface_finish_rerun_sim.as_ref());
+            verify_collision_diagnostics_match(base, rerun)
+        },
     );
     reg.then_param(
         "the 3D viewport displays the {mode:ViewportHeatmapMode} stock heatmap and matching scale legend within 1 px layout stability",
-        then_viewport_displays_heatmap_mode_without_drift,
+        |world, mode: ViewportHeatmapMode| {
+let unit = world
+        .simulation
+        .viewport_heatmap_unit
+        .unwrap_or(DisplayUnit::Millimeter);
+    verify_single_viewport_heatmap_mode(&world.simulation.viewport_heatmap_observations, unit, mode)
+},
     );
 }
 
@@ -107,14 +143,6 @@ fn given_baseline_setup_sim_without_surface_finish(world: &mut BddWorld) -> Resu
     let sim = world.driver.simulate_setup(req)?;
     world.mark_driver_exercised();
     world.simulation.baseline_sim_without_surface_finish = Some(sim);
-    Ok(())
-}
-
-fn when_enable_surface_finish_analysis(world: &mut BddWorld) -> Result<(), StepError> {
-    if let Some(baseline) = world.driver_sim_results.pop() {
-        world.simulation.baseline_sim_without_surface_finish = Some(baseline);
-    }
-    world.cursor.sim_plan.surface_finish = true;
     Ok(())
 }
 
@@ -206,55 +234,23 @@ fn then_flags_low_speed_center_tip_rubbing(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Verifies rotary surface finish report reports positive monotonic combined linear-and-rotary surface velocity.
-pub fn verify_combined_rotary_surface_velocity(
-    rep: &chip_sim::SurfaceFinishReport,
-) -> Result<(), StepError> {
-    ensure_step!(
-        rep.analyzed_vertex_count != 0,
-        "rotary surface_finish_report analyzed 0 vertices"
-    );
-    ensure_step!(
-        rep.median_surface_feed_mm_min.is_finite() && rep.median_surface_feed_mm_min > 0.0,
-        "expected positive combined rotary surface velocity, got median={} mm/min",
-        rep.median_surface_feed_mm_min
-    );
-    ensure_step!(
+define_multi_verifiers! {
+    pub fn verify_combined_rotary_surface_velocity(rep: &chip_sim::SurfaceFinishReport) {
+        rep.analyzed_vertex_count != 0 => "rotary surface_finish_report analyzed 0 vertices";
+        rep.median_surface_feed_mm_min.is_finite() && rep.median_surface_feed_mm_min > 0.0 => "expected positive combined rotary surface velocity, got median={} mm/min",
+        rep.median_surface_feed_mm_min;
         rep.min_surface_feed_mm_min <= rep.median_surface_feed_mm_min + 1e-9
-            && rep.median_surface_feed_mm_min <= rep.max_surface_feed_mm_min + 1e-9,
-        "surface feed quantiles not monotonic: min={} med={} max={}",
+            && rep.median_surface_feed_mm_min <= rep.max_surface_feed_mm_min + 1e-9 => "surface feed quantiles not monotonic: min={} med={} max={}",
         rep.min_surface_feed_mm_min,
         rep.median_surface_feed_mm_min,
-        rep.max_surface_feed_mm_min
-    );
-    Ok(())
-}
-
-/// Verifies rotary surface finish report reports finite dwell and speed-spike percentages in [0, 100].
-pub fn verify_rotary_dwell_and_speed_spikes(
-    rep: &chip_sim::SurfaceFinishReport,
-) -> Result<(), StepError> {
-    ensure_step!(
-        rep.dwell_area_pct.is_finite() && (0.0..=100.0).contains(&rep.dwell_area_pct),
-        "dwell_area_pct out of range: {}",
-        rep.dwell_area_pct
-    );
-    ensure_step!(
-        rep.speed_spike_area_pct.is_finite() && (0.0..=100.0).contains(&rep.speed_spike_area_pct),
-        "speed_spike_area_pct out of range: {}",
-        rep.speed_spike_area_pct
-    );
-    Ok(())
-}
-
-fn then_reports_combined_rotary_velocity(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = query_surface_finish_report(world)?;
-    verify_combined_rotary_surface_velocity(&rep)
-}
-
-fn then_reports_dwell_and_speed_spikes(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = query_surface_finish_report(world)?;
-    verify_rotary_dwell_and_speed_spikes(&rep)
+        rep.max_surface_feed_mm_min;
+    }
+    pub fn verify_rotary_dwell_and_speed_spikes(rep: &chip_sim::SurfaceFinishReport) {
+        rep.dwell_area_pct.is_finite() && (0.0..=100.0).contains(&rep.dwell_area_pct) => "dwell_area_pct out of range: {}",
+        rep.dwell_area_pct;
+        rep.speed_spike_area_pct.is_finite() && (0.0..=100.0).contains(&rep.speed_spike_area_pct) => "speed_spike_area_pct out of range: {}",
+        rep.speed_spike_area_pct;
+    }
 }
 
 /// Verifies remaining-stock volumes and error metrology match identically with surface finish analysis enabled.
@@ -346,44 +342,12 @@ pub fn verify_remaining_stock_metrology_matches(
     Ok(())
 }
 
-/// Verifies collision and verification diagnostics match identically with surface finish analysis enabled.
-pub fn verify_collision_diagnostics_match(
-    base: &crate::driver::DriverSimResult,
-    rerun: &crate::driver::DriverSimResult,
-) -> Result<(), StepError> {
-    ensure_step!(
-        base.critical_error_count == rerun.critical_error_count
+define_capture_verifiers! {
+    pub fn verify_collision_diagnostics_match(base: &crate::driver::DriverSimResult, rerun: &crate::driver::DriverSimResult) => base.critical_error_count == rerun.critical_error_count
             && base.warning_count == rerun.warning_count
-            && base.diagnostics == rerun.diagnostics,
-        "collision/verification diagnostics differed: baseline={:?} vs rerun={:?}",
+            && base.diagnostics == rerun.diagnostics, "collision/verification diagnostics differed: baseline={:?} vs rerun={:?}",
         base.diagnostics,
-        rerun.diagnostics
-    );
-    Ok(())
-}
-
-fn then_remaining_stock_metrology_matches_identically(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let base = require_state!(
-        world
-            .simulation
-            .baseline_sim_without_surface_finish
-            .as_ref()
-    );
-    let rerun = require_state!(world.simulation.surface_finish_rerun_sim.as_ref());
-    verify_remaining_stock_metrology_matches(base, rerun)
-}
-
-fn then_collision_diagnostics_match_identically(world: &mut BddWorld) -> Result<(), StepError> {
-    let base = require_state!(
-        world
-            .simulation
-            .baseline_sim_without_surface_finish
-            .as_ref()
-    );
-    let rerun = require_state!(world.simulation.surface_finish_rerun_sim.as_ref());
-    verify_collision_diagnostics_match(base, rerun)
+        rerun.diagnostics;
 }
 
 // ── Viewport Stock Heatmap Mode Switching & Scale Legend Stability (`p38-m2`) ────
@@ -648,15 +612,4 @@ pub fn verify_single_viewport_heatmap_mode(
     }
 
     Ok(())
-}
-
-fn then_viewport_displays_heatmap_mode_without_drift(
-    world: &mut BddWorld,
-    mode: ViewportHeatmapMode,
-) -> Result<(), StepError> {
-    let unit = world
-        .simulation
-        .viewport_heatmap_unit
-        .unwrap_or(DisplayUnit::Millimeter);
-    verify_single_viewport_heatmap_mode(&world.simulation.viewport_heatmap_observations, unit, mode)
 }

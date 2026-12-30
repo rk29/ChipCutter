@@ -157,16 +157,9 @@ fn verify_rotary_chuck_clearance(
     .map_err(|e| StepError::Assertion(format!("rotary chuck clearance failed: {e}")))
 }
 
-/// Verifies every rotary cutting segment stays within `[effective_u_start, u_end]`, within
-/// `[start_angle_deg, end_angle_deg]`, and strictly clears the rotary chuck keep-out zone.
-/// Exposed publicly for negative unit testing.
-#[cfg(test)]
-pub fn verify_rotary_bounds_and_chuck_clearance(
-    tp: &GeneratedToolpath,
-    st: &RotaryBoundsState,
-) -> Result<(), StepError> {
-    verify_rotary_chuck_clearance(tp, st)?;
-    verify_rotary_axial_and_angular_bounds(tp, st)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_rotary_bounds_and_chuck_clearance(tp: &GeneratedToolpath, st: &RotaryBoundsState) => [verify_rotary_chuck_clearance, verify_rotary_axial_and_angular_bounds];
 }
 
 fn then_rotary_cuts_stay_within_axial_and_angular_bounds(

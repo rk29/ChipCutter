@@ -28,7 +28,22 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the resolved work coordinate system is orthonormal and right-handed",
-        then_verify_tilted_wcs_orthonormal,
+        |world| {
+            let insp = world
+                .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
+                .map_err(|e| StepError::Assertion(format!("query_setup_inspection failed: {e}")))?;
+            let frame = chip_math::RigidFrame3 {
+                origin_mm: DVec3::from_array(insp.wcs_origin_world_mm),
+                x_axis: DVec3::from_array(insp.wcs_x_axis),
+                y_axis: DVec3::from_array(insp.wcs_y_axis),
+                z_axis: DVec3::from_array(insp.wcs_z_axis),
+            };
+            ensure_step!(
+                frame.is_orthonormal_right_handed(1e-6),
+                "resolved WCS frame is not orthonormal right-handed"
+            );
+            Ok(())
+        },
     );
     reg.then(
         "the resolved setup recovers the exact part dimensions and stock allowances",
@@ -37,11 +52,17 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     reg.given(
         "a resolved pure-2D fixed-box setup with a circle at generated coordinates",
-        given_resolved_pure2d_circle_sketch,
+        |world| {
+            given_pure2d_fixed_box_and_sketch(world)?;
+            when_resolve_pure2d_before_edit(world)
+        },
     );
     reg.when(
         "I move the circle to new generated sketch coordinates and re-resolve the pure-2D setup",
-        when_move_pure2d_circle_and_reresolve,
+        |world| {
+            when_move_pure2d_sketch_circle(world)?;
+            when_resolve_pure2d_after_edit(world)
+        },
     );
     reg.then(
         "the raw stock bounds and work coordinate system origin remain completely stationary",
@@ -142,23 +163,6 @@ fn when_align_wcs_to_tilted_face_and_edge(world: &mut BddWorld) -> Result<(), St
     Ok(())
 }
 
-fn then_verify_tilted_wcs_orthonormal(world: &mut BddWorld) -> Result<(), StepError> {
-    let insp = world
-        .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
-        .map_err(|e| StepError::Assertion(format!("query_setup_inspection failed: {e}")))?;
-    let frame = chip_math::RigidFrame3 {
-        origin_mm: DVec3::from_array(insp.wcs_origin_world_mm),
-        x_axis: DVec3::from_array(insp.wcs_x_axis),
-        y_axis: DVec3::from_array(insp.wcs_y_axis),
-        z_axis: DVec3::from_array(insp.wcs_z_axis),
-    };
-    ensure_step!(
-        frame.is_orthonormal_right_handed(1e-6),
-        "resolved WCS frame is not orthonormal right-handed"
-    );
-    Ok(())
-}
-
 fn then_verify_tilted_wcs_bounds_and_allowances(world: &mut BddWorld) -> Result<(), StepError> {
     let insp = world
         .query_with_driver(|drv, env| drv.query_setup_inspection(env, 0))?
@@ -201,16 +205,6 @@ fn then_verify_tilted_wcs_bounds_and_allowances(world: &mut BddWorld) -> Result<
         "stock XY center must be (0, 0), got ({scx:.6}, {scy:.6})"
     );
     Ok(())
-}
-
-fn given_resolved_pure2d_circle_sketch(world: &mut BddWorld) -> Result<(), StepError> {
-    given_pure2d_fixed_box_and_sketch(world)?;
-    when_resolve_pure2d_before_edit(world)
-}
-
-fn when_move_pure2d_circle_and_reresolve(world: &mut BddWorld) -> Result<(), StepError> {
-    when_move_pure2d_sketch_circle(world)?;
-    when_resolve_pure2d_after_edit(world)
 }
 
 fn given_pure2d_fixed_box_and_sketch(world: &mut BddWorld) -> Result<(), StepError> {

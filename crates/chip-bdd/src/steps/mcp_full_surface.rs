@@ -19,7 +19,10 @@ pub use crate::driver::{
 };
 use crate::{
     registry::{StepError, StepRegistry},
-    steps::params::McpResourceKind,
+    steps::params::{
+        McpFixtureKeepoutToolAction, McpOpBundleAction, McpProjectQueryAction, McpResourceKind,
+        McpSetupCatalogAction,
+    },
     world::BddWorld,
 };
 
@@ -120,102 +123,170 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "a packed automation project bundle exists on disk",
-        given_packed_automation_bundle_exists,
+        |world| run_surface_action(world, McpSurfaceAction::BundleSeedPacked),
     );
 
-    reg.when("I create a pure-2D project through local automation", |w| {
-        run_surface_action(w, McpSurfaceAction::ProjectNewPure2d)
-    });
-    reg.when("I save the active project through local automation", |w| {
-        run_surface_action(w, McpSurfaceAction::ProjectSave)
-    });
-    reg.when(
-        "I swap the project machine to milo-1.5 through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::ProjectSwapMachine),
+    reg.when_param(
+        "I run automation project action {action:McpProjectQueryAction}",
+        |w, action: McpProjectQueryAction| {
+            run_surface_action(
+                w,
+                match action {
+                    McpProjectQueryAction::ProjectNewPure2d => McpSurfaceAction::ProjectNewPure2d,
+                    McpProjectQueryAction::ProjectSave => McpSurfaceAction::ProjectSave,
+                    McpProjectQueryAction::ProjectSwapMilo => McpSurfaceAction::ProjectSwapMachine,
+                    McpProjectQueryAction::MeasureEntities => McpSurfaceAction::MeasureEntities,
+                    McpProjectQueryAction::ReachAnalysis => McpSurfaceAction::ReachAnalysis,
+                },
+            )
+        },
+    );
+    reg.then_param(
+        "local automation confirms project action {action:McpProjectQueryAction}",
+        |w, action: McpProjectQueryAction| {
+            let (k, req): (&str, &[&str]) = match action {
+                McpProjectQueryAction::ProjectNewPure2d => ("mcp_project_new", &["project_new"]),
+                McpProjectQueryAction::ProjectSave => ("mcp_project_save", &["project_save"]),
+                McpProjectQueryAction::ProjectSwapMilo => {
+                    ("mcp_project_swap", &["project_swap_machine"])
+                }
+                McpProjectQueryAction::MeasureEntities => ("mcp_measure", &["measure"]),
+                McpProjectQueryAction::ReachAnalysis => ("mcp_reach", &["reach_analyze"]),
+            };
+            check_surface(w, k, req)
+        },
     );
     reg.when(
         "I inspect the project model through local automation",
         |w| run_surface_action(w, McpSurfaceAction::CadInspect),
     );
-    reg.when("I measure model entities through local automation", |w| {
-        run_surface_action(w, McpSurfaceAction::MeasureEntities)
-    });
-    reg.when("I run reach analysis through local automation", |w| {
-        run_surface_action(w, McpSurfaceAction::ReachAnalysis)
-    });
-    reg.when("I list built-in samples through local automation", |w| {
-        run_surface_action(w, McpSurfaceAction::SampleCatalogList)
-    });
-    reg.when(
-        "I inspect the primary setup through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::SetupInspect),
+    reg.when_param(
+        "I run automation setup or catalog action {action:McpSetupCatalogAction}",
+        |w, action: McpSetupCatalogAction| {
+            run_surface_action(
+                w,
+                match action {
+                    McpSetupCatalogAction::SetupInspect => McpSurfaceAction::SetupInspect,
+                    McpSetupCatalogAction::SetupDuplicate => McpSurfaceAction::SetupDuplicate,
+                    McpSetupCatalogAction::SetupRenameSecondary => {
+                        McpSurfaceAction::SetupRenameSecondary
+                    }
+                    McpSetupCatalogAction::SetupRemoveSecondary => {
+                        McpSurfaceAction::SetupRemoveSecondary
+                    }
+                    McpSetupCatalogAction::SketchCreate => McpSurfaceAction::SketchCreateAndList,
+                    McpSetupCatalogAction::SampleCatalogList => McpSurfaceAction::SampleCatalogList,
+                },
+            )
+        },
     );
-    reg.when(
-        "I duplicate the primary setup through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::SetupDuplicate),
+    reg.then_param(
+        "local automation confirms setup or catalog action {action:McpSetupCatalogAction}",
+        |w, action: McpSetupCatalogAction| {
+            let (k, req): (&str, &[&str]) = match action {
+                McpSetupCatalogAction::SetupInspect => {
+                    ("mcp_setup_inspect", &["setup_list", "setup_inspect"])
+                }
+                McpSetupCatalogAction::SetupDuplicate => {
+                    ("mcp_setup_dup", &["setup_manage", "setup_list"])
+                }
+                McpSetupCatalogAction::SetupRenameSecondary => {
+                    ("mcp_setup_rename", &["setup_manage", "setup_list"])
+                }
+                McpSetupCatalogAction::SetupRemoveSecondary => {
+                    ("mcp_setup_remove", &["setup_manage", "setup_list"])
+                }
+                McpSetupCatalogAction::SketchCreate => {
+                    ("mcp_sketch", &["sketch_manage", "sketch_list"])
+                }
+                McpSetupCatalogAction::SampleCatalogList => ("mcp_samples", &["samples_manage"]),
+            };
+            check_surface(w, k, req)
+        },
     );
-    reg.when(
-        "I rename the secondary setup to Temp Setup 2 through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::SetupRenameSecondary),
+    reg.when_param(
+        "I run automation fixture or tool action {action:McpFixtureKeepoutToolAction}",
+        |w, action: McpFixtureKeepoutToolAction| {
+            run_surface_action(
+                w,
+                match action {
+                    McpFixtureKeepoutToolAction::ViseAdd => McpSurfaceAction::WorkholdingViseAdd,
+                    McpFixtureKeepoutToolAction::ViseRemove => {
+                        McpSurfaceAction::WorkholdingViseRemove
+                    }
+                    McpFixtureKeepoutToolAction::KeepoutAdd => McpSurfaceAction::KeepoutAdd,
+                    McpFixtureKeepoutToolAction::KeepoutRemove => McpSurfaceAction::KeepoutRemove,
+                    McpFixtureKeepoutToolAction::ToolAdd => McpSurfaceAction::ProjectToolAdd,
+                    McpFixtureKeepoutToolAction::ToolRemoveSpare => {
+                        McpSurfaceAction::ProjectToolRemoveSpare
+                    }
+                },
+            )
+        },
     );
-    reg.when(
-        "I remove the secondary setup through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::SetupRemoveSecondary),
-    );
-    reg.when(
-        "I create a rectangular sketch through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::SketchCreateAndList),
-    );
-    reg.when("I add a vise fixture through local automation", |w| {
-        run_surface_action(w, McpSurfaceAction::WorkholdingViseAdd)
-    });
-    reg.when("I remove the vise fixture through local automation", |w| {
-        run_surface_action(w, McpSurfaceAction::WorkholdingViseRemove)
-    });
-    reg.when("I add a keep-out region through local automation", |w| {
-        run_surface_action(w, McpSurfaceAction::KeepoutAdd)
-    });
-    reg.when(
-        "I remove the keep-out region through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::KeepoutRemove),
+    reg.then_param(
+        "local automation confirms fixture or tool action {action:McpFixtureKeepoutToolAction}",
+        |w, action: McpFixtureKeepoutToolAction| {
+            let (k, req): (&str, &[&str]) = match action {
+                McpFixtureKeepoutToolAction::ViseAdd => {
+                    ("mcp_vise_add", &["workholding_add", "workholding_list"])
+                }
+                McpFixtureKeepoutToolAction::ViseRemove => (
+                    "mcp_vise_remove",
+                    &["workholding_remove", "workholding_list"],
+                ),
+                McpFixtureKeepoutToolAction::KeepoutAdd => ("mcp_keepout_add", &["keepout_manage"]),
+                McpFixtureKeepoutToolAction::KeepoutRemove => {
+                    ("mcp_keepout_remove", &["keepout_manage"])
+                }
+                McpFixtureKeepoutToolAction::ToolAdd => {
+                    ("mcp_tool_add", &["tools_manage", "tools_list"])
+                }
+                McpFixtureKeepoutToolAction::ToolRemoveSpare => {
+                    ("mcp_tool_remove", &["tools_manage", "tools_list"])
+                }
+            };
+            check_surface(w, k, req)
+        },
     );
     reg.when("I list shop catalogs through local automation", |w| {
         run_surface_action(w, McpSurfaceAction::ShopCatalogsList)
     });
-    reg.when("I add a project tool through local automation", |w| {
-        run_surface_action(w, McpSurfaceAction::ProjectToolAdd)
-    });
-    reg.when(
-        "I remove the spare project tool through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::ProjectToolRemoveSpare),
+    reg.when_param(
+        "I run automation operation or bundle action {action:McpOpBundleAction}",
+        |w, action: McpOpBundleAction| {
+            run_surface_action(
+                w,
+                match action {
+                    McpOpBundleAction::OpAddFacing => McpSurfaceAction::OperationAddFacing,
+                    McpOpBundleAction::OpEditFacing => McpSurfaceAction::OperationEditFacing,
+                    McpOpBundleAction::OpRemoveFacing => McpSurfaceAction::OperationRemoveFacing,
+                    McpOpBundleAction::VerifyGcodeValid => McpSurfaceAction::VerifyGcodeValid,
+                    McpOpBundleAction::BundlePack => McpSurfaceAction::BundlePack,
+                    McpOpBundleAction::BundleUnpack => McpSurfaceAction::BundleUnpack,
+                },
+            )
+        },
     );
-    reg.when(
-        "I create a facing operation through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::OperationAddFacing),
-    );
-    reg.when(
-        "I edit the facing operation through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::OperationEditFacing),
-    );
-    reg.when(
-        "I remove the facing operation through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::OperationRemoveFacing),
+    reg.then_param(
+        "local automation confirms operation or bundle action {action:McpOpBundleAction}",
+        |w, action: McpOpBundleAction| {
+            let (k, req): (&str, &[&str]) = match action {
+                McpOpBundleAction::OpAddFacing => ("mcp_op_add", &["op_add", "op_inspect"]),
+                McpOpBundleAction::OpEditFacing => {
+                    ("mcp_op_edit", &["op_edit", "op_select", "op_inspect"])
+                }
+                McpOpBundleAction::OpRemoveFacing => ("mcp_op_remove", &["op_manage", "op_list"]),
+                McpOpBundleAction::VerifyGcodeValid => ("mcp_verify_gcode", &["verify_gcode"]),
+                McpOpBundleAction::BundlePack => ("mcp_bundle_pack", &["bundle_manage"]),
+                McpOpBundleAction::BundleUnpack => ("mcp_bundle_unpack", &["bundle_manage"]),
+            };
+            check_surface(w, k, req)
+        },
     );
     reg.when(
         "I run the machinability advisor check through local automation",
         |w| run_surface_action(w, McpSurfaceAction::AdvisorAndValidate),
-    );
-    reg.when(
-        "I verify a valid G-code program through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::VerifyGcodeValid),
-    );
-    reg.when(
-        "I pack a portable project bundle through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::BundlePack),
-    );
-    reg.when(
-        "I unpack the portable project bundle through local automation",
-        |w| run_surface_action(w, McpSurfaceAction::BundleUnpack),
     );
     reg.when_param(
         "I read the {kind:McpResourceKind} automation resource",
@@ -227,7 +298,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I request path-traversal and out-of-workspace files through the automation server",
-        when_request_path_traversal,
+        |world| run_surface_action(world, McpSurfaceAction::ProbePathTraversalEscapes),
     );
     reg.when(
         "I send inspection queries over the standard-IO automation transport",
@@ -243,115 +314,24 @@ pub fn register(reg: &mut StepRegistry) {
     );
 
     reg.then(
-        "the created pure-2D automation project exists on disk",
-        |w| check_surface(w, "mcp_project_new", &["project_new"]),
-    );
-    reg.then("local automation confirms the project saved", |w| {
-        check_surface(w, "mcp_project_save", &["project_save"])
-    });
-    reg.then(
-        "local automation reports swapped target machine ID milo-1.5",
-        |w| check_surface(w, "mcp_project_swap", &["project_swap_machine"]),
-    );
-    reg.then(
         "local automation CAD inspection reports a positive face count",
-        then_cad_inspect_positive_faces,
+        then_slot!(mcp_automation.full_surface.surface_action, obs: "mcp_cad_faces" => |cap| cap.cad_face_count.to_string(), verify_mcp_cad_inspect_faces),
     );
     reg.then(
         "local automation reports a non-empty project model list",
-        then_project_model_list_non_empty,
-    );
-    reg.then(
-        "local automation entity measurement reports a positive face count",
-        |w| check_surface(w, "mcp_measure", &["measure"]),
-    );
-    reg.then("reach analysis reports a positive tool diameter", |w| {
-        check_surface(w, "mcp_reach", &["reach_analyze"])
-    });
-    reg.then(
-        "the sample catalog reports at least 1 built-in sample",
-        |w| check_surface(w, "mcp_samples", &["samples_manage"]),
-    );
-    reg.then(
-        "local automation setup inspection reports a WCS frame",
-        |w| check_surface(w, "mcp_setup_inspect", &["setup_list", "setup_inspect"]),
-    );
-    reg.then("local automation setup listing contains 2 setups", |w| {
-        check_surface(w, "mcp_setup_dup", &["setup_manage", "setup_list"])
-    });
-    reg.then(
-        "local automation setup listing shows setup name Temp Setup 2",
-        |w| check_surface(w, "mcp_setup_rename", &["setup_manage", "setup_list"]),
-    );
-    reg.then("local automation setup listing contains 1 setup", |w| {
-        check_surface(w, "mcp_setup_remove", &["setup_manage", "setup_list"])
-    });
-    reg.then("sketch listing includes the created sketch ID", |w| {
-        check_surface(w, "mcp_sketch", &["sketch_manage", "sketch_list"])
-    });
-    reg.then(
-        "local automation workholding listing includes the added vise fixture ID",
-        |w| check_surface(w, "mcp_vise_add", &["workholding_add", "workholding_list"]),
-    );
-    reg.then(
-        "local automation workholding listing contains 0 fixtures",
-        |w| {
-            check_surface(
-                w,
-                "mcp_vise_remove",
-                &["workholding_remove", "workholding_list"],
-            )
-        },
-    );
-    reg.then(
-        "local automation keep-out listing includes the added keep-out ID",
-        |w| check_surface(w, "mcp_keepout_add", &["keepout_manage"]),
-    );
-    reg.then(
-        "local automation keep-out listing contains 0 keep-out regions",
-        |w| check_surface(w, "mcp_keepout_remove", &["keepout_manage"]),
+        then_slot!(mcp_automation.full_surface.surface_action, obs: "mcp_model_count" => |cap| cap.model_count.to_string(), verify_mcp_project_model_list),
     );
     reg.then(
         "local automation lists at least 13 materials",
-        then_catalog_lists_materials,
+        then_slot!(mcp_automation.full_surface.surface_action, obs: "mcp_materials" => |cap| cap.material_count.to_string(), verify_mcp_catalog_materials),
     );
     reg.then(
         "local automation lists built-in machines and post-processors",
         then_catalog_lists_machines_and_posts,
     );
     reg.then(
-        "local automation project tool listing includes the added tool ID",
-        |w| check_surface(w, "mcp_tool_add", &["tools_manage", "tools_list"]),
-    );
-    reg.then(
-        "the spare project tool is absent from local automation tool listing",
-        |w| check_surface(w, "mcp_tool_remove", &["tools_manage", "tools_list"]),
-    );
-    reg.then(
-        "local automation operation inspection matches the created facing operation ID",
-        |w| check_surface(w, "mcp_op_add", &["op_add", "op_inspect"]),
-    );
-    reg.then(
-        "local automation operation inspection reflects the edited facing operation name",
-        |w| check_surface(w, "mcp_op_edit", &["op_edit", "op_select", "op_inspect"]),
-    );
-    reg.then(
-        "local automation operation listing contains 0 operations",
-        |w| check_surface(w, "mcp_op_remove", &["op_manage", "op_list"]),
-    );
-    reg.then(
         "the machinability advisor returns a structured report",
-        then_advisor_returns_report,
-    );
-    reg.then("automation G-code verification reports passed true", |w| {
-        check_surface(w, "mcp_verify_gcode", &["verify_gcode"])
-    });
-    reg.then("the packed automation bundle archive exists on disk", |w| {
-        check_surface(w, "mcp_bundle_pack", &["bundle_manage"])
-    });
-    reg.then(
-        "the unpacked portable bundle writes a valid project manifest on disk",
-        |w| check_surface(w, "mcp_bundle_unpack", &["bundle_manage"]),
+        then_slot!(mcp_automation.full_surface.surface_action, obs: "mcp_advisor_ok" => |cap| cap.advisor_ok.to_string(), verify_mcp_advisor_report),
     );
     reg.then(
         "every automation resource returns structured project, catalog, setup, and operation data",
@@ -375,12 +355,17 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the desktop workspace focuses the requested browser item",
-        then_desktop_focuses_browser_item,
+        |world| {
+            world.require_gui("gui_focus_item")?;
+            let cap = require_state!(world.mcp_automation.full_surface.gui_focus.clone());
+            verify_gui_focus_item_ok(&cap)
+        },
     );
-    reg.then(
-        "the desktop workspace selects the target model",
-        then_desktop_selects_target_model,
-    );
+    reg.then("the desktop workspace selects the target model", |world| {
+        world.require_gui("gui_select_model")?;
+        let cap = require_state!(world.mcp_automation.full_surface.gui_focus.clone());
+        verify_gui_select_model_ok(&cap)
+    });
     reg.then(
         "the desktop workspace frames the setup part",
         then_desktop_frames_setup_part,
@@ -400,10 +385,6 @@ fn given_vise_fixture_exists_on_primary_setup(world: &mut BddWorld) -> Result<()
         .fixtures
         .push(FixtureBody::default_vise("fix_vise_mcp", "Workflow Vise"));
     Ok(())
-}
-
-fn given_packed_automation_bundle_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::BundleSeedPacked)
 }
 
 // ── Shared Surface Dispatcher ────────────────────────────────────────────────────────────────────
@@ -458,10 +439,6 @@ fn when_request_guided_machining_templates_prompt(world: &mut BddWorld) -> Resul
     world.mark_driver_exercised();
     world.mcp_automation.full_surface.prompts = cap;
     Ok(())
-}
-
-fn when_request_path_traversal(world: &mut BddWorld) -> Result<(), StepError> {
-    run_surface_action(world, McpSurfaceAction::ProbePathTraversalEscapes)
 }
 
 fn when_send_stdio_queries(world: &mut BddWorld) -> Result<(), StepError> {
@@ -526,93 +503,32 @@ pub fn verify_mcp_surface_action_capture(
     Ok(())
 }
 
-/// Verifies CAD inspection reports a positive face count.
-pub fn verify_mcp_cad_inspect_faces(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.completed_tools.contains("cad_inspect") && cap.cad_face_count != 0,
-        "MCP CAD inspection must report > 0 faces, got {} ({})",
+define_capture_verifiers! {
+    pub fn verify_mcp_cad_inspect_faces(cap: &McpSurfaceActionCapture) => cap.completed_tools.contains("cad_inspect") && cap.cad_face_count != 0, "MCP CAD inspection must report > 0 faces, got {} ({})",
         cap.cad_face_count,
-        cap.detail
-    );
-    Ok(())
-}
-
-/// Verifies project model listing is non-empty.
-pub fn verify_mcp_project_model_list(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.completed_tools.contains("project_models") && cap.model_count != 0,
-        "MCP project_models must list > 0 models, got {} ({})",
+        cap.detail;
+    pub fn verify_mcp_project_model_list(cap: &McpSurfaceActionCapture) => cap.completed_tools.contains("project_models") && cap.model_count != 0, "MCP project_models must list > 0 models, got {} ({})",
         cap.model_count,
-        cap.detail
-    );
-    Ok(())
-}
-
-/// Verifies materials catalog lists at least 13 built-in materials.
-pub fn verify_mcp_catalog_materials(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.completed_tools.contains("materials_list") && cap.material_count >= 13,
-        "MCP materials_list must list >= 13 materials, got {}",
-        cap.material_count
-    );
-    Ok(())
-}
-
-/// Verifies machine and post-processor catalogs are non-empty.
-pub fn verify_mcp_catalog_machines_and_posts(
-    cap: &McpSurfaceActionCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.completed_tools.contains("machines_manage")
+        cap.detail;
+    pub fn verify_mcp_catalog_materials(cap: &McpSurfaceActionCapture) => cap.completed_tools.contains("materials_list") && cap.material_count >= 13, "MCP materials_list must list >= 13 materials, got {}",
+        cap.material_count;
+    pub fn verify_mcp_catalog_machines_and_posts(cap: &McpSurfaceActionCapture) => cap.completed_tools.contains("machines_manage")
             && cap.completed_tools.contains("posts_manage")
             && cap.machine_count != 0
-            && cap.post_count != 0,
-        "MCP machine/post catalogs must be non-empty (machines={}, posts={})",
+            && cap.post_count != 0, "MCP machine/post catalogs must be non-empty (machines={}, posts={})",
         cap.machine_count,
-        cap.post_count
-    );
-    Ok(())
-}
-
-/// Verifies advisor_check returned a structured report object.
-pub fn verify_mcp_advisor_report(cap: &McpSurfaceActionCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.completed_tools.contains("advisor_check") && cap.advisor_ok,
-        "MCP advisor_check did not return a structured report: {}",
-        cap.detail
-    );
-    Ok(())
-}
-
-/// Verifies path-traversal and out-of-workspace file requests are refused (atomic check).
-pub fn verify_path_traversal_refused_only(
-    cap: &McpWorkspaceEscapeCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.traversal_path_refused && cap.sibling_escape_path_refused,
-        "out-of-workspace path requests must be refused (traversal_refused={}, sibling_refused={})",
+        cap.post_count;
+    pub fn verify_mcp_advisor_report(cap: &McpSurfaceActionCapture) => cap.completed_tools.contains("advisor_check") && cap.advisor_ok, "MCP advisor_check did not return a structured report: {}",
+        cap.detail;
+    pub fn verify_path_traversal_refused_only(cap: &McpWorkspaceEscapeCapture) => cap.traversal_path_refused && cap.sibling_escape_path_refused, "out-of-workspace path requests must be refused (traversal_refused={}, sibling_refused={})",
         cap.traversal_path_refused,
-        cap.sibling_escape_path_refused
-    );
-    Ok(())
+        cap.sibling_escape_path_refused;
+    pub fn verify_automation_manifest_unchanged(cap: &McpWorkspaceEscapeCapture) => cap.project_unmodified, "project manifest was unexpectedly modified after rejected path-traversal request";
 }
 
-/// Verifies the automation project manifest remained unchanged.
-pub fn verify_automation_manifest_unchanged(
-    cap: &McpWorkspaceEscapeCapture,
-) -> Result<(), StepError> {
-    ensure_step!(
-        cap.project_unmodified,
-        "project manifest was unexpectedly modified after rejected path-traversal request"
-    );
-    Ok(())
-}
-
-/// Verifies path-traversal and out-of-workspace file requests are refused without mutating state.
-#[cfg(test)]
-pub fn verify_path_traversal_refused(cap: &McpWorkspaceEscapeCapture) -> Result<(), StepError> {
-    verify_path_traversal_refused_only(cap)?;
-    verify_automation_manifest_unchanged(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_path_traversal_refused(cap: &McpWorkspaceEscapeCapture) => [verify_path_traversal_refused_only, verify_automation_manifest_unchanged];
 }
 
 /// Verifies a domain tool group capture (retained for existing negative tests).
@@ -721,93 +637,48 @@ pub fn verify_mcp_prompts_capture(cap: &McpPromptsCapture) -> Result<(), StepErr
     Ok(())
 }
 
-/// Verifies `stdio` transport capture.
-pub fn verify_stdio_transport_capture(cap: &McpStdioTransportCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.initialize_ok,
-        "stdio MCP initialize handshake did not return serverInfo and protocolVersion"
-    );
-    ensure_step!(
-        cap.tools_count >= 40 && cap.resources_count >= 7 && cap.prompts_count >= 4,
-        "stdio catalog counts too small: tools={}, resources={}, prompts={}",
+define_multi_verifiers! {
+    pub fn verify_stdio_transport_capture(cap: &McpStdioTransportCapture) {
+        cap.initialize_ok => "stdio MCP initialize handshake did not return serverInfo and protocolVersion";
+        cap.tools_count >= 40 && cap.resources_count >= 7 && cap.prompts_count >= 4 => "stdio catalog counts too small: tools={}, resources={}, prompts={}",
         cap.tools_count,
         cap.resources_count,
-        cap.prompts_count
-    );
-    ensure_step!(
+        cap.prompts_count;
         !cap.expected_project_name.trim().is_empty()
             && cap.project_info_name == cap.expected_project_name
-            && cap.summary_resource_name == cap.expected_project_name,
-        "stdio project inspection mismatch: expected='{}', project_info='{}', summary='{}'",
+            && cap.summary_resource_name == cap.expected_project_name => "stdio project inspection mismatch: expected='{}', project_info='{}', summary='{}'",
         cap.expected_project_name,
         cap.project_info_name,
-        cap.summary_resource_name
-    );
-    Ok(())
+        cap.summary_resource_name;
+    }
 }
 
-/// Verifies live desktop `gui_focus_item` focused the requested Project Browser item.
-pub fn verify_gui_focus_item_ok(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.focus_item_ok,
-        "gui_focus_item did not focus the requested Project Browser operation item"
-    );
-    Ok(())
-}
-
-/// Verifies live desktop `gui_select_model` selected the target 3D model in Inspector.
-pub fn verify_gui_select_model_ok(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.select_model_ok,
-        "gui_select_model did not select the target 3D model in desktop Inspector"
-    );
-    Ok(())
-}
-
-/// Verifies live desktop `gui_focus_setup_part` framed the setup part and enabled the gizmo.
-pub fn verify_gui_frame_setup_part_ok(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.focus_setup_part_ok
+define_capture_verifiers! {
+    pub fn verify_gui_focus_item_ok(cap: &McpGuiFocusCapture) => cap.focus_item_ok, "gui_focus_item did not focus the requested Project Browser operation item";
+    pub fn verify_gui_select_model_ok(cap: &McpGuiFocusCapture) => cap.select_model_ok, "gui_select_model did not select the target 3D model in desktop Inspector";
+    pub fn verify_gui_frame_setup_part_ok(cap: &McpGuiFocusCapture) => cap.focus_setup_part_ok
             && !cap.target_model_id.is_empty()
             && cap.reported_model_id == cap.target_model_id
-            && cap.gizmo_enabled,
-        "gui_focus_setup_part failed: ok={}, target='{}', reported='{}', gizmo_enabled={}",
+            && cap.gizmo_enabled, "gui_focus_setup_part failed: ok={}, target='{}', reported='{}', gizmo_enabled={}",
         cap.focus_setup_part_ok,
         cap.target_model_id,
         cap.reported_model_id,
-        cap.gizmo_enabled
-    );
-    Ok(())
+        cap.gizmo_enabled;
 }
 
-/// Verifies live desktop focus/select/setup-part capture.
-#[cfg(test)]
-pub fn verify_gui_focus_and_model_capture(cap: &McpGuiFocusCapture) -> Result<(), StepError> {
-    verify_gui_focus_item_ok(cap)?;
-    verify_gui_select_model_ok(cap)?;
-    verify_gui_frame_setup_part_ok(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_gui_focus_and_model_capture(cap: &McpGuiFocusCapture) => [verify_gui_focus_item_ok, verify_gui_select_model_ok, verify_gui_frame_setup_part_ok];
 }
 
-/// Verifies live desktop standalone backplot capture.
-pub fn verify_gui_backplot_capture(cap: &McpGuiBackplotCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.in_backplot_mode,
-        "desktop workspace did not switch into WorkspaceMode::GCodeBackplot"
-    );
-    ensure_step!(
-        cap.report_passed,
-        "standalone backplot report did not pass for valid multi-pass external G-code"
-    );
-    ensure_step!(
-        cap.removed_volume_mm3 > 0.0,
-        "standalone backplot removed_volume_mm3 must be > 0, got {}",
-        cap.removed_volume_mm3
-    );
-    ensure_step!(
-        cap.project_unmutated,
-        "gui_open_gcode_backplot mutated or dirtied the active CAM project"
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_gui_backplot_capture(cap: &McpGuiBackplotCapture) {
+        cap.in_backplot_mode => "desktop workspace did not switch into WorkspaceMode::GCodeBackplot";
+        cap.report_passed => "standalone backplot report did not pass for valid multi-pass external G-code";
+        cap.removed_volume_mm3 > 0.0 => "standalone backplot removed_volume_mm3 must be > 0, got {}",
+        cap.removed_volume_mm3;
+        cap.project_unmutated => "gui_open_gcode_backplot mutated or dirtied the active CAM project";
+    }
 }
 
 // ── Then Steps (strictly read-only) ──────────────────────────────────────────────────────────────
@@ -818,24 +689,6 @@ fn check_surface(world: &mut BddWorld, label: &str, required: &[&str]) -> Result
     verify_mcp_surface_action_capture(&cap, required)
 }
 
-fn then_cad_inspect_positive_faces(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
-    world.record_observation("mcp_cad_faces", cap.cad_face_count.to_string());
-    verify_mcp_cad_inspect_faces(&cap)
-}
-
-fn then_project_model_list_non_empty(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
-    world.record_observation("mcp_model_count", cap.model_count.to_string());
-    verify_mcp_project_model_list(&cap)
-}
-
-fn then_catalog_lists_materials(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
-    world.record_observation("mcp_materials", cap.material_count.to_string());
-    verify_mcp_catalog_materials(&cap)
-}
-
 fn then_catalog_lists_machines_and_posts(world: &mut BddWorld) -> Result<(), StepError> {
     let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
     world.record_observation(
@@ -843,12 +696,6 @@ fn then_catalog_lists_machines_and_posts(world: &mut BddWorld) -> Result<(), Ste
         format!("machines={} posts={}", cap.machine_count, cap.post_count),
     );
     verify_mcp_catalog_machines_and_posts(&cap)
-}
-
-fn then_advisor_returns_report(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.mcp_automation.full_surface.surface_action.clone());
-    world.record_observation("mcp_advisor_ok", cap.advisor_ok.to_string());
-    verify_mcp_advisor_report(&cap)
 }
 
 fn then_every_automation_resource_returns_structured_data(
@@ -907,18 +754,6 @@ fn then_stdio_transport_returns_consistent_results(world: &mut BddWorld) -> Resu
         ),
     );
     verify_stdio_transport_capture(&cap)
-}
-
-fn then_desktop_focuses_browser_item(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("gui_focus_item")?;
-    let cap = require_state!(world.mcp_automation.full_surface.gui_focus.clone());
-    verify_gui_focus_item_ok(&cap)
-}
-
-fn then_desktop_selects_target_model(world: &mut BddWorld) -> Result<(), StepError> {
-    world.require_gui("gui_select_model")?;
-    let cap = require_state!(world.mcp_automation.full_surface.gui_focus.clone());
-    verify_gui_select_model_ok(&cap)
 }
 
 fn then_desktop_frames_setup_part(world: &mut BddWorld) -> Result<(), StepError> {

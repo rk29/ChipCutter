@@ -45,16 +45,20 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the main window displays the Welcome screen directly with no separate Welcome dialog when no project tabs are open",
-        then_verify_zero_tab_welcome_screen,
+        then_slot!(nesting_patterns.zero_tab_welcome => verify_zero_tab_welcome_screen),
     );
     reg.then(
         "opening the project creates the first workspace tab and enters the project workspace",
-        then_verify_first_workspace_tab_opened,
+        then_slot!(nesting_patterns.first_open_tab => verify_first_workspace_tab_opened),
     );
 
     reg.given(
         "distinct edits and selections have been made in each open project tab",
-        given_distinct_edits_in_each_tab,
+        |world| {
+            when_edit_select_and_switch_tabs(world)?;
+            world.gui_state.inspectors_modals.undo_hook = Some(undo_active_tab_isolation);
+            Ok(())
+        },
     );
     reg.when(
         "I switch tabs after editing distinct items in each project tab",
@@ -62,24 +66,24 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "each open project appears in its own workspace tab",
-        then_verify_distinct_workspace_tabs,
+        then_slot!(nesting_patterns.tab_isolation => verify_distinct_workspace_tabs),
     );
     reg.then(
         "switching between open workspace tabs isolates each tab's active selection and 3D viewport geometry",
-        then_verify_tab_isolation,
+        then_slot!(nesting_patterns.tab_isolation => verify_tab_isolation),
     );
     reg.then(
         "the active tab reflects the undone state",
-        then_verify_active_tab_undone,
+        then_slot!(nesting_patterns.tab_undo_isolation => verify_active_tab_undone),
     );
     reg.then(
         "the other open tab preserves its edit history",
-        then_verify_other_tab_edit_history_preserved,
+        then_slot!(nesting_patterns.tab_undo_isolation => verify_other_tab_edit_history_preserved),
     );
 
     reg.given(
         "an open desktop workspace with two distinct saved projects open in separate workspace tabs",
-        given_two_distinct_saved_project_tabs,
+        |world| { given_fresh_zero_tab_desktop_workspace(world)?; when_open_first_saved_project(world)?; when_open_second_saved_project(world)?; Ok(()) },
     );
     reg.when(
         "I open the first project file again from the desktop workspace",
@@ -116,28 +120,28 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "closing the clean project tab closes it immediately without prompting",
-        then_verify_clean_tab_closed_immediately,
+        then_slot!(nesting_patterns.close_clean_obs => verify_clean_tab_closed_immediately),
     );
     reg.then(
         "canceling the confirmation prompt preserves the edited project tab open",
-        then_verify_cancel_preserves_dirty_tab,
+        then_slot!(nesting_patterns.close_cancel_obs => verify_cancel_dirty_tab_close),
     );
     reg.then(
         "choosing discard prompts for unsaved changes and closes the edited project tab",
-        then_verify_discard_closes_dirty_tab,
+        then_slot!(nesting_patterns.close_discard_obs => verify_discard_dirty_tab_close),
     );
     reg.then(
         "choosing save prompts, writes the edited project to disk, and closes the tab",
-        then_verify_save_closes_dirty_tab,
+        then_slot!(nesting_patterns.close_save_obs => verify_save_dirty_tab_close),
     );
     reg.then(
         "closing the final open project tab returns the main window to the Welcome screen with no open tabs",
-        then_verify_final_tab_close_returns_welcome,
+        then_slot!(nesting_patterns.close_save_obs => verify_final_tab_close_returns_welcome),
     );
 
     reg.given(
         "an open desktop workspace with multiple open project tabs including unsaved changes",
-        given_multiple_tabs_with_unsaved_changes,
+        given_clean_and_two_dirty_project_tabs,
     );
     reg.when_param(
         "I inspect the workspace project tab bar in {theme:WorkspaceThemeKind} theme",
@@ -149,11 +153,14 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the workspace project tab bar maintains height drift within 1 px and zero missing glyphs",
-        then_verify_single_theme_tab_bar_stable,
+        |world| {
+            let obs = require_state!(world.nesting_patterns.tab_bar_themes.last());
+            verify_single_theme_tab_bar_stability(obs)
+        },
     );
     reg.then(
         "closing all open project tabs closes every tab and returns the main window to the Welcome screen with 0 open tabs",
-        then_verify_close_all_tabs_returns_welcome,
+        then_slot!(nesting_patterns.close_all_obs => verify_close_all_tabs_outcome),
     );
 
     // ── nesting_patterns_and_shared_tabs_ui.feature ─────────────────────────────────────────────
@@ -191,7 +198,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the Measure tool reports the mirrored twin flagged mirrored across X",
-        then_verify_mirror_x_flagged,
+        then_slot!(nesting_patterns.pattern_measure_obs => verify_mirror_x_flagged),
     );
     reg.then_template(
         "the mirrored twin is equidistant from X equals {offset:VarNum} mm with matching Y and Z",
@@ -199,7 +206,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the active setup contains 1 placed instance at the original pre-pattern position and orientation",
-        then_verify_pattern_undo_restored_pose,
+        |world| { let pre = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref()); let undo = require_state!(world.nesting_patterns.pattern_undo_obs.as_ref()); verify_pattern_undo_restored_pose(pre, undo) },
     );
 
     reg.when(
@@ -212,7 +219,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the Setup Inspector reports utilization in 0 to 100 percent, placed parts within sheet bounds, and exact unplaced overflow count",
-        then_verify_inspector_nesting_utilization_and_overflow,
+        then_slot!(nesting_patterns.inspector_nesting_run => verify_inspector_nesting_feedback),
     );
 
     reg.given(
@@ -229,19 +236,19 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "shared holding tabs are enabled on the contour operation",
-        then_verify_shared_tabs_enabled_on_contour,
+        then_slot!(nesting_patterns.shared_tabs_ui => verify_shared_tabs_ui_enabled),
     );
     reg.then(
         "the Contour Operation Inspector shared-tab controls maintain layout drift within 1 px and zero exotic glyphs",
-        then_verify_contour_shared_tabs_stability,
+        then_slot!(nesting_patterns.shared_tabs_ui => verify_contour_shared_tabs_stability),
     );
     reg.then(
         "the Setup Inspector pattern and nesting controls maintain layout drift within 1 px",
-        then_verify_setup_pattern_nesting_drift,
+        then_slot!(nesting_patterns.inspector_stability => verify_inspector_ui_drift_only),
     );
     reg.then(
         "the Setup Inspector pattern and nesting controls render with zero exotic glyphs",
-        then_verify_setup_pattern_nesting_glyphs,
+        then_slot!(nesting_patterns.inspector_stability => verify_inspector_ui_glyphs_only),
     );
 }
 
@@ -346,55 +353,21 @@ fn when_open_second_saved_project(world: &mut BddWorld) -> Result<(), StepError>
     Ok(())
 }
 
-/// Pure read-only verifier for zero-tab embedded main-window Welcome screen.
-pub fn verify_zero_tab_welcome_screen(obs: &P47ZeroTabWelcomeObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.is_welcome_view && obs.tab_count == 0,
-        "expected zero-tab Welcome View (is_welcome={}, tab_count={})",
+define_multi_verifiers! {
+    pub fn verify_zero_tab_welcome_screen(obs: &P47ZeroTabWelcomeObs) {
+        obs.is_welcome_view && obs.tab_count == 0 => "expected zero-tab Welcome View (is_welcome={}, tab_count={})",
         obs.is_welcome_view,
-        obs.tab_count
-    );
-    ensure_step!(
-        obs.welcome_actions_rendered,
-        "embedded Welcome screen omitted primary action controls"
-    );
-    ensure_step!(
-        obs.no_floating_welcome_modal,
-        "deprecated floating Welcome dialog controls unexpectedly rendered"
-    );
-    ensure_step!(
-        obs.tab_bar_hidden,
-        "project tab bar must be hidden when 0 tabs are open"
-    );
-    ensure_step!(
-        obs.exotic_glyph_violations.is_empty(),
-        "Welcome screen rendered banned exotic glyphs: {:?}",
-        obs.exotic_glyph_violations
-    );
-    Ok(())
-}
-
-fn then_verify_zero_tab_welcome_screen(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.zero_tab_welcome.as_ref());
-    verify_zero_tab_welcome_screen(obs)
-}
-
-/// Pure read-only verifier for opening the first saved project into a workspace tab.
-pub fn verify_first_workspace_tab_opened(obs: &P47OpenedTabObs) -> Result<(), StepError> {
-    ensure_step!(
-        !obs.is_welcome_view && obs.tab_count == 1 && !obs.active_tab_id.is_none(),
-        "expected 1 active project tab leaving Welcome View, got {obs:?}"
-    );
-    ensure_step!(
-        !obs.active_project_name.trim().is_empty(),
-        "opened project tab has empty project name"
-    );
-    Ok(())
-}
-
-fn then_verify_first_workspace_tab_opened(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.first_open_tab.as_ref());
-    verify_first_workspace_tab_opened(obs)
+        obs.tab_count;
+        obs.welcome_actions_rendered => "embedded Welcome screen omitted primary action controls";
+        obs.no_floating_welcome_modal => "deprecated floating Welcome dialog controls unexpectedly rendered";
+        obs.tab_bar_hidden => "project tab bar must be hidden when 0 tabs are open";
+        obs.exotic_glyph_violations.is_empty() => "Welcome screen rendered banned exotic glyphs: {:?}",
+        obs.exotic_glyph_violations;
+    }
+    pub fn verify_first_workspace_tab_opened(obs: &P47OpenedTabObs) {
+        !obs.is_welcome_view && obs.tab_count == 1 && !obs.active_tab_id.is_none() => "expected 1 active project tab leaving Welcome View, got {obs:?}";
+        !obs.active_project_name.trim().is_empty() => "opened project tab has empty project name";
+    }
 }
 
 fn undo_active_tab_isolation(world: &mut BddWorld) -> Result<(), StepError> {
@@ -421,51 +394,25 @@ fn undo_active_tab_isolation(world: &mut BddWorld) -> Result<(), StepError> {
     Ok(())
 }
 
-fn given_distinct_edits_in_each_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    when_edit_select_and_switch_tabs(world)?;
-    world.gui_state.inspectors_modals.undo_hook = Some(undo_active_tab_isolation);
-    Ok(())
-}
-
-/// Pure read-only verifier proving undoing in the active tab restores only that tab.
-pub fn verify_active_tab_undone(obs: &P47TabUndoIsolationObs) -> Result<(), StepError> {
-    ensure_step!(obs.undo_succeeded, "undo in active tab A reported failure");
-    ensure_step!(
-        obs.tab_a_name_after_undo == obs.expected_tab_a_original,
-        "undo did not restore tab A original name '{}' (got '{}')",
+define_multi_verifiers! {
+    pub fn verify_active_tab_undone(obs: &P47TabUndoIsolationObs) {
+        obs.undo_succeeded => "undo in active tab A reported failure";
+        obs.tab_a_name_after_undo == obs.expected_tab_a_original => "undo did not restore tab A original name '{}' (got '{}')",
         obs.expected_tab_a_original,
-        obs.tab_a_name_after_undo
-    );
-    Ok(())
+        obs.tab_a_name_after_undo;
+    }
 }
 
-pub fn verify_other_tab_edit_history_preserved(
-    obs: &P47TabUndoIsolationObs,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.tab_b_name_after_undo == obs.expected_tab_b_edited && obs.tab_b_undo_len_after != 0,
-        "undo in tab A leaked into tab B (got name='{}', expected='{}', undo_len={})",
+define_capture_verifiers! {
+    pub fn verify_other_tab_edit_history_preserved(obs: &P47TabUndoIsolationObs) => obs.tab_b_name_after_undo == obs.expected_tab_b_edited && obs.tab_b_undo_len_after != 0, "undo in tab A leaked into tab B (got name='{}', expected='{}', undo_len={})",
         obs.tab_b_name_after_undo,
         obs.expected_tab_b_edited,
-        obs.tab_b_undo_len_after
-    );
-    Ok(())
+        obs.tab_b_undo_len_after;
 }
 
-#[cfg(test)]
-pub fn verify_tab_undo_isolation(obs: &P47TabUndoIsolationObs) -> Result<(), StepError> {
-    verify_active_tab_undone(obs)?;
-    verify_other_tab_edit_history_preserved(obs)
-}
-
-fn then_verify_active_tab_undone(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.tab_undo_isolation.as_ref());
-    verify_active_tab_undone(obs)
-}
-
-fn then_verify_other_tab_edit_history_preserved(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.tab_undo_isolation.as_ref());
-    verify_other_tab_edit_history_preserved(obs)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_tab_undo_isolation(obs: &P47TabUndoIsolationObs) => [verify_active_tab_undone, verify_other_tab_edit_history_preserved];
 }
 
 fn given_single_dirty_project_tab(world: &mut BddWorld) -> Result<(), StepError> {
@@ -521,61 +468,26 @@ fn when_edit_select_and_switch_tabs(world: &mut BddWorld) -> Result<(), StepErro
     Ok(())
 }
 
-/// Pure read-only verifier ensuring multiple opened projects each appear in their own tab.
-pub fn verify_distinct_workspace_tabs(obs: &P47TabIsolationObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.tab_count >= 2 && obs.tab_titles.len() >= 2,
-        "expected >= 2 distinct workspace tabs, got count={} titles={:?}",
+define_multi_verifiers! {
+    pub fn verify_distinct_workspace_tabs(obs: &P47TabIsolationObs) {
+        obs.tab_count >= 2 && obs.tab_titles.len() >= 2 => "expected >= 2 distinct workspace tabs, got count={} titles={:?}",
         obs.tab_count,
-        obs.tab_titles
-    );
-    ensure_step!(
-        obs.tab_a_name != obs.tab_b_name,
-        "distinct project tabs collapsed to identical name '{}'",
-        obs.tab_a_name
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier ensuring selection focus, undo stacks, and 3D CAD revisions are isolated.
-pub fn verify_tab_isolation(obs: &P47TabIsolationObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.tab_a_focus_isolated && obs.tab_b_focus_isolated,
-        "inspector selection leaked across tabs (a_ok={}, b_ok={})",
+        obs.tab_titles;
+        obs.tab_a_name != obs.tab_b_name => "distinct project tabs collapsed to identical name '{}'",
+        obs.tab_a_name;
+    }
+    pub fn verify_tab_isolation(obs: &P47TabIsolationObs) {
+        obs.tab_a_focus_isolated && obs.tab_b_focus_isolated => "inspector selection leaked across tabs (a_ok={}, b_ok={})",
         obs.tab_a_focus_isolated,
-        obs.tab_b_focus_isolated
-    );
-    ensure_step!(
-        obs.tab_a_undo_len != 0 && obs.tab_b_undo_len != 0 && obs.tab_a_undo_isolated,
-        "undo history not isolated across tabs (a_undo={}, b_undo={}, isolated={})",
+        obs.tab_b_focus_isolated;
+        obs.tab_a_undo_len != 0 && obs.tab_b_undo_len != 0 && obs.tab_a_undo_isolated => "undo history not isolated across tabs (a_undo={}, b_undo={}, isolated={})",
         obs.tab_a_undo_len,
         obs.tab_b_undo_len,
-        obs.tab_a_undo_isolated
-    );
-    ensure_step!(
-        obs.tab_a_cad_rev != 0 && obs.tab_b_cad_rev != 0 && obs.tab_a_cad_rev != obs.tab_b_cad_rev,
-        "3D viewport CAD revisions not isolated across tabs (rev_a={}, rev_b={})",
+        obs.tab_a_undo_isolated;
+        obs.tab_a_cad_rev != 0 && obs.tab_b_cad_rev != 0 && obs.tab_a_cad_rev != obs.tab_b_cad_rev => "3D viewport CAD revisions not isolated across tabs (rev_a={}, rev_b={})",
         obs.tab_a_cad_rev,
-        obs.tab_b_cad_rev
-    );
-    Ok(())
-}
-
-fn then_verify_distinct_workspace_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.tab_isolation.as_ref());
-    verify_distinct_workspace_tabs(obs)
-}
-
-fn then_verify_tab_isolation(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.tab_isolation.as_ref());
-    verify_tab_isolation(obs)
-}
-
-fn given_two_distinct_saved_project_tabs(world: &mut BddWorld) -> Result<(), StepError> {
-    given_fresh_zero_tab_desktop_workspace(world)?;
-    when_open_first_saved_project(world)?;
-    when_open_second_saved_project(world)?;
-    Ok(())
+        obs.tab_b_cad_rev;
+    }
 }
 
 fn when_reopen_first_project_file(world: &mut BddWorld) -> Result<(), StepError> {
@@ -596,23 +508,13 @@ fn when_reopen_first_project_file(world: &mut BddWorld) -> Result<(), StepError>
     Ok(())
 }
 
-/// Pure read-only verifier ensuring re-opening an already-open path focuses the existing tab.
-pub fn verify_duplicate_open_focuses_existing(
-    expected_tab_id: u64,
-    expected_tab_count: usize,
-    obs: &P47OpenedTabObs,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.tab_count == expected_tab_count,
-        "re-opening existing project created duplicate tab (expected {expected_tab_count}, got {})",
-        obs.tab_count
-    );
-    ensure_step!(
-        obs.active_tab_id == Some(expected_tab_id),
-        "re-opening existing project did not focus tab {expected_tab_id} (got {:?})",
-        obs.active_tab_id
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_duplicate_open_focuses_existing(expected_tab_id: u64, expected_tab_count: usize, obs: &P47OpenedTabObs) {
+        obs.tab_count == expected_tab_count => "re-opening existing project created duplicate tab (expected {expected_tab_count}, got {})",
+        obs.tab_count;
+        obs.active_tab_id == Some(expected_tab_id) => "re-opening existing project did not focus tab {expected_tab_id} (got {:?})",
+        obs.active_tab_id;
+    }
 }
 
 fn then_verify_duplicate_open_focuses_existing_tab(world: &mut BddWorld) -> Result<(), StepError> {
@@ -727,44 +629,17 @@ fn when_close_remaining_dirty_tab_and_save(world: &mut BddWorld) -> Result<(), S
     Ok(())
 }
 
-/// Pure read-only verifier for closing a clean tab without prompting.
-pub fn verify_clean_tab_closed_immediately(obs: &P47TabCloseObs) -> Result<(), StepError> {
-    ensure_step!(
-        !obs.prompted_unsaved,
-        "closing a clean tab unexpectedly displayed unsaved-changes prompt"
-    );
-    ensure_step!(
-        !obs.tab_still_open,
-        "clean tab remained open after close request"
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_clean_tab_closed_immediately(obs: &P47TabCloseObs) {
+        !obs.prompted_unsaved => "closing a clean tab unexpectedly displayed unsaved-changes prompt";
+        !obs.tab_still_open => "clean tab remained open after close request";
+    }
 }
 
-/// Pure read-only verifier for canceling a dirty-tab close prompt.
-pub fn verify_cancel_dirty_tab_close(cancel: &P47TabCloseObs) -> Result<(), StepError> {
-    ensure_step!(
-        cancel.prompted_unsaved && cancel.tab_still_open,
-        "Cancel on dirty tab must prompt and preserve the tab: {cancel:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for discarding a dirty tab.
-pub fn verify_discard_dirty_tab_close(discard: &P47TabCloseObs) -> Result<(), StepError> {
-    ensure_step!(
-        discard.prompted_unsaved && !discard.tab_still_open,
-        "Discard on dirty tab must prompt and close the tab: {discard:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier for saving and closing a dirty tab.
-pub fn verify_save_dirty_tab_close(save: &P47TabCloseObs) -> Result<(), StepError> {
-    ensure_step!(
-        save.prompted_unsaved && !save.tab_still_open && save.saved_to_disk_ok,
-        "Save & Close on dirty tab must prompt, save, and close the tab: {save:?}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_cancel_dirty_tab_close(cancel: &P47TabCloseObs) => cancel.prompted_unsaved && cancel.tab_still_open, "Cancel on dirty tab must prompt and preserve the tab: {cancel:?}";
+    pub fn verify_discard_dirty_tab_close(discard: &P47TabCloseObs) => discard.prompted_unsaved && !discard.tab_still_open, "Discard on dirty tab must prompt and close the tab: {discard:?}";
+    pub fn verify_save_dirty_tab_close(save: &P47TabCloseObs) => save.prompted_unsaved && !save.tab_still_open && save.saved_to_disk_ok, "Save & Close on dirty tab must prompt, save, and close the tab: {save:?}";
 }
 
 /// Pure read-only verifier for Cancel, Discard, and Save dirty-tab close outcomes.
@@ -779,42 +654,8 @@ pub fn verify_dirty_tab_close_outcomes(
     verify_save_dirty_tab_close(save)
 }
 
-/// Pure read-only verifier ensuring closing the final tab returns to the zero-tab Welcome View.
-pub fn verify_final_tab_close_returns_welcome(obs: &P47TabCloseObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.tab_count == 0 && obs.is_welcome_view,
-        "closing final tab did not return to zero-tab Welcome View: {obs:?}"
-    );
-    Ok(())
-}
-
-fn then_verify_clean_tab_closed_immediately(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.close_clean_obs.as_ref());
-    verify_clean_tab_closed_immediately(obs)
-}
-
-fn then_verify_cancel_preserves_dirty_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.close_cancel_obs.as_ref());
-    verify_cancel_dirty_tab_close(obs)
-}
-
-fn then_verify_discard_closes_dirty_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.close_discard_obs.as_ref());
-    verify_discard_dirty_tab_close(obs)
-}
-
-fn then_verify_save_closes_dirty_tab(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.close_save_obs.as_ref());
-    verify_save_dirty_tab_close(obs)
-}
-
-fn then_verify_final_tab_close_returns_welcome(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.close_save_obs.as_ref());
-    verify_final_tab_close_returns_welcome(obs)
-}
-
-fn given_multiple_tabs_with_unsaved_changes(world: &mut BddWorld) -> Result<(), StepError> {
-    given_clean_and_two_dirty_project_tabs(world)
+define_capture_verifiers! {
+    pub fn verify_final_tab_close_returns_welcome(obs: &P47TabCloseObs) => obs.tab_count == 0 && obs.is_welcome_view, "closing final tab did not return to zero-tab Welcome View: {obs:?}";
 }
 
 fn when_inspect_tab_bar_in_theme(
@@ -848,27 +689,17 @@ fn when_close_all_tabs_and_resolve(world: &mut BddWorld) -> Result<(), StepError
     Ok(())
 }
 
-/// Pure read-only verifier ensuring top project tab bar height stays stable (`<= 1.0 px`) with zero
-/// missing glyphs in a single theme.
-pub fn verify_single_theme_tab_bar_stability(obs: &P47TabBarThemeObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.tab_bar_rendered && obs.heights_px.len() >= 8,
-        "tab bar did not render across multi-frame audit in '{}' theme",
-        obs.theme_label
-    );
-    ensure_step!(
-        obs.max_drift_px <= 1.0,
-        "tab bar height drifted {:.2} px (> 1.0 px) in '{}' theme",
+define_multi_verifiers! {
+    pub fn verify_single_theme_tab_bar_stability(obs: &P47TabBarThemeObs) {
+        obs.tab_bar_rendered && obs.heights_px.len() >= 8 => "tab bar did not render across multi-frame audit in '{}' theme",
+        obs.theme_label;
+        obs.max_drift_px <= 1.0 => "tab bar height drifted {:.2} px (> 1.0 px) in '{}' theme",
         obs.max_drift_px,
-        obs.theme_label
-    );
-    ensure_step!(
-        obs.exotic_glyph_violations.is_empty(),
-        "tab bar rendered exotic glyphs in '{}' theme: {:?}",
+        obs.theme_label;
+        obs.exotic_glyph_violations.is_empty() => "tab bar rendered exotic glyphs in '{}' theme: {:?}",
         obs.theme_label,
-        obs.exotic_glyph_violations
-    );
-    Ok(())
+        obs.exotic_glyph_violations;
+    }
 }
 
 /// Pure read-only verifier ensuring top project tab bar height stays stable (`<= 1.0 px`) with zero
@@ -886,27 +717,11 @@ pub fn verify_tab_bar_theme_stability(obs_list: &[P47TabBarThemeObs]) -> Result<
     Ok(())
 }
 
-/// Pure read-only verifier for `Close All Tabs` returning cleanly to the zero-tab Welcome screen.
-pub fn verify_close_all_tabs_outcome(obs: &P47CloseAllTabsObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.prompted_unsaved,
-        "Close All Tabs with dirty tabs did not show unsaved-changes confirmation prompt"
-    );
-    ensure_step!(
-        obs.final_tab_count == 0 && obs.returned_to_welcome && obs.tab_bar_hidden,
-        "Close All Tabs did not return cleanly to zero-tab Welcome View: {obs:?}"
-    );
-    Ok(())
-}
-
-fn then_verify_single_theme_tab_bar_stable(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.tab_bar_themes.last());
-    verify_single_theme_tab_bar_stability(obs)
-}
-
-fn then_verify_close_all_tabs_returns_welcome(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.close_all_obs.as_ref());
-    verify_close_all_tabs_outcome(obs)
+define_multi_verifiers! {
+    pub fn verify_close_all_tabs_outcome(obs: &P47CloseAllTabsObs) {
+        obs.prompted_unsaved => "Close All Tabs with dirty tabs did not show unsaved-changes confirmation prompt";
+        obs.final_tab_count == 0 && obs.returned_to_welcome && obs.tab_bar_hidden => "Close All Tabs did not return cleanly to zero-tab Welcome View: {obs:?}";
+    }
 }
 
 // ── Setup Inspector Patterns, 2D Sheet Nesting, & Shared Holding Tabs UI ─────────────────────────
@@ -1037,18 +852,10 @@ fn when_apply_mirror_x_pattern_in_inspector(
     Ok(())
 }
 
-/// Pure read-only verifier checking exact active setup placed-instance count.
-pub fn verify_pattern_instance_count(
-    obs: &P47PatternMeasureObs,
-    expected_count: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.placement_count_after == expected_count,
-        "expected {expected_count} placed instances for {:?} pattern, got {}",
+define_capture_verifiers! {
+    pub fn verify_pattern_instance_count(obs: &P47PatternMeasureObs, expected_count: usize) => obs.placement_count_after == expected_count, "expected {expected_count} placed instances for {:?} pattern, got {}",
         obs.mode,
-        obs.placement_count_after
-    );
-    Ok(())
+        obs.placement_count_after;
 }
 
 /// Pure read-only verifier checking Measure-tool horizontal/vertical gaps on a 3x2 rectangular array.
@@ -1162,24 +969,17 @@ pub fn verify_polar_pattern_measure_radius(
     Ok(())
 }
 
-/// Pure read-only verifier checking Measure-tool X-mirror equidistance, identical Y/Z, and mirror flag.
-/// Pure read-only verifier checking X-mirror mirrored flag on part 2.
-pub fn verify_mirror_x_flagged(obs: &P47PatternMeasureObs) -> Result<(), StepError> {
-    ensure_step!(
+define_multi_verifiers! {
+    pub fn verify_mirror_x_flagged(obs: &P47PatternMeasureObs) {
         obs.mode == PartPatternUiMode::Mirrored
             && obs.pairs.len() >= 3
             && obs.mirrored_flags.len() >= 2
-            && obs.instance_centers_wcs.len() >= 2,
-        "expected X-mirror observations for 2 instances, got mode={:?} pairs={}",
+            && obs.instance_centers_wcs.len() >= 2 => "expected X-mirror observations for 2 instances, got mode={:?} pairs={}",
         obs.mode,
-        obs.pairs.len()
-    );
-    ensure_step!(
-        !obs.mirrored_flags[0] && obs.mirrored_flags[1],
-        "expected part 1 unmirrored and part 2 flagged mirrored across X, got {:?}",
-        obs.mirrored_flags
-    );
-    Ok(())
+        obs.pairs.len();
+        !obs.mirrored_flags[0] && obs.mirrored_flags[1] => "expected part 1 unmirrored and part 2 flagged mirrored across X, got {:?}",
+        obs.mirrored_flags;
+    }
 }
 
 /// Pure read-only verifier checking X-mirror equidistance from X=$offset with matching Y and Z.
@@ -1287,11 +1087,6 @@ fn then_verify_polar_pattern_measured_radius(
     verify_polar_pattern_measure_radius(obs, count, radius)
 }
 
-fn then_verify_mirror_x_flagged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref());
-    verify_mirror_x_flagged(obs)
-}
-
 fn then_verify_mirror_x_equidistant(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -1299,12 +1094,6 @@ fn then_verify_mirror_x_equidistant(
     let offset = args.var_num("offset")?;
     let obs = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref());
     verify_mirror_x_equidistant(obs, offset)
-}
-
-fn then_verify_pattern_undo_restored_pose(world: &mut BddWorld) -> Result<(), StepError> {
-    let pre = require_state!(world.nesting_patterns.pattern_measure_obs.as_ref());
-    let undo = require_state!(world.nesting_patterns.pattern_undo_obs.as_ref());
-    verify_pattern_undo_restored_pose(pre, undo)
 }
 
 /// Pure read-only verifier for legacy multi-pattern test helper.
@@ -1436,13 +1225,6 @@ pub fn verify_inspector_nesting_feedback(obs: &P47InspectorNestingObs) -> Result
     Ok(())
 }
 
-fn then_verify_inspector_nesting_utilization_and_overflow(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.inspector_nesting_run.as_ref());
-    verify_inspector_nesting_feedback(obs)
-}
-
 fn when_enable_shared_tabs_in_contour_inspector(world: &mut BddWorld) -> Result<(), StepError> {
     let NestingPatternsGuiOutcome::SharedTabsEnabled(obs) = run_p47_gui(
         world,
@@ -1471,90 +1253,37 @@ fn when_inspect_setup_pattern_nesting_stability(world: &mut BddWorld) -> Result<
     Ok(())
 }
 
-/// Pure read-only verifier ensuring shared holding tabs are enabled on the Contour2D operation.
-pub fn verify_shared_tabs_ui_enabled(obs: &P47SharedTabsUiObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.tabs_enabled && obs.shared_tabs_enabled,
-        "Contour2D shared holding tabs not enabled via Operation Inspector: {obs:?}"
-    );
-    ensure_step!(
-        obs.silhouettes_selected,
-        "PartOuterSilhouettes not selected via Contour2D Geometry tab"
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier ensuring Contour shared-tab inspector maintains `<= 1.0 px` drift & 0 exotic glyphs.
-pub fn verify_contour_shared_tabs_stability(obs: &P47SharedTabsUiObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.frames_checked >= 8,
-        "expected >= 8 stability frames checked on Contour Passes tab, got {}",
-        obs.frames_checked
-    );
-    ensure_step!(
-        obs.contour_passes_max_drift_px <= 1.0,
-        "Contour Passes tab layout drift exceeded 1.0 px: {:.2} px",
-        obs.contour_passes_max_drift_px
-    );
-    ensure_step!(
-        obs.exotic_glyph_violations.is_empty(),
-        "Contour Passes tab rendered banned exotic glyphs: {:?}",
-        obs.exotic_glyph_violations
-    );
-    Ok(())
-}
-
-/// Pure read-only verifier ensuring pattern & nesting Setup Inspector controls maintain `<= 1.0 px`
-/// multi-frame layout stability and zero exotic glyphs.
-pub fn verify_inspector_ui_drift_only(obs: &P47InspectorStabilityObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.frames_checked >= 8,
-        "expected >= 8 stability frames checked, got {}",
-        obs.frames_checked
-    );
-    ensure_step!(
+define_multi_verifiers! {
+    pub fn verify_shared_tabs_ui_enabled(obs: &P47SharedTabsUiObs) {
+        obs.tabs_enabled && obs.shared_tabs_enabled => "Contour2D shared holding tabs not enabled via Operation Inspector: {obs:?}";
+        obs.silhouettes_selected => "PartOuterSilhouettes not selected via Contour2D Geometry tab";
+    }
+    pub fn verify_contour_shared_tabs_stability(obs: &P47SharedTabsUiObs) {
+        obs.frames_checked >= 8 => "expected >= 8 stability frames checked on Contour Passes tab, got {}",
+        obs.frames_checked;
+        obs.contour_passes_max_drift_px <= 1.0 => "Contour Passes tab layout drift exceeded 1.0 px: {:.2} px",
+        obs.contour_passes_max_drift_px;
+        obs.exotic_glyph_violations.is_empty() => "Contour Passes tab rendered banned exotic glyphs: {:?}",
+        obs.exotic_glyph_violations;
+    }
+    pub fn verify_inspector_ui_drift_only(obs: &P47InspectorStabilityObs) {
+        obs.frames_checked >= 8 => "expected >= 8 stability frames checked, got {}",
+        obs.frames_checked;
         obs.setup_pattern_max_drift_px <= 1.0
             && obs.setup_nesting_max_drift_px <= 1.0
-            && obs.contour_passes_max_drift_px <= 1.0,
-        "inspector layout drift exceeded 1.0 px: pattern={:.2}, nesting={:.2}, contour_passes={:.2}",
+            && obs.contour_passes_max_drift_px <= 1.0 => "inspector layout drift exceeded 1.0 px: pattern={:.2}, nesting={:.2}, contour_passes={:.2}",
         obs.setup_pattern_max_drift_px,
         obs.setup_nesting_max_drift_px,
-        obs.contour_passes_max_drift_px
-    );
-    Ok(())
+        obs.contour_passes_max_drift_px;
+    }
 }
 
-pub fn verify_inspector_ui_glyphs_only(obs: &P47InspectorStabilityObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.exotic_glyph_violations.is_empty(),
-        "inspector controls rendered banned exotic glyphs: {:?}",
-        obs.exotic_glyph_violations
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_inspector_ui_glyphs_only(obs: &P47InspectorStabilityObs) => obs.exotic_glyph_violations.is_empty(), "inspector controls rendered banned exotic glyphs: {:?}",
+        obs.exotic_glyph_violations;
 }
 
-#[cfg(test)]
-pub fn verify_inspector_ui_stability(obs: &P47InspectorStabilityObs) -> Result<(), StepError> {
-    verify_inspector_ui_drift_only(obs)?;
-    verify_inspector_ui_glyphs_only(obs)
-}
-
-fn then_verify_shared_tabs_enabled_on_contour(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.shared_tabs_ui.as_ref());
-    verify_shared_tabs_ui_enabled(obs)
-}
-
-fn then_verify_contour_shared_tabs_stability(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.shared_tabs_ui.as_ref());
-    verify_contour_shared_tabs_stability(obs)
-}
-
-fn then_verify_setup_pattern_nesting_drift(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.inspector_stability.as_ref());
-    verify_inspector_ui_drift_only(obs)
-}
-
-fn then_verify_setup_pattern_nesting_glyphs(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.nesting_patterns.inspector_stability.as_ref());
-    verify_inspector_ui_glyphs_only(obs)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_inspector_ui_stability(obs: &P47InspectorStabilityObs) => [verify_inspector_ui_drift_only, verify_inspector_ui_glyphs_only];
 }

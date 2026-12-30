@@ -58,7 +58,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_param(
         "project validation reports a {fault:ProjectValidationFault} error",
-        then_validation_reports_fault_error,
+        |world, fault: ProjectValidationFault| {
+            let report =
+                require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
+            verify_validation_fault_reported(report, fault)
+        },
     );
 
     // Pure-2D sheet project creation + sketch/op reordering
@@ -72,7 +76,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the reordered sketches and operations appear in the updated sequence",
-        then_reordered_sketches_and_ops_match_sequence,
+        |world| {
+            let project = world.require_project()?;
+            let obs = require_state!(world.project_state.p45_m3.pure_2d_reorder.as_ref());
+            verify_pure_2d_reordered_sequence(project, world.active_setup_idx, obs)
+        },
     );
 
     // Multi-setup batch G-code export
@@ -86,7 +94,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "every setup exports a non-empty G-code file containing G0 or G1 motion with file count at least setup count",
-        then_every_setup_exports_valid_gcode,
+        then_slot!(project_state.p45_m3.batch_export => verify_batch_export_all_setups),
     );
 
     // Keep-out promotion/detachment & fixture-plate hardware mutations (single-action, current-state)
@@ -98,10 +106,23 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a 3-axis project with a shared keep-out linked to an operation",
         given_project_with_linked_shared_keepout,
     );
-    reg.when(
-        "I promote the local keep-out to a shared region",
-        when_promote_local_keepout_to_shared,
-    );
+    reg.when("I promote the local keep-out to a shared region", |world| {
+        let mut project = require_state!(world.take_project_doc(), "project");
+        let res =
+            world
+                .driver
+                .promote_local_keepout_to_shared(&mut project, world.active_setup_idx, 0);
+        world.install_project(project);
+        let promoted_shared_id = res?;
+        world.mark_driver_exercised();
+        if let Some(st) = world.project_state.p45_m3.keepout_plate_mutation.as_mut() {
+            st.outcome = Some(DriverKeepoutPlateMutationOutcome {
+                promoted_shared_id,
+                ..DriverKeepoutPlateMutationOutcome::default()
+            });
+        }
+        Ok(())
+    });
     reg.when(
         "I detach the shared keep-out back to local selections",
         when_detach_shared_keepout_to_local,
@@ -116,31 +137,52 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the project contains the promoted shared keep-out region",
-        then_project_contains_promoted_shared_keepout,
+        |world| {
+            let (project, obs) = keepout_plate_obs(world)?;
+            verify_promoted_shared_keepout_present(project, obs)
+        },
     );
     reg.then(
         "the operation links the promoted shared keep-out region",
-        then_op_links_promoted_shared_keepout,
+        |world| {
+            let (project, obs) = keepout_plate_obs(world)?;
+            verify_op_links_promoted_shared_keepout(project, world.active_setup_idx, obs)
+        },
     );
     reg.then(
         "the operation restores independent local keep-out selections",
-        then_op_restores_local_keepout_selections,
+        |world| {
+            let (project, obs) = keepout_plate_obs(world)?;
+            verify_op_restores_local_keepout_selections(project, world.active_setup_idx, obs)
+        },
     );
     reg.then(
         "the detached shared keep-out ID is no longer linked on the operation",
-        then_detached_shared_keepout_unlinked,
+        |world| {
+            let (project, obs) = keepout_plate_obs(world)?;
+            verify_detached_shared_keepout_unlinked(project, world.active_setup_idx, obs)
+        },
     );
     reg.then(
         "the modular fixture plate reflects the updated datum pin protrusion",
-        then_plate_datum_pin_protrusion_updated,
+        |world| {
+            let (project, obs) = keepout_plate_obs(world)?;
+            verify_plate_datum_pin_protrusion(project, world.active_setup_idx, obs)
+        },
     );
     reg.then(
         "the modular fixture plate reflects the rotated clamp yaw",
-        then_plate_clamp_yaw_updated,
+        |world| {
+            let (project, obs) = keepout_plate_obs(world)?;
+            verify_plate_clamp_yaw(project, world.active_setup_idx, obs)
+        },
     );
     reg.then(
         "the removed stop pin is absent from the modular fixture plate",
-        then_plate_stop_pin_absent,
+        |world| {
+            let (project, obs) = keepout_plate_obs(world)?;
+            verify_plate_stop_pin_absent(project, world.active_setup_idx, obs)
+        },
     );
 }
 
@@ -258,14 +300,6 @@ pub fn verify_validation_fault_reported(
         "validation errors did not match expected fault {fault:?}: {errors:?}"
     );
     Ok(())
-}
-
-fn then_validation_reports_fault_error(
-    world: &mut BddWorld,
-    fault: ProjectValidationFault,
-) -> Result<(), StepError> {
-    let report = require_state!(world.cam_2d.validation_report.as_ref(), "validation_report");
-    verify_validation_fault_reported(report, fault)
 }
 
 // ── Pure-2D sheet project creation + sketch/op reordering ────────────────────────────────────────
@@ -423,12 +457,6 @@ pub fn verify_pure_2d_reordered_sequence(
     Ok(())
 }
 
-fn then_reordered_sketches_and_ops_match_sequence(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = world.require_project()?;
-    let obs = require_state!(world.project_state.p45_m3.pure_2d_reorder.as_ref());
-    verify_pure_2d_reordered_sequence(project, world.active_setup_idx, obs)
-}
-
 // ── Multi-setup batch G-code export ──────────────────────────────────────────────────────────────
 
 fn given_multi_setup_project_for_batch_export(world: &mut BddWorld) -> Result<(), StepError> {
@@ -545,11 +573,6 @@ pub fn verify_batch_export_all_setups(obs: &BatchExportObservation) -> Result<()
         );
     }
     Ok(())
-}
-
-fn then_every_setup_exports_valid_gcode(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.project_state.p45_m3.batch_export.as_ref());
-    verify_batch_export_all_setups(obs)
 }
 
 // ── Keep-out promotion/detachment & fixture-plate hardware edits ─────────────────────────────────
@@ -717,23 +740,6 @@ fn given_project_with_linked_shared_keepout(world: &mut BddWorld) -> Result<(), 
     if let Some(st) = world.project_state.p45_m3.keepout_plate_mutation.as_mut() {
         st.outcome = Some(DriverKeepoutPlateMutationOutcome {
             promoted_shared_id: shared_id,
-            ..DriverKeepoutPlateMutationOutcome::default()
-        });
-    }
-    Ok(())
-}
-
-fn when_promote_local_keepout_to_shared(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = require_state!(world.take_project_doc(), "project");
-    let res = world
-        .driver
-        .promote_local_keepout_to_shared(&mut project, world.active_setup_idx, 0);
-    world.install_project(project);
-    let promoted_shared_id = res?;
-    world.mark_driver_exercised();
-    if let Some(st) = world.project_state.p45_m3.keepout_plate_mutation.as_mut() {
-        st.outcome = Some(DriverKeepoutPlateMutationOutcome {
-            promoted_shared_id,
             ..DriverKeepoutPlateMutationOutcome::default()
         });
     }
@@ -1024,27 +1030,11 @@ pub fn verify_keepout_promote_and_detach(
     verify_detached_shared_keepout_unlinked(project, setup_idx, obs)
 }
 
-/// Legacy aggregate fixture-plate hardware verifier (kept for existing negative tests).
-#[cfg(test)]
-pub fn verify_fixture_plate_hardware_mutations(
-    project: &ProjectDocument,
-    setup_idx: usize,
-    obs: &KeepoutPlateMutationObservation,
-) -> Result<(), StepError> {
-    verify_plate_datum_pin_protrusion(project, setup_idx, obs)?;
-    verify_plate_clamp_yaw(project, setup_idx, obs)?;
-    verify_plate_stop_pin_absent(project, setup_idx, obs)
-}
-
-/// Combined keep-out & plate mutation verifier (kept for `p45_m3_negative_tests`).
-#[cfg(test)]
-pub fn verify_keepout_and_plate_mutations(
-    project: &ProjectDocument,
-    setup_idx: usize,
-    obs: &KeepoutPlateMutationObservation,
-) -> Result<(), StepError> {
-    verify_keepout_promote_and_detach(project, setup_idx, obs)?;
-    verify_fixture_plate_hardware_mutations(project, setup_idx, obs)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_fixture_plate_hardware_mutations(project: &ProjectDocument, setup_idx: usize, obs: &KeepoutPlateMutationObservation) => [verify_plate_datum_pin_protrusion, verify_plate_clamp_yaw, verify_plate_stop_pin_absent];
+    #[cfg(test)]
+    pub fn verify_keepout_and_plate_mutations(project: &ProjectDocument, setup_idx: usize, obs: &KeepoutPlateMutationObservation) => [verify_keepout_promote_and_detach, verify_fixture_plate_hardware_mutations];
 }
 
 fn keepout_plate_obs(
@@ -1053,39 +1043,4 @@ fn keepout_plate_obs(
     let project = world.require_project()?;
     let obs = require_state!(world.project_state.p45_m3.keepout_plate_mutation.as_ref());
     Ok((project, obs))
-}
-
-fn then_project_contains_promoted_shared_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let (project, obs) = keepout_plate_obs(world)?;
-    verify_promoted_shared_keepout_present(project, obs)
-}
-
-fn then_op_links_promoted_shared_keepout(world: &mut BddWorld) -> Result<(), StepError> {
-    let (project, obs) = keepout_plate_obs(world)?;
-    verify_op_links_promoted_shared_keepout(project, world.active_setup_idx, obs)
-}
-
-fn then_op_restores_local_keepout_selections(world: &mut BddWorld) -> Result<(), StepError> {
-    let (project, obs) = keepout_plate_obs(world)?;
-    verify_op_restores_local_keepout_selections(project, world.active_setup_idx, obs)
-}
-
-fn then_detached_shared_keepout_unlinked(world: &mut BddWorld) -> Result<(), StepError> {
-    let (project, obs) = keepout_plate_obs(world)?;
-    verify_detached_shared_keepout_unlinked(project, world.active_setup_idx, obs)
-}
-
-fn then_plate_datum_pin_protrusion_updated(world: &mut BddWorld) -> Result<(), StepError> {
-    let (project, obs) = keepout_plate_obs(world)?;
-    verify_plate_datum_pin_protrusion(project, world.active_setup_idx, obs)
-}
-
-fn then_plate_clamp_yaw_updated(world: &mut BddWorld) -> Result<(), StepError> {
-    let (project, obs) = keepout_plate_obs(world)?;
-    verify_plate_clamp_yaw(project, world.active_setup_idx, obs)
-}
-
-fn then_plate_stop_pin_absent(world: &mut BddWorld) -> Result<(), StepError> {
-    let (project, obs) = keepout_plate_obs(world)?;
-    verify_plate_stop_pin_absent(project, world.active_setup_idx, obs)
 }

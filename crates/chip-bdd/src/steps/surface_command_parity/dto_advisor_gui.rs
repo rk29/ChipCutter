@@ -114,7 +114,20 @@ pub fn register(reg: &mut StepRegistry) {
 
     reg.given(
         "a desktop project with generated toolpaths and no completed simulation",
-        given_desktop_project_unverified_generated,
+        |world| {
+            let tool_id =
+                seed_desktop_block_project(world, "Unverified Batch Export", "block_ok.step")?;
+            world.execute_project_command(ProjectCommand::AddOperation {
+                setup_idx: 0,
+                kind: OperationKind::Facing,
+                adaptive_2d: false,
+                name: Some("Unverified Face".to_string()),
+                tool_id,
+                tool_library: None,
+                explicit_id: None,
+            })?;
+            Ok(())
+        },
     );
     reg.when(
         "I request desktop Export All Setups with unverified-export override confirmed",
@@ -420,20 +433,6 @@ fn given_desktop_project_critical_collision(world: &mut BddWorld) -> Result<(), 
         kind: OperationKind::Facing,
         adaptive_2d: false,
         name: Some("Fixture Crash Facing".to_string()),
-        tool_id,
-        tool_library: None,
-        explicit_id: None,
-    })?;
-    Ok(())
-}
-
-fn given_desktop_project_unverified_generated(world: &mut BddWorld) -> Result<(), StepError> {
-    let tool_id = seed_desktop_block_project(world, "Unverified Batch Export", "block_ok.step")?;
-    world.execute_project_command(ProjectCommand::AddOperation {
-        setup_idx: 0,
-        kind: OperationKind::Facing,
-        adaptive_2d: false,
-        name: Some("Unverified Face".to_string()),
         tool_id,
         tool_library: None,
         explicit_id: None,

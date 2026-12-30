@@ -15,15 +15,15 @@ Feature: Full Command-Line Subcommand Parity for Projects, Setups, Operations, T
   Scenario: Command-line model add registers a secondary part model in the project manifest
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I add a secondary part model via the command-line
-    Then the project model list includes the secondary part model
+    When I run secondary part model add via the command-line
+    Then the project model list confirms secondary part model add
 
   Scenario: Command-line model remove removes an existing secondary part model from the project manifest
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a secondary part model exists in the project
-    When I remove the secondary part model via the command-line
-    Then the project model list does not contain the secondary part model
+    When I run secondary part model remove via the command-line
+    Then the project model list confirms secondary part model remove
 
   Scenario: Command-line setup add creates a secondary setup with G55 WCS slot
     Given a prismatic-block 3D model
@@ -36,29 +36,29 @@ Feature: Full Command-Line Subcommand Parity for Projects, Setups, Operations, T
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a secondary setup exists in the project
-    When I configure fixed-box stock on the secondary setup via the command-line
-    Then the secondary setup persists fixed-box stock
+    When I run secondary setup set-fixed-box-stock via the command-line
+    Then the reloaded project confirms secondary setup set-fixed-box-stock
 
   Scenario: Command-line setup set-post overrides the secondary setup post-processor to linuxcnc
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a secondary setup exists in the project
-    When I override the secondary setup post-processor to linuxcnc via the command-line
-    Then the secondary setup persists post override linuxcnc
+    When I run secondary setup set-post-linuxcnc via the command-line
+    Then the reloaded project confirms secondary setup set-post-linuxcnc
 
   Scenario: Command-line setup duplicate creates a copy of an existing secondary setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a secondary setup exists in the project
-    When I duplicate the secondary setup via the command-line
-    Then the reloaded project includes the duplicated setup
+    When I run secondary setup duplicate via the command-line
+    Then the reloaded project confirms secondary setup duplicate
 
   Scenario: Command-line setup remove deletes an existing secondary setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a secondary setup exists in the project
-    When I remove the secondary setup via the command-line
-    Then the removed secondary setup is absent from the reloaded project
+    When I run secondary setup remove via the command-line
+    Then the reloaded project confirms secondary setup remove
 
   Scenario: Command-line operation select binds a planar pocket face cleanly
     Given a pocketed-plate 3D model
@@ -73,54 +73,54 @@ Feature: Full Command-Line Subcommand Parity for Projects, Setups, Operations, T
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
     And a 2d-pocket operation with a flat-endmill cutter
-    When I suppress the operation via the command-line
-    Then the operation is suppressed in the reloaded project
+    When I run parity operation suppress via the command-line
+    Then the reloaded project confirms parity operation suppress
 
   Scenario: Command-line operation unsuppress restores a suppressed operation to active
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
     And a 2d-pocket operation with a flat-endmill cutter
     And the primary operation is suppressed
-    When I unsuppress the operation via the command-line
-    Then the operation is active in the reloaded project
+    When I run parity operation unsuppress via the command-line
+    Then the reloaded project confirms parity operation unsuppress
 
   Scenario: Command-line operation duplicate creates a cloned operation in the setup
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
     And a 2d-pocket operation with a flat-endmill cutter
-    When I duplicate the operation via the command-line
-    Then the setup contains the duplicated operation
+    When I run parity operation duplicate via the command-line
+    Then the reloaded project confirms parity operation duplicate
 
   Scenario: Command-line operation reorder moves a second operation to the first slot
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
     And a 2d-pocket operation with a flat-endmill cutter
     And a second operation exists in the primary setup
-    When I reorder the second operation to index 0 via the command-line
-    Then the reordered operation appears first in the setup
+    When I run parity operation reorder-second-first via the command-line
+    Then the reloaded project confirms parity operation reorder-second-first
 
   Scenario: Command-line keepout add creates a shared keep-out region
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
     And a 2d-pocket operation with a flat-endmill cutter
-    When I add a shared keep-out region via the command-line
-    Then the project contains the shared keep-out region
+    When I run parity keep-out add via the command-line
+    Then the reloaded project confirms parity keep-out add
 
   Scenario: Command-line keepout edit updates shared keep-out name and clearance
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
     And a 2d-pocket operation with a flat-endmill cutter
     And a shared keep-out region exists in the project
-    When I edit the shared keep-out region via the command-line
-    Then the shared keep-out region persists its updated name and clearance
+    When I run parity keep-out edit via the command-line
+    Then the reloaded project confirms parity keep-out edit
 
   Scenario: Command-line keepout link attaches a shared keep-out region to an operation
     Given a pocketed-plate 3D model
     And a 3-axis setup with rectangular-box stock
     And a 2d-pocket operation with a flat-endmill cutter
     And a shared keep-out region exists in the project
-    When I link the shared keep-out region to the operation via the command-line
-    Then the operation links the shared keep-out ID
+    When I run parity keep-out link via the command-line
+    Then the reloaded project confirms parity keep-out link
 
   Scenario: Command-line keepout apply-to-setup applies a shared keep-out with fixture avoidance
     Given a pocketed-plate 3D model
@@ -128,7 +128,7 @@ Feature: Full Command-Line Subcommand Parity for Projects, Setups, Operations, T
     And a 2d-pocket operation with a flat-endmill cutter
     And a shared keep-out region exists in the project
     When I apply the shared keep-out region to the setup via the command-line
-    Then the operation links the shared keep-out ID
+    Then the reloaded project confirms parity keep-out link
     And the operation enables fixture avoidance
 
   Scenario: Command-line tools remove refuses removing an in-use cutter without force
@@ -151,58 +151,58 @@ Feature: Full Command-Line Subcommand Parity for Projects, Setups, Operations, T
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I edit the project cutter name and stickout via the command-line
-    Then the edited cutter persists its updated name and stickout
+    When I run parity tools edit via the command-line
+    Then the reloaded project confirms parity tools edit
 
   Scenario: Command-line tools duplicate adds a spare cutter copy to the project
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I duplicate the project cutter via the command-line
-    Then the duplicated cutter is present in the project tool library
+    When I run parity tools duplicate via the command-line
+    Then the reloaded project confirms parity tools duplicate
 
   Scenario: Command-line tools prune-unused removes unreferenced project cutters
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
     And an unused spare cutter exists in the project tool library
-    When I prune unused project cutters via the command-line
-    Then the unused spare cutter is absent from the project tool library
+    When I run parity tools prune-unused via the command-line
+    Then the reloaded project confirms parity tools prune-unused
     And the in-use cutter remains in the project tool library
 
   Scenario: Command-line tools preset add saves a material-derived cutting preset
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I add a derived cutting preset to the cutter via the command-line
-    Then the cutter contains the added cutting preset
+    When I run parity tools preset-add via the command-line
+    Then the reloaded project confirms parity tools preset-add
 
   Scenario: Command-line tools preset delete removes an existing cutting preset
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
     And a cutting preset exists on the project cutter
-    When I delete the cutting preset from the cutter via the command-line
-    Then the deleted cutting preset is absent from the cutter
+    When I run parity tools preset-delete via the command-line
+    Then the reloaded project confirms parity tools preset-delete
 
   Scenario: Command-line tools sync-from-machine imports machine-preferred cutters
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a facing operation with a flat-endmill cutter
-    When I sync machine tools from carvera-air via the command-line
-    Then the project tool count increases after machine tool sync
+    When I run parity tools sync-machine via the command-line
+    Then the reloaded project confirms parity tools sync-machine
 
   Scenario: Command-line list-posts outputs built-in post-processor entries
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I list built-in post-processors via the command-line
-    Then the post-processor catalog lists at least 1 built-in entry
+    When I run parity catalog or fixture list-posts via the command-line
+    Then the command-line confirms parity catalog or fixture list-posts
 
   Scenario: Command-line posts inspect reports metadata for grbl
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I inspect the grbl post-processor via the command-line
-    Then post-processor inspection reports post ID grbl
+    When I run parity catalog or fixture inspect-grbl via the command-line
+    Then the command-line confirms parity catalog or fixture inspect-grbl
 
   Scenario: Command-line sample part generation writes a STEP model with non-zero bounds
     Given a prismatic-block 3D model
@@ -214,15 +214,15 @@ Feature: Full Command-Line Subcommand Parity for Projects, Setups, Operations, T
   Scenario: Command-line workholding add-model attaches a custom STEP fixture model to the setup
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
-    When I attach a custom STEP fixture model via the command-line
-    Then the setup workholding list includes the custom STEP fixture ID
+    When I run parity catalog or fixture attach-step-fixture via the command-line
+    Then the command-line confirms parity catalog or fixture attach-step-fixture
 
   Scenario: Command-line workholding remove detaches an attached custom STEP fixture model
     Given a prismatic-block 3D model
     And a 3-axis setup with rectangular-box stock
     And a custom STEP fixture model is attached to the setup
-    When I remove the custom STEP fixture model via the command-line
-    Then the custom STEP fixture ID is absent from the setup workholding list
+    When I run parity catalog or fixture remove-step-fixture via the command-line
+    Then the command-line confirms parity catalog or fixture remove-step-fixture
 
   Scenario: Command-line verify-gcode writes a passing JSON report and non-empty stock STL for a valid program
     Given an external G-code file containing a valid multi-pass cutting program
@@ -239,13 +239,13 @@ Feature: Full Command-Line Subcommand Parity for Projects, Setups, Operations, T
 
   Scenario: Command-line verify-gcode applies inch unit fallback when a program omits modal unit codes
     Given an external G-code file containing an inch-units cutting program without a unit modal code
-    When I run command-line verify-gcode with inch unit fallback
-    Then verify-gcode reports initial_units as inches
+    When I run command-line verify-gcode with inch-fallback options
+    Then verify-gcode confirms inch-fallback parsing
 
   Scenario: Command-line verify-gcode parses absolute arc centers with arc-ijk absolute mode
     Given an external G-code file containing an absolute arc-center cutting program
-    When I run command-line verify-gcode with absolute arc-center mode
-    Then verify-gcode reports passed true for the absolute-arc program
+    When I run command-line verify-gcode with abs-arc options
+    Then verify-gcode confirms abs-arc parsing
 
   Scenario: Command-line verify-gcode exits non-zero under strict mode on an undefined tool warning
     Given an external G-code file containing a cutting program referencing an undefined tool number

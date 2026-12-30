@@ -221,45 +221,23 @@ pub(super) fn when_toggle_sketch_entity_construction(
     Ok(())
 }
 
-/// Pure read-only verifier for snapped 2D sketch authoring.
-pub fn verify_sketch_snapped_authoring(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.authored_entity_count >= cap.initial_entity_count + 6,
-        "expected >= 6 interactively authored sketch entities, initial={}, authored={}",
+define_multi_verifiers! {
+    pub fn verify_sketch_snapped_authoring(cap: &SketchAuthoringCapture) {
+        cap.authored_entity_count >= cap.initial_entity_count + 6 => "expected >= 6 interactively authored sketch entities, initial={}, authored={}",
         cap.initial_entity_count,
-        cap.authored_entity_count
-    );
-    ensure_step!(
-        cap.snapped_coords_aligned && cap.inspector_rendered_cleanly,
-        "Sketch Inspector snapped authoring or render check failed: {cap:?}"
-    );
-    Ok(())
+        cap.authored_entity_count;
+        cap.snapped_coords_aligned && cap.inspector_rendered_cleanly => "Sketch Inspector snapped authoring or render check failed: {cap:?}";
+    }
 }
 
-/// Pure read-only verifier for Sketch Inspector entity rename.
-pub fn verify_sketch_entity_renamed(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.entity_property_edited && cap.inspector_rendered_cleanly,
-        "Sketch Inspector rename check failed: {cap:?}"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_sketch_entity_renamed(cap: &SketchAuthoringCapture) => cap.entity_property_edited && cap.inspector_rendered_cleanly, "Sketch Inspector rename check failed: {cap:?}";
+    pub fn verify_sketch_construction_toggled(cap: &SketchAuthoringCapture) => cap.construction_toggled && cap.inspector_rendered_cleanly, "Sketch Inspector construction toggle check failed: {cap:?}";
 }
 
-/// Pure read-only verifier for Sketch Inspector construction toggle.
-pub fn verify_sketch_construction_toggled(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.construction_toggled && cap.inspector_rendered_cleanly,
-        "Sketch Inspector construction toggle check failed: {cap:?}"
-    );
-    Ok(())
-}
-
-/// Pure read-only composite verifier retained for unit tests.
-#[cfg(test)]
-pub fn verify_sketch_authoring_capture(cap: &SketchAuthoringCapture) -> Result<(), StepError> {
-    verify_sketch_snapped_authoring(cap)?;
-    verify_sketch_entity_renamed(cap)?;
-    verify_sketch_construction_toggled(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_sketch_authoring_capture(cap: &SketchAuthoringCapture) => [verify_sketch_snapped_authoring, verify_sketch_entity_renamed, verify_sketch_construction_toggled];
 }
 
 pub(super) fn then_verify_sketch_snapped_authoring(world: &mut BddWorld) -> Result<(), StepError> {

@@ -82,57 +82,56 @@ Feature: Desktop Operation, Setup, and Sketch Inspectors and Configuration Dialo
   Scenario: Creating a custom cutter in the Tool Library dialog increases global tool count
     Given an open desktop workspace
     And the Tool Library dialog is open
-    When I create a custom cutter in the Tool Library dialog
+    When I perform the create-cutter action in the Tool Library dialog
     Then the Tool Library dialog stays within 1 px drift across 10 frames
-    And global tool count increases by 1
+    And the Tool Library dialog confirms the create-cutter result
 
   @gui
   Scenario: Editing a custom cutter geometry in the Tool Library dialog persists Ball Endmill geometry
     Given an open desktop workspace
     And the Tool Library dialog is open
     And a custom cutter has been created in the Tool Library dialog
-    When I switch the selected custom cutter geometry to Ball Endmill
-    Then the selected custom cutter has Ball Endmill geometry
+    When I perform the edit-ball-geometry action in the Tool Library dialog
+    Then the Tool Library dialog confirms the edit-ball-geometry result
 
   @gui
   Scenario: Adding a material cutting preset in the Tool Library dialog persists the new preset
     Given an open desktop workspace
     And the Tool Library dialog is open
     And a custom cutter has been created in the Tool Library dialog
-    When I add a material cutting preset to the selected cutter
-    Then the selected custom cutter preset count increases by 1
+    When I perform the add-preset action in the Tool Library dialog
+    Then the Tool Library dialog confirms the add-preset result
 
   @gui
   Scenario: Cloning a custom cutter in the Tool Library dialog increases the global tool count
     Given an open desktop workspace
     And the Tool Library dialog is open
     And a custom cutter has been created in the Tool Library dialog
-    When I clone the selected custom cutter in the Tool Library dialog
-    Then global tool count increases by 1
+    When I perform the clone-cutter action in the Tool Library dialog
+    Then the Tool Library dialog confirms the clone-cutter result
 
   @gui
   Scenario: Deleting a cloned custom cutter in the Tool Library dialog decreases the global tool count
     Given an open desktop workspace
     And the Tool Library dialog is open
     And a custom cutter has been cloned in the Tool Library dialog
-    When I delete the selected custom cutter in the Tool Library dialog
-    Then global tool count decreases by 1
+    When I perform the delete-cutter action in the Tool Library dialog
+    Then the Tool Library dialog confirms the delete-cutter result
 
   @gui
   Scenario: Importing a Fusion 360 tool library populates global tools in the Tool Library dialog
     Given an open desktop workspace
     And the Tool Library dialog is open
-    When I import a Fusion 360 tool library in the Tool Library dialog
-    Then at least 1 Fusion cutter is imported into the Tool Library
+    When I perform the import-fusion action in the Tool Library dialog
+    Then the Tool Library dialog confirms the import-fusion result
 
   @gui
   Scenario: Embedding a cutter from the Tool Library dialog populates the Project Tool Inspector
     Given an open desktop workspace
     And the Tool Library dialog is open
     And a Fusion 360 tool library has been imported in the Tool Library dialog
-    When I embed the selected cutter into the active project
-    Then the active project tool count increases by 1
-    And the Project Tool Inspector renders with 0 exotic glyphs
+    When I perform the embed-cutter action in the Tool Library dialog
+    Then the Tool Library dialog confirms the embed-cutter result
 
   @gui
   Scenario: Undoing a Tool Library project embed restores the prior project tool count
@@ -145,69 +144,67 @@ Feature: Desktop Operation, Setup, and Sketch Inspectors and Configuration Dialo
   Scenario: Machine Manager keeps built-in machine profiles read-only when deletion is attempted
     Given an open desktop workspace
     And a built-in read-only machine profile
-    And the Machine Manager dialog is open on the built-in machine profile
-    When I attempt to delete the built-in machine profile
-    Then the Machine Manager dialog stays within 1 px drift across 10 frames
-    And deleting the built-in machine profile is rejected
+    And the machine profile dialog is open on the built-in profile
+    When I perform the delete-builtin action in the machine profile dialog
+    Then the machine profile dialog stays within 1 px drift across 10 frames
+    And the machine profile dialog confirms the delete-builtin result
 
   @gui
   Scenario: Cloning a custom machine profile in Machine Manager adds the custom profile
     Given an open desktop workspace
     And a built-in read-only machine profile
-    And the Machine Manager dialog is open on the built-in machine profile
-    When I clone a custom machine profile in the Machine Manager dialog
-    Then the cloned custom machine profile is present in the machine list
+    And the machine profile dialog is open on the built-in profile
+    When I perform the clone-custom action in the machine profile dialog
+    Then the machine profile dialog confirms the clone-custom result
 
   @gui
   Scenario: Editing a custom machine profile in Machine Manager persists updated spindle speed
     Given an open desktop workspace
     And a built-in read-only machine profile
-    And a custom machine profile has been cloned in the Machine Manager dialog
-    When I edit the custom machine profile spindle speed in the Machine Manager dialog
-    Then the custom machine profile persists the edited spindle speed
+    And a custom machine profile has been cloned in the profile dialog
+    When I perform the edit-custom action in the machine profile dialog
+    Then the machine profile dialog confirms the edit-custom result
 
   @gui
   Scenario: Deleting a custom machine profile in Machine Manager removes the custom profile while retaining the built-in profile
     Given an open desktop workspace
     And a built-in read-only machine profile
-    And a custom machine profile has been cloned in the Machine Manager dialog
-    When I delete the custom machine profile in the Machine Manager dialog
-    Then the custom machine profile is absent from the machine list
-    And the built-in machine profile remains present
+    And a custom machine profile has been cloned in the profile dialog
+    When I perform the delete-custom action in the machine profile dialog
+    Then the machine profile dialog confirms the delete-custom result
 
   @gui
   Scenario: Post-Processor Profile dialog keeps built-in profiles read-only when deletion is attempted
     Given an open desktop workspace
     And a built-in read-only post-processor profile
-    And the Post-Processor Profile dialog is open on the built-in post-processor profile
-    When I attempt to delete the built-in post-processor profile
-    Then the Post-Processor Profile dialog stays within 1 px drift across 10 frames
-    And deleting the built-in post-processor profile is rejected
+    And the post-processor profile dialog is open on the built-in profile
+    When I perform the delete-builtin action in the post-processor profile dialog
+    Then the post-processor profile dialog stays within 1 px drift across 10 frames
+    And the post-processor profile dialog confirms the delete-builtin result
 
   @gui
   Scenario: Cloning a custom post-processor profile in the Post-Processor Profile dialog adds the custom profile
     Given an open desktop workspace
     And a built-in read-only post-processor profile
-    And the Post-Processor Profile dialog is open on the built-in post-processor profile
-    When I clone a custom post-processor profile in the Post-Processor Profile dialog
-    Then the cloned custom post-processor profile is present in the available post profiles
+    And the post-processor profile dialog is open on the built-in profile
+    When I perform the clone-custom action in the post-processor profile dialog
+    Then the post-processor profile dialog confirms the clone-custom result
 
   @gui
   Scenario: Editing a custom post-processor profile in the Post-Processor Profile dialog persists coordinate decimals
     Given an open desktop workspace
     And a built-in read-only post-processor profile
-    And a custom post-processor profile has been cloned in the Post-Processor Profile dialog
-    When I edit the custom post-processor profile coordinate decimals in the Post-Processor Profile dialog
-    Then the custom post-processor profile persists the edited coordinate decimals
+    And a custom post-processor profile has been cloned in the profile dialog
+    When I perform the edit-custom action in the post-processor profile dialog
+    Then the post-processor profile dialog confirms the edit-custom result
 
   @gui
   Scenario: Deleting a custom post-processor profile removes it while retaining the built-in profile
     Given an open desktop workspace
     And a built-in read-only post-processor profile
-    And a custom post-processor profile has been cloned in the Post-Processor Profile dialog
-    When I delete the custom post-processor profile in the Post-Processor Profile dialog
-    Then the custom post-processor profile is absent from the available post profiles
-    And the built-in post-processor profile remains present
+    And a custom post-processor profile has been cloned in the profile dialog
+    When I perform the delete-custom action in the post-processor profile dialog
+    Then the post-processor profile dialog confirms the delete-custom result
 
   @gui
   Scenario: Application Settings dialog renders all sections and toggles theme, display units, and startup preferences

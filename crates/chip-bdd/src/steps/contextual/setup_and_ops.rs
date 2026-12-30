@@ -35,29 +35,49 @@ use crate::{
 };
 
 pub(super) fn register(reg: &mut StepRegistry) {
-    reg.given_param("a {model:ModelArchetype} 3D model", given_model_archetype);
+    reg.given_param(
+        "a {model:ModelArchetype} 3D model",
+        |world, model: ModelArchetype| {
+            let _features = attach_model_archetype(world, model)?;
+            Ok(())
+        },
+    );
     reg.given_template(
         "a {kind:SetupKind} setup with {stock:StockPreset} stock",
         given_setup_with_stock,
     );
-    reg.given_param("a {op:CamOpKind} operation", given_cam_operation);
+    reg.given_param("a {op:CamOpKind} operation", |world, op: CamOpKind| {
+        append_configured_operation(world, op, None)?;
+        Ok(())
+    });
     reg.given_template(
         "a {op:CamOpKind} operation with a {cutter:CutterClass} cutter",
-        given_cam_operation_with_cutter,
+        |world, args| {
+            let op: CamOpKind = args.param("op")?;
+            let cutter: CutterClass = args.param("cutter")?;
+            append_configured_operation(world, op, Some(cutter))?;
+            Ok(())
+        },
     );
     reg.given_template(
         "a {op:CamOpKind} operation with {modifier:BoundaryContainmentModifier} {mode:BoundaryMode} boundary",
-        given_cam_operation_with_boundary,
+        |world, args| {
+let op: CamOpKind = args.param("op")?;
+    let modifier: BoundaryContainmentModifier = args.param("modifier")?;
+    let mode: BoundaryMode = args.param("mode")?;
+    append_configured_operation(world, op, None)?;
+    apply_boundary_containment_modifier(world, mode, modifier)
+},
     );
     reg.given_template(
         "a {op:CamOpKind} operation with {entry:CavityEntryMode} cavity entry",
-        given_cam_operation_with_cavity_entry,
+        |world, args| {
+            let op: CamOpKind = args.param("op")?;
+            let entry: CavityEntryMode = args.param("entry")?;
+            append_configured_operation(world, op, None)?;
+            super::passes_pocket2d::apply_cavity_entry_mode(world, entry)
+        },
     );
-}
-
-fn given_model_archetype(world: &mut BddWorld, model: ModelArchetype) -> Result<(), StepError> {
-    let _features = attach_model_archetype(world, model)?;
-    Ok(())
 }
 
 fn given_setup_with_stock(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -86,39 +106,6 @@ fn given_setup_with_stock(world: &mut BddWorld, args: &StepArgs) -> Result<(), S
         world.cursor.tag_setup(SetupTag::BoxStock, setup_idx);
     }
     Ok(())
-}
-
-fn given_cam_operation(world: &mut BddWorld, op: CamOpKind) -> Result<(), StepError> {
-    append_configured_operation(world, op, None)?;
-    Ok(())
-}
-
-fn given_cam_operation_with_cutter(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let op: CamOpKind = args.param("op")?;
-    let cutter: CutterClass = args.param("cutter")?;
-    append_configured_operation(world, op, Some(cutter))?;
-    Ok(())
-}
-
-fn given_cam_operation_with_boundary(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let op: CamOpKind = args.param("op")?;
-    let modifier: BoundaryContainmentModifier = args.param("modifier")?;
-    let mode: BoundaryMode = args.param("mode")?;
-    append_configured_operation(world, op, None)?;
-    apply_boundary_containment_modifier(world, mode, modifier)
-}
-
-fn given_cam_operation_with_cavity_entry(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let op: CamOpKind = args.param("op")?;
-    let entry: CavityEntryMode = args.param("entry")?;
-    append_configured_operation(world, op, None)?;
-    super::passes_pocket2d::apply_cavity_entry_mode(world, entry)
 }
 
 pub(crate) fn append_configured_operation(

@@ -65,11 +65,38 @@ pub(super) fn register(reg: &mut StepRegistry) {
     // Async background multi-op generation
     reg.when(
         "I start background toolpath generation for the setup",
-        when_start_background_toolpath_generation,
+        |world| {
+            let mut project = require_state!(world.take_project_doc(), "project");
+            let cad_doc = require_state!(world.cad_doc.as_ref());
+
+            let setup_idx = world.active_setup_idx;
+            let res = world.driver.run_background_generation(
+                &mut project,
+                cad_doc,
+                world.cad_revision,
+                &mut world.toolpath_cache,
+                Some(setup_idx),
+            );
+            world.install_project(project);
+            let outcome = res?;
+            world.mark_driver_exercised();
+            world.project_state.p45_m3.bg_gen_outcome = Some(outcome);
+            Ok(())
+        },
     );
     reg.then(
         "background toolpath generation reports staged progress and completes with valid toolpaths for every operation",
-        then_background_generation_reports_progress_and_completes,
+        |world| {
+let outcome = require_state!(world.project_state.p45_m3.bg_gen_outcome.as_ref());
+    let project = world.require_project()?;
+    verify_background_generation_completed(
+        outcome,
+        project,
+        &world.toolpath_cache,
+        world.cad_revision,
+        world.active_setup_idx,
+    )
+},
     );
 
     // Async background cancellation
@@ -79,7 +106,18 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "background toolpath generation settles idle without leaving operations in Generating or Error state and preserves pre-existing cached toolpaths",
-        then_background_cancel_stops_cleanly,
+        |world| {
+let outcome = require_state!(world.project_state.p45_m3.bg_cancel_outcome.as_ref());
+    let project = world.require_project()?;
+    verify_background_cancel_clean(
+        outcome,
+        project,
+        &world.toolpath_cache,
+        world.cad_revision,
+        world.active_setup_idx,
+        world.project_state.p45_m3.bg_cancel_prior_op0_tp.as_ref(),
+    )
+},
     );
 
     // Selective single-op cache reuse & keep-out regeneration
@@ -93,38 +131,27 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the first operation retains its cached generated toolpath",
-        then_first_op_retains_cached_toolpath,
+        |world| {
+            capture_selective_regen_gen2_if_needed(world)?;
+            let obs = require_state!(world.project_state.p45_m3.selective_regen.as_ref());
+            verify_first_op_retains_cached_toolpath(obs)
+        },
     );
     reg.then(
         "only the second operation regenerates a new toolpath",
-        then_second_op_regenerates_new_toolpath,
+        |world| {
+            capture_selective_regen_gen2_if_needed(world)?;
+            let obs = require_state!(world.project_state.p45_m3.selective_regen.as_ref());
+            verify_second_op_regenerates_new_toolpath(obs)
+        },
     );
     reg.then(
         "linking the keep-out region invalidates prior hashes and regenerates Clean non-empty toolpaths for every affected operation",
-        then_keepout_regenerates_affected_ops_cleanly,
+        then_slot!(project_state.p45_m3.selective_regen => verify_keepout_regenerated_affected_ops),
     );
 }
 
 // ── Async background multi-operation generation ──────────────────────────────────────────────────
-
-fn when_start_background_toolpath_generation(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = require_state!(world.take_project_doc(), "project");
-    let cad_doc = require_state!(world.cad_doc.as_ref());
-
-    let setup_idx = world.active_setup_idx;
-    let res = world.driver.run_background_generation(
-        &mut project,
-        cad_doc,
-        world.cad_revision,
-        &mut world.toolpath_cache,
-        Some(setup_idx),
-    );
-    world.install_project(project);
-    let outcome = res?;
-    world.mark_driver_exercised();
-    world.project_state.p45_m3.bg_gen_outcome = Some(outcome);
-    Ok(())
-}
 
 /// Verifies background generation polled staged progress, finished non-busy with zero errors,
 /// and produced valid non-empty `Clean` cached toolpaths for every active operation.
@@ -182,20 +209,6 @@ pub fn verify_background_generation_completed(
         );
     }
     Ok(())
-}
-
-fn then_background_generation_reports_progress_and_completes(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let outcome = require_state!(world.project_state.p45_m3.bg_gen_outcome.as_ref());
-    let project = world.require_project()?;
-    verify_background_generation_completed(
-        outcome,
-        project,
-        &world.toolpath_cache,
-        world.cad_revision,
-        world.active_setup_idx,
-    )
 }
 
 // ── Mid-flight background cancellation ───────────────────────────────────────────────────────────
@@ -301,19 +314,6 @@ pub fn verify_background_cancel_clean(
         );
     }
     Ok(())
-}
-
-fn then_background_cancel_stops_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    let outcome = require_state!(world.project_state.p45_m3.bg_cancel_outcome.as_ref());
-    let project = world.require_project()?;
-    verify_background_cancel_clean(
-        outcome,
-        project,
-        &world.toolpath_cache,
-        world.cad_revision,
-        world.active_setup_idx,
-        world.project_state.p45_m3.bg_cancel_prior_op0_tp.as_ref(),
-    )
 }
 
 // ── Selective single-op cache reuse & keep-out regeneration ──────────────────────────────────────
@@ -637,12 +637,9 @@ pub fn verify_second_op_regenerates_new_toolpath(
     Ok(())
 }
 
-#[cfg(test)]
-pub fn verify_selective_single_op_cache_reuse(
-    obs: &SelectiveRegenObservation,
-) -> Result<(), StepError> {
-    verify_first_op_retains_cached_toolpath(obs)?;
-    verify_second_op_regenerates_new_toolpath(obs)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_selective_single_op_cache_reuse(obs: &SelectiveRegenObservation) => [verify_first_op_retains_cached_toolpath, verify_second_op_regenerates_new_toolpath];
 }
 
 /// Verifies linking a keep-out region invalidated both affected operations' input hashes and
@@ -699,21 +696,4 @@ fn capture_selective_regen_gen2_if_needed(world: &mut BddWorld) -> Result<(), St
     obs.op0_after_gen2 = Some(op0_after_gen2);
     obs.op1_after_gen2 = Some(op1_after_gen2);
     Ok(())
-}
-
-fn then_first_op_retains_cached_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
-    capture_selective_regen_gen2_if_needed(world)?;
-    let obs = require_state!(world.project_state.p45_m3.selective_regen.as_ref());
-    verify_first_op_retains_cached_toolpath(obs)
-}
-
-fn then_second_op_regenerates_new_toolpath(world: &mut BddWorld) -> Result<(), StepError> {
-    capture_selective_regen_gen2_if_needed(world)?;
-    let obs = require_state!(world.project_state.p45_m3.selective_regen.as_ref());
-    verify_second_op_regenerates_new_toolpath(obs)
-}
-
-fn then_keepout_regenerates_affected_ops_cleanly(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(world.project_state.p45_m3.selective_regen.as_ref());
-    verify_keepout_regenerated_affected_ops(obs)
 }

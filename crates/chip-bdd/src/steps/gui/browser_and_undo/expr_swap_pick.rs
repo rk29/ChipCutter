@@ -229,24 +229,12 @@ pub fn verify_valid_expression_evaluations(
     Ok(())
 }
 
-/// Verifies invalid syntax produces an evaluation error without corrupting stored value/expr.
-pub fn verify_invalid_expression_preserves_value(
-    invalid_eval_failed: bool,
-    after_invalid_mm: f64,
-    after_invalid_expr: Option<&str>,
-    expected_preserved_mm: f64,
-    expected_preserved_expr: &str,
-) -> Result<(), StepError> {
-    ensure_step!(
-        invalid_eval_failed,
-        "invalid formula expression did not produce an evaluation error"
-    );
-    ensure_step!(
+define_multi_verifiers! {
+    pub fn verify_invalid_expression_preserves_value(invalid_eval_failed: bool, after_invalid_mm: f64, after_invalid_expr: Option<&str>, expected_preserved_mm: f64, expected_preserved_expr: &str) {
+        invalid_eval_failed => "invalid formula expression did not produce an evaluation error";
         (after_invalid_mm - expected_preserved_mm).abs() <= 1e-4
-            && after_invalid_expr == Some(expected_preserved_expr),
-        "invalid formula corrupted stored value/expr: got ({after_invalid_mm:.6} mm, {after_invalid_expr:?}), expected ({expected_preserved_mm:.6} mm, Some({expected_preserved_expr:?}))"
-    );
-    Ok(())
+            && after_invalid_expr == Some(expected_preserved_expr) => "invalid formula corrupted stored value/expr: got ({after_invalid_mm:.6} mm, {after_invalid_expr:?}), expected ({expected_preserved_mm:.6} mm, Some({expected_preserved_expr:?}))";
+    }
 }
 
 /// Verifies mixed-unit and variable formula evaluation accuracy plus error safety on invalid syntax.

@@ -4,8 +4,10 @@ use crate::{
     driver::cli_command_coverage_types::*,
     registry::StepError,
     steps::params::{
-        CliInspectFormatKind, CliOpStrategyFamily, CliProfileDomain, CliStockMode,
-        CliTransformScope, WorkholdingFixtureKind, WorkholdingWizardKind,
+        CliCustomProfileAction, CliGlobalToolAction, CliInspectFormatKind, CliOpLifecycleAction,
+        CliOpStrategyFamily, CliPipelineCommandAction, CliPresetCrudAction, CliProfileDomain,
+        CliProjectKeepoutAction, CliSetupConfigAction, CliSimEngineKind, CliSketchEntityAction,
+        CliStockMode, CliTransformScope, WorkholdingFixtureKind, WorkholdingWizardKind,
     },
 };
 
@@ -198,91 +200,365 @@ define_capture_verifiers! {
         "CLI global tool remove failed: {out:?}";
 }
 
-pub fn verify_r2_single_stock_mode(
-    rec: &CliR2StockModeRecord,
-    mode: CliStockMode,
+// ── Parameterized Action Verifiers ───────────────────────────────────────────────────────────────
+
+pub fn verify_r2_sketch_entity_action(
+    out: &CliR2SketchEditOutcome,
+    action: CliSketchEntityAction,
 ) -> Result<(), StepError> {
+    let ok = match action {
+        CliSketchEntityAction::Move => out.moved_entity_id == "e_rect_1" && out.position_updated,
+        CliSketchEntityAction::SetConstruction => out.construction_toggled,
+        CliSketchEntityAction::Remove => out.removed_entity_id == "e_rect_1" && out.entity_absent,
+    };
     ensure_step!(
-        rec.mode == mode.as_str()
+        ok,
+        "CLI sketch entity action '{}' failed: {out:?}",
+        action.as_str()
+    );
+    Ok(())
+}
+
+pub fn verify_r2_global_tool_action(
+    out: &CliR2ToolsGlobalCrudOutcome,
+    action: CliGlobalToolAction,
+) -> Result<(), StepError> {
+    match action {
+        CliGlobalToolAction::Add => {
+            ensure_step!(
+                out.human_output_non_empty,
+                "CLI global tool list returned empty output: {out:?}"
+            );
+            verify_r2_tools_global_added(out)
+        }
+        CliGlobalToolAction::ListPreferred => {
+            ensure_step!(
+                out.preferred_count != 0,
+                "CLI global preferred-only list reported 0 tools"
+            );
+            Ok(())
+        }
+        CliGlobalToolAction::Duplicate => {
+            ensure_step!(
+                out.duplicate_succeeded && out.tool_listed,
+                "CLI global tool duplicate missing from library: {out:?}"
+            );
+            Ok(())
+        }
+        CliGlobalToolAction::Remove => verify_r2_tools_global_removed(out),
+    }
+}
+
+pub fn verify_r2_preset_crud_action(
+    out: &CliR2PresetsCrudOutcome,
+    action: CliPresetCrudAction,
+) -> Result<(), StepError> {
+    let ok = match action {
+        CliPresetCrudAction::AddManual => {
+            out.manual_preset_id == "al_manual_sfm" && out.preset_present
+        }
+        CliPresetCrudAction::DeriveMaterial => {
+            out.derived_preset_id == "al_derived_ovr" && out.preset_present
+        }
+        CliPresetCrudAction::DeleteDerived => {
+            out.deleted_preset_id == "al_derived_ovr" && out.preset_absent
+        }
+    };
+    ensure_step!(
+        ok,
+        "CLI preset action '{}' failed: {out:?}",
+        action.as_str()
+    );
+    Ok(())
+}
+
+pub fn verify_r2_setup_config_action(
+    outcome: &CliCommandCoverageOutcome,
+    action: CliSetupConfigAction,
+) -> Result<(), StepError> {
+    match (action, outcome) {
+        (CliSetupConfigAction::LinkCarryover, CliCommandCoverageOutcome::CarryoverLinkClear(o)) => {
+            verify_r2_carryover_linked(o)
+        }
+        (
+            CliSetupConfigAction::ClearCarryover,
+            CliCommandCoverageOutcome::CarryoverLinkClear(o),
+        ) => verify_r2_carryover_cleared(o),
+        (
+            CliSetupConfigAction::EnableIndexedRotary,
+            CliCommandCoverageOutcome::RotaryPostBodies(o),
+        ) => {
+            ensure_step!(
+                o.rotary_indexed_enabled,
+                "setup 0 did not persist indexed rotary kinematics"
+            );
+            Ok(())
+        }
+        (CliSetupConfigAction::DisableRotary, CliCommandCoverageOutcome::RotaryPostBodies(o)) => {
+            ensure_step!(
+                o.rotary_disabled,
+                "setup 0 did not disable rotary kinematics"
+            );
+            Ok(())
+        }
+        (CliSetupConfigAction::SetPostGrbl, CliCommandCoverageOutcome::RotaryPostBodies(o)) => {
+            ensure_step!(
+                o.set_post_human_and_json_ok,
+                "setup 0 did not persist post profile grbl"
+            );
+            Ok(())
+        }
+        (
+            CliSetupConfigAction::RestrictTargetBodies,
+            CliCommandCoverageOutcome::RotaryPostBodies(o),
+        ) => {
+            ensure_step!(
+                o.target_bodies_restricted_to_0,
+                "setup 0 did not restrict target bodies to index 0"
+            );
+            Ok(())
+        }
+        (
+            CliSetupConfigAction::ClearTargetBodies,
+            CliCommandCoverageOutcome::RotaryPostBodies(o),
+        ) => {
+            ensure_step!(
+                o.target_bodies_empty,
+                "setup 0 did not clear target body restrictions"
+            );
+            Ok(())
+        }
+        _ => Err(StepError::MissingState(format!(
+            "cli_r2.setup_config.{}",
+            action.as_str()
+        ))),
+    }
+}
+
+pub fn verify_r2_op_lifecycle_action(
+    out: &CliR2OpLifecycleOutcome,
+    action: CliOpLifecycleAction,
+) -> Result<(), StepError> {
+    let ok = match action {
+        CliOpLifecycleAction::Suppress => out.suppress_succeeded && out.op_suppressed_in_project,
+        CliOpLifecycleAction::Duplicate => out.duplicate_succeeded && out.dup_present_in_project,
+        CliOpLifecycleAction::ReorderFirst => out.reorder_succeeded && out.op_first_in_project,
+        CliOpLifecycleAction::Remove => out.remove_succeeded && out.duplicate_removed_in_project,
+    };
+    ensure_step!(ok, "CLI op lifecycle '{}' failed: {out:?}", action.as_str());
+    Ok(())
+}
+
+pub fn verify_r2_project_keepout_action(
+    outcome: &CliCommandCoverageOutcome,
+    action: CliProjectKeepoutAction,
+) -> Result<(), StepError> {
+    match (action, outcome) {
+        (CliProjectKeepoutAction::NewPure2d, CliCommandCoverageOutcome::ProjectLifecycle(o)) => {
+            ensure_step!(o.pure_2d, "CLI project new did not report pure_2d true");
+            Ok(())
+        }
+        (
+            CliProjectKeepoutAction::SetMaterialAl6061,
+            CliCommandCoverageOutcome::ProjectLifecycle(o),
+        ) => {
+            ensure_step!(
+                o.material_id == "aluminum-6061-t6",
+                "CLI project material mismatch: '{}'",
+                o.material_id
+            );
+            Ok(())
+        }
+        (
+            CliProjectKeepoutAction::CanonicalSave,
+            CliCommandCoverageOutcome::ProjectLifecycle(o),
+        ) => {
+            ensure_step!(
+                o.schema_version >= 1,
+                "CLI project save schema_version < 1: {}",
+                o.schema_version
+            );
+            Ok(())
+        }
+        (CliProjectKeepoutAction::MachineSwapDryRun, CliCommandCoverageOutcome::MachineSwap(o)) => {
+            ensure_step!(
+                o.dry_run_human_non_empty,
+                "CLI machine swap dry-run output was empty"
+            );
+            Ok(())
+        }
+        (CliProjectKeepoutAction::MachineSwapApply, CliCommandCoverageOutcome::MachineSwap(o)) => {
+            ensure_step!(
+                o.target_machine_id == "generic",
+                "CLI machine swap target mismatch: '{}'",
+                o.target_machine_id
+            );
+            Ok(())
+        }
+        (
+            CliProjectKeepoutAction::KeepoutAddBox,
+            CliCommandCoverageOutcome::KeepoutLifecycle(o),
+        ) => {
+            ensure_step!(
+                o.created_keepout_id == "ko_box_1" && o.keepout_present,
+                "CLI keepout ko_box_1 missing after add: {o:?}"
+            );
+            Ok(())
+        }
+        (
+            CliProjectKeepoutAction::KeepoutApplySetup,
+            CliCommandCoverageOutcome::KeepoutLifecycle(o),
+        ) => {
+            ensure_step!(
+                !o.applied_setup_id.is_empty(),
+                "CLI keepout apply-to-setup missing setup_id"
+            );
+            Ok(())
+        }
+        (
+            CliProjectKeepoutAction::KeepoutRemoveBox,
+            CliCommandCoverageOutcome::KeepoutLifecycle(o),
+        ) => {
+            ensure_step!(
+                o.removed_keepout_id == "ko_box_1" && o.keepout_absent,
+                "CLI keepout ko_box_1 still present after remove: {o:?}"
+            );
+            Ok(())
+        }
+        _ => Err(StepError::MissingState(format!(
+            "cli_r2.project_keepout.{}",
+            action.as_str()
+        ))),
+    }
+}
+
+pub fn verify_r2_custom_profile_action(
+    out: &CliR2ProfileRoundTripOutcome,
+    domain: CliProfileDomain,
+    action: CliCustomProfileAction,
+) -> Result<(), StepError> {
+    match action {
+        CliCustomProfileAction::Clone | CliCustomProfileAction::Import => {
+            verify_r2_profile_listed(out, domain)
+        }
+        CliCustomProfileAction::Edit => {
+            ensure_step!(
+                out.domain == domain.as_str() && out.edit_action == "edit",
+                "CLI custom '{}' profile edit failed: {out:?}",
+                domain.as_str()
+            );
+            Ok(())
+        }
+        CliCustomProfileAction::Export => {
+            ensure_step!(
+                out.domain == domain.as_str()
+                    && out.export_action == "export"
+                    && out.exported_file_exists,
+                "CLI custom '{}' profile export failed: {out:?}",
+                domain.as_str()
+            );
+            Ok(())
+        }
+        CliCustomProfileAction::Delete => {
+            ensure_step!(
+                out.delete_action == "delete",
+                "CLI custom '{}' profile delete action mismatch: {out:?}",
+                domain.as_str()
+            );
+            verify_r2_profile_absent(out, domain)
+        }
+    }
+}
+
+pub fn verify_r2_pipeline_command_action(
+    outcome: &CliCommandCoverageOutcome,
+    action: CliPipelineCommandAction,
+) -> Result<(), StepError> {
+    match (action, outcome) {
+        (
+            CliPipelineCommandAction::AdvisorStrictCheck,
+            CliCommandCoverageOutcome::AdvisorFix(o),
+        ) => {
+            ensure_step!(
+                o.strict_check_failed && o.strict_human_non_empty,
+                "CLI strict advisor check did not fail: {o:?}"
+            );
+            Ok(())
+        }
+        (CliPipelineCommandAction::AdvisorAutoFix, CliCommandCoverageOutcome::AdvisorFix(o)) => {
+            ensure_step!(o.applied_fix_count != 0, "CLI advisor fix applied 0 fixes");
+            Ok(())
+        }
+        (
+            CliPipelineCommandAction::VerifyGcodeStrictCrash,
+            CliCommandCoverageOutcome::VerifyGcodeCrash(o),
+        ) => verify_r2_verify_gcode_crash(o),
+        (
+            CliPipelineCommandAction::ValidateMissingTool
+            | CliPipelineCommandAction::ValidateStrictPhysics,
+            CliCommandCoverageOutcome::ValidateRejections(o),
+        ) => verify_r2_reject_batch(o),
+        (CliPipelineCommandAction::BundlePack, CliCommandCoverageOutcome::BundleRoundTrip(o)) => {
+            ensure_step!(
+                o.pack_banner_present,
+                "CLI bundle pack did not produce chipz archive"
+            );
+            Ok(())
+        }
+        (CliPipelineCommandAction::BundleUnpack, CliCommandCoverageOutcome::BundleRoundTrip(o)) => {
+            ensure_step!(
+                o.unpack_banner_present
+                    && o.expected_setup_count != 0
+                    && o.unpacked_setup_count == o.expected_setup_count,
+                "CLI bundle unpack setup count mismatch: {o:?}"
+            );
+            Ok(())
+        }
+        _ => Err(StepError::MissingState(format!(
+            "cli_r2.pipeline.{}",
+            action.as_str()
+        ))),
+    }
+}
+
+pub fn verify_r2_sim_engine_probes(
+    out: &CliR2SimulateMetrologyOutcome,
+    engine: CliSimEngineKind,
+) -> Result<(), StepError> {
+    match engine {
+        CliSimEngineKind::TriDexel => verify_r2_sim_tridexel_probes(out),
+        CliSimEngineKind::Heightmap => verify_r2_sim_heightmap_probes(out),
+    }
+}
+
+define_capture_verifiers! {
+    pub fn verify_r2_single_stock_mode(rec: &CliR2StockModeRecord, mode: CliStockMode) => rec.mode == mode.as_str()
             && rec.configured_ok
             && rec.persisted_kind_matches
-            && rec.human_and_json_ok,
-        "CLI stock mode '{}' check failed: {rec:?}",
-        mode.as_str()
-    );
-    Ok(())
-}
-
-pub fn verify_r2_single_transform_scope(
-    rec: &CliR2TransformScopeRecord,
-    scope: CliTransformScope,
-) -> Result<(), StepError> {
-    ensure_step!(
-        rec.scope == scope.as_str()
+            && rec.human_and_json_ok, "CLI stock mode '{}' check failed: {rec:?}",
+        mode.as_str();
+    pub fn verify_r2_single_transform_scope(rec: &CliR2TransformScopeRecord, scope: CliTransformScope) => rec.scope == scope.as_str()
             && rec.applied_ok
             && rec.persisted_matches
-            && rec.human_or_json_ok,
-        "CLI transform scope '{}' check failed: {rec:?}",
-        scope.as_str()
-    );
-    Ok(())
-}
-
-pub fn verify_r2_op_family(
-    out: &CliR2OpFamilyOutcome,
-    family: CliOpStrategyFamily,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.family == family.as_str()
+            && rec.human_or_json_ok, "CLI transform scope '{}' check failed: {rec:?}",
+        scope.as_str();
+    pub fn verify_r2_op_family(out: &CliR2OpFamilyOutcome, family: CliOpStrategyFamily) => out.family == family.as_str()
             && out.strategy_added
             && !out.op_id.is_empty()
-            && out.edit_json_id == out.op_id,
-        "CLI operation strategy family '{}' check failed: {out:?}",
-        family.as_str()
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_workholding_fixture(
-    out: &CliR2FixtureKindOutcome,
-    fixture: WorkholdingFixtureKind,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.kind == fixture.as_str()
+            && out.edit_json_id == out.op_id, "CLI operation strategy family '{}' check failed: {out:?}",
+        family.as_str();
+    #[cfg(test)]
+    pub fn verify_r2_workholding_fixture(out: &CliR2FixtureKindOutcome, fixture: WorkholdingFixtureKind) => out.kind == fixture.as_str()
             && !out.fixture_id.is_empty()
             && out.listed_in_setup
-            && out.removed_id == out.fixture_id,
-        "CLI parametric workholding '{}' check failed: {out:?}",
-        fixture.as_str()
-    );
-    Ok(())
-}
-
-pub fn verify_r2_workholding_fixture_added(
-    out: &CliR2FixtureKindOutcome,
-    fixture: WorkholdingFixtureKind,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.kind == fixture.as_str() && !out.fixture_id.is_empty() && out.listed_in_setup,
-        "CLI workholding add '{}' failed: {out:?}",
-        fixture.as_str()
-    );
-    Ok(())
-}
-
-pub fn verify_r2_workholding_fixture_removed(
-    out: &CliR2FixtureKindOutcome,
-    fixture: WorkholdingFixtureKind,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.kind == fixture.as_str()
+            && out.removed_id == out.fixture_id, "CLI parametric workholding '{}' check failed: {out:?}",
+        fixture.as_str();
+    pub fn verify_r2_workholding_fixture_added(out: &CliR2FixtureKindOutcome, fixture: WorkholdingFixtureKind) => out.kind == fixture.as_str() && !out.fixture_id.is_empty() && out.listed_in_setup, "CLI workholding add '{}' failed: {out:?}",
+        fixture.as_str();
+    pub fn verify_r2_workholding_fixture_removed(out: &CliR2FixtureKindOutcome, fixture: WorkholdingFixtureKind) => out.kind == fixture.as_str()
             && !out.removed_id.is_empty()
-            && out.remaining_fixture_count == 0,
-        "CLI workholding remove '{}' failed: {out:?}",
-        fixture.as_str()
-    );
-    Ok(())
+            && out.remaining_fixture_count == 0, "CLI workholding remove '{}' failed: {out:?}",
+        fixture.as_str();
 }
 
 pub fn verify_r2_workholding_wizard(
@@ -315,59 +591,22 @@ pub fn verify_r2_workholding_wizard(
     Ok(())
 }
 
-#[cfg(test)]
-pub fn verify_r2_profile_round_trip(
-    out: &CliR2ProfileRoundTripOutcome,
-    domain: CliProfileDomain,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.domain == domain.as_str()
+define_capture_verifiers! {
+    #[cfg(test)]
+    pub fn verify_r2_profile_round_trip(out: &CliR2ProfileRoundTripOutcome, domain: CliProfileDomain) => out.domain == domain.as_str()
             && out.clone_action == "clone"
             && out.edit_action == "edit"
             && out.export_action == "export"
             && out.delete_action == "delete"
-            && out.import_action == "import",
-        "CLI profile round-trip '{}' check failed: {out:?}",
-        domain.as_str()
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-pub fn verify_r2_profile_builtin_reject(
-    out: &CliR2ProfileBuiltinRejectOutcome,
-    domain: CliProfileDomain,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.domain == domain.as_str() && out.edit_rejected && out.delete_rejected,
-        "CLI built-in profile protection '{}' check failed: {out:?}",
-        domain.as_str()
-    );
-    Ok(())
-}
-
-pub fn verify_r2_profile_listed(
-    out: &CliR2ProfileRoundTripOutcome,
-    domain: CliProfileDomain,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.domain == domain.as_str() && out.profile_listed,
-        "CLI profile '{}' not listed in catalog: {out:?}",
-        domain.as_str()
-    );
-    Ok(())
-}
-
-pub fn verify_r2_profile_absent(
-    out: &CliR2ProfileRoundTripOutcome,
-    domain: CliProfileDomain,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.domain == domain.as_str() && out.profile_absent,
-        "CLI profile '{}' still present after deletion: {out:?}",
-        domain.as_str()
-    );
-    Ok(())
+            && out.import_action == "import", "CLI profile round-trip '{}' check failed: {out:?}",
+        domain.as_str();
+    #[cfg(test)]
+    pub fn verify_r2_profile_builtin_reject(out: &CliR2ProfileBuiltinRejectOutcome, domain: CliProfileDomain) => out.domain == domain.as_str() && out.edit_rejected && out.delete_rejected, "CLI built-in profile protection '{}' check failed: {out:?}",
+        domain.as_str();
+    pub fn verify_r2_profile_listed(out: &CliR2ProfileRoundTripOutcome, domain: CliProfileDomain) => out.domain == domain.as_str() && out.profile_listed, "CLI profile '{}' not listed in catalog: {out:?}",
+        domain.as_str();
+    pub fn verify_r2_profile_absent(out: &CliR2ProfileRoundTripOutcome, domain: CliProfileDomain) => out.domain == domain.as_str() && out.profile_absent, "CLI profile '{}' still present after deletion: {out:?}",
+        domain.as_str();
 }
 
 pub fn verify_r2_inspect_single_format(
@@ -383,30 +622,12 @@ pub fn verify_r2_inspect_single_format(
     Ok(())
 }
 
-pub fn verify_r2_tools_project_edit_flat(
-    out: &CliR2ToolsProjectEditOutcome,
-    expected_dia_mm: f64,
-    expected_flutes: u32,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.edited_tool_id == "t_flat_r2"
+define_capture_verifiers! {
+    pub fn verify_r2_tools_project_edit_flat(out: &CliR2ToolsProjectEditOutcome, expected_dia_mm: f64, expected_flutes: u32) => out.edited_tool_id == "t_flat_r2"
             && (out.persisted_diameter_mm - expected_dia_mm).abs() <= 1e-2
             && out.persisted_flutes == expected_flutes
-            && out.inspect_human_non_empty,
-        "CLI tools project edit expected dia={expected_dia_mm:.3} flutes={expected_flutes}, got {out:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_r2_preset_overwritten_rpm(
-    out: &CliR2PresetsCrudOutcome,
-    expected_rpm: f64,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.overwrite_succeeded && (out.persisted_rpm - expected_rpm).abs() <= 1.0,
-        "CLI overwritten preset RPM mismatch (expected {expected_rpm:.1}): {out:?}"
-    );
-    Ok(())
+            && out.inspect_human_non_empty, "CLI tools project edit expected dia={expected_dia_mm:.3} flutes={expected_flutes}, got {out:?}";
+    pub fn verify_r2_preset_overwritten_rpm(out: &CliR2PresetsCrudOutcome, expected_rpm: f64) => out.overwrite_succeeded && (out.persisted_rpm - expected_rpm).abs() <= 1.0, "CLI overwritten preset RPM mismatch (expected {expected_rpm:.1}): {out:?}";
 }
 
 pub fn verify_r2_keepout_clearance(
@@ -422,380 +643,4 @@ pub fn verify_r2_keepout_clearance(
         expected_radial_mm
     );
     Ok(())
-}
-
-// ── Legacy Aggregate Verifiers (retained for p45_r2_negative_tests compatibility) ────────────────
-
-#[cfg(test)]
-pub use legacy_verifiers::*;
-
-#[cfg(test)]
-mod legacy_verifiers {
-    use super::*;
-
-    pub fn verify_r2_sketch_authoring(cap: &CliR2SketchAuthoringCapture) -> Result<(), StepError> {
-        let layers = require_step!(cap.layers.as_ref(), "missing sketch layer creation capture");
-        ensure_step!(
-            !layers.setup_xy_sketch_id.is_empty()
-                && !layers.planar_face_sketch_id.is_empty()
-                && layers.plane_refs_created >= 4
-                && layers.human_output_non_empty
-                && layers.json_output_valid,
-            "sketch layer creation incomplete: {layers:?}"
-        );
-        let ents = require_step!(cap.entities.as_ref(), "missing sketch entities capture");
-        for required in [
-            "rectangle",
-            "circle",
-            "slot",
-            "polygon",
-            "polyline",
-            "bolt-circle",
-            "text",
-        ] {
-            ensure_step!(
-                ents.added_entity_kinds.contains(required),
-                "missing authored sketch entity kind '{required}'"
-            );
-        }
-        ensure_step!(
-            ents.entity_count >= 7
-                && ents.region_count != 0
-                && ents.hole_count != 0
-                && ents.human_and_json_ok,
-            "sketch entities did not rebuild expected regions/holes: {ents:?}"
-        );
-        let edit = require_step!(
-            cap.edit_extract.as_ref(),
-            "missing sketch edit/inspect/extract capture"
-        );
-        ensure_step!(
-            edit.moved_entity_kinds >= 6
-                && edit.reordered_entity_ok
-                && edit.construction_toggled_ok
-                && edit.removed_entity_ok
-                && edit.rebuilt_single_and_all_ok
-                && edit.list_human_and_json_ok
-                && edit.inspect_human_and_json_ok
-                && edit.extracted_feature_count != 0
-                && edit.extract_human_and_json_ok,
-            "sketch edit/inspect/extract incomplete: {edit:?}"
-        );
-        Ok(())
-    }
-
-    pub fn verify_r2_sketch_errors(cap: &CliR2SketchErrorsCapture) -> Result<(), StepError> {
-        ensure_step!(
-            cap.expected_error_cases >= 8
-                && cap.rejected_error_cases >= cap.expected_error_cases
-                && cap.misaligned_json_flagged
-                && cap.misaligned_human_failed
-                && cap.all_messages_non_empty,
-            "sketch validation/misalignment verification failed: {cap:?}"
-        );
-        Ok(())
-    }
-
-    pub fn verify_r2_tool_geometries(cap: &CliR2ToolGeometriesCapture) -> Result<(), StepError> {
-        for kind in [
-            "flat",
-            "bull-nose",
-            "ball",
-            "chamfer",
-            "drill",
-            "face-mill",
-            "thread-mill",
-            "lollipop",
-            "slot-mill",
-            "dovetail",
-        ] {
-            ensure_step!(
-                cap.added_geometry_types.contains(kind),
-                "missing cutter geometry type '{kind}' in CLI tool library test"
-            );
-        }
-        ensure_step!(
-            cap.edited_geometry_groups >= 6
-                && cap.global_library_crud_ok
-                && cap.preferred_filter_ok
-                && cap.human_and_json_outputs_ok
-                && cap.invalid_type_rejected
-                && cap.duplicate_id_rejected,
-            "tool geometry/global library check failed: {cap:?}"
-        );
-        Ok(())
-    }
-
-    pub fn verify_r2_presets_calc_fusion(
-        cap: &CliR2PresetsCalcFusionCapture,
-    ) -> Result<(), StepError> {
-        let presets = require_step!(cap.presets.as_ref(), "missing presets capture");
-        ensure_step!(
-            presets.manual_presets_saved >= 2
-                && presets.derived_presets_saved >= 2
-                && presets.preset_overwritten_ok
-                && presets.preset_deleted_ok
-                && presets.human_and_json_ok
-                && presets.rejected_invalid_cases >= 6,
-            "cutting preset workflow failed: {presets:?}"
-        );
-        let cmf = require_step!(
-            cap.calc_match_fusion.as_ref(),
-            "missing calc/match/fusion capture"
-        );
-        ensure_step!(
-            cmf.calc_sfm_chipload_ok
-                && cmf.calc_rpm_feed_ok
-                && cmf.calc_thinning_active_boosted
-                && cmf.calc_thinning_inactive_unity
-                && cmf.calc_human_and_json_ok
-                && cmf.calc_errors_rejected >= 5
-                && cmf.match_preset_project_and_global_ok
-                && cmf.match_preset_derived_fallback_ok
-                && cmf.fusion_imported_tool_count != 0
-                && cmf.fusion_imported_preset_count != 0,
-            "speeds/feeds calc, match-preset, or Fusion import failed: {cmf:?}"
-        );
-        Ok(())
-    }
-
-    pub fn verify_r2_stock_wcs(cap: &CliR2StockWcsCapture) -> Result<(), StepError> {
-        for expected in [
-            "relative-box",
-            "fixed-box",
-            "relative-cylinder",
-            "fixed-cylinder",
-        ] {
-            let rec = require_step!(
-                cap.stock_modes.iter().find(|r| r.mode == expected),
-                "missing stock mode '{expected}'"
-            );
-            ensure_step!(
-                rec.configured_ok
-                    && rec.persisted_kind_matches
-                    && rec.human_and_json_ok
-                    && rec.stock_transform_applied,
-                "stock mode '{expected}' check failed: {rec:?}"
-            );
-        }
-        let wcs = require_step!(cap.wcs_carryover.as_ref(), "missing WCS/carryover capture");
-        ensure_step!(
-            wcs.wcs_slots_verified >= 6
-                && wcs.box_anchors_verified >= 6
-                && wcs.feature_origins_verified >= 5
-                && wcs.fixture_pin_origin_verified
-                && wcs.orientation_modes_verified >= 3
-                && wcs.carryover_set_and_cleared_ok
-                && wcs.invalid_inputs_rejected >= 5
-                && wcs.human_and_json_ok,
-            "WCS/carryover verification failed: {wcs:?}"
-        );
-        Ok(())
-    }
-
-    pub fn verify_r2_rotary_pose_transform(
-        cap: &CliR2RotaryPoseTransformCapture,
-    ) -> Result<(), StepError> {
-        let rb = require_step!(
-            cap.rotary_bodies.as_ref(),
-            "missing rotary/target-bodies capture"
-        );
-        ensure_step!(
-            rb.rotary_modes_verified >= 4
-                && rb.rotary_axes_and_unwinds_ok
-                && rb.set_post_human_and_json_ok
-                && rb.target_bodies_set_and_cleared_ok
-                && rb.rotary_invalid_inputs_rejected >= 5,
-            "rotary/target-bodies check failed: {rb:?}"
-        );
-        for scope in ["project-model", "setup-pose", "part-placement"] {
-            let rec = require_step!(
-                cap.transforms.iter().find(|r| r.scope == scope),
-                "missing transform scope '{scope}'"
-            );
-            ensure_step!(
-                rec.applied_ok && rec.persisted_matches && rec.human_or_json_ok,
-                "transform scope '{scope}' failed: {rec:?}"
-            );
-            ensure_step!(
-                !(scope == "setup-pose" && !rec.non_rigid_setup_rejected),
-                "non-rigid scaling on --setup transform-model was not rejected"
-            );
-        }
-        Ok(())
-    }
-
-    pub fn verify_r2_operations(cap: &CliR2OperationsCapture) -> Result<(), StepError> {
-        let strats = require_step!(cap.strategies.as_ref(), "missing op strategies capture");
-        ensure_step!(
-            strats.added_strategy_count >= 19
-                && strats.heights_and_passes_verified
-                && strats.boundaries_and_tabs_verified
-                && strats.rest_and_feed_opt_verified
-                && strats.rotary_op_modes_verified
-                && strats.json_patches_and_overrides_cleared
-                && strats.invalid_op_inputs_rejected >= 6,
-            "operation strategies check failed: {strats:?}"
-        );
-        let sel = require_step!(
-            cap.select_lifecycle.as_ref(),
-            "missing op select/lifecycle capture"
-        );
-        ensure_step!(
-            sel.cad_face_edge_hole_bound
-                && sel.sketch_specs_bound >= 5
-                && sel.list_and_inspect_human_json_ok
-                && sel.suppress_duplicate_reorder_remove_ok
-                && sel.invalid_selection_inputs_rejected >= 4,
-            "operation select/lifecycle check failed: {sel:?}"
-        );
-        Ok(())
-    }
-
-    pub fn verify_r2_workholding_wizards(
-        cap: &CliR2WorkholdingWizardsCapture,
-    ) -> Result<(), StepError> {
-        let param = require_step!(
-            cap.parametric.as_ref(),
-            "missing parametric workholding capture"
-        );
-        for kind in [
-            "vise",
-            "clamp",
-            "spoilboard",
-            "vblock",
-            "parallels",
-            "block-123",
-            "rotary",
-        ] {
-            ensure_step!(
-                param.fixture_kinds_added.contains(kind),
-                "missing parametric fixture kind '{kind}'"
-            );
-        }
-        ensure_step!(
-            param.list_human_and_json_ok
-                && param.remove_human_and_json_ok
-                && param.invalid_workholding_inputs_rejected >= 6,
-            "parametric workholding check failed: {param:?}"
-        );
-        let pw = require_step!(cap.plate_wizards.as_ref(), "missing plate/wizards capture");
-        ensure_step!(
-            pw.plate_presets_verified >= 5
-                && pw.pin_and_clamp_snapped_ok
-                && pw.flip_jig_wizard_ok
-                && pw.plate_flip_wizard_ok
-                && pw.soft_jaws_setup_and_stl_ok
-                && pw.human_and_json_ok
-                && pw.invalid_plate_inputs_rejected >= 5,
-            "fixture plate / wizards check failed: {pw:?}"
-        );
-        Ok(())
-    }
-
-    pub fn verify_r2_project_keepout(cap: &CliR2ProjectKeepoutCapture) -> Result<(), StepError> {
-        let proj = require_step!(cap.project.as_ref(), "missing project management capture");
-        ensure_step!(
-            proj.created_3d_and_pure_2d_ok
-                && proj.info_human_and_json_ok
-                && proj.set_properties_ok
-                && proj.swap_machine_dry_run_and_apply_ok
-                && proj.model_add_list_remove_ok
-                && proj.canonical_save_ok
-                && proj.invalid_project_inputs_rejected >= 4,
-            "project management check failed: {proj:?}"
-        );
-        let ko = require_step!(cap.keepout.as_ref(), "missing keep-out capture");
-        ensure_step!(
-            ko.added_box_and_geom_keepouts
-                && ko.edited_and_cleared_ok
-                && ko.linked_unlinked_applied_ok
-                && ko.list_and_remove_human_json_ok
-                && ko.invalid_keepout_inputs_rejected >= 4,
-            "keep-out management check failed: {ko:?}"
-        );
-        Ok(())
-    }
-
-    pub fn verify_r2_profiles(cap: &CliR2ProfilesCapture) -> Result<(), StepError> {
-        for domain in ["post-processor", "machine-definition"] {
-            let rec = require_step!(
-                cap.records.iter().find(|r| r.domain == domain),
-                "missing profile record '{domain}'"
-            );
-            ensure_step!(
-                rec.list_and_inspect_human_json_ok
-                    && rec.cloned_ok
-                    && rec.edited_all_fields_ok
-                    && rec.exported_and_imported_ok
-                    && rec.deleted_ok
-                    && rec.builtin_edit_and_delete_rejected
-                    && rec.invalid_flag_inputs_rejected >= 3,
-                "profile management check failed for '{domain}': {rec:?}"
-            );
-        }
-        Ok(())
-    }
-
-    pub fn verify_r2_pipeline_verify(cap: &CliR2PipelineVerifyCapture) -> Result<(), StepError> {
-        let gi = require_step!(cap.gen_inspect.as_ref(), "missing generate/inspect capture");
-        ensure_step!(
-            gi.filtered_generate_passed
-                && gi.emitted_cl_bundle_valid
-                && gi.suppressed_op_reported
-                && gi.generate_filter_errors_rejected >= 3
-                && gi.inspect_step_mesh_vector_ok
-                && gi.measure_faces_and_units_ok,
-            "generate/inspect/measure check failed: {gi:?}"
-        );
-        let arv = require_step!(
-            cap.advisor_reach_verify.as_ref(),
-            "missing advisor/reach/verify-gcode capture"
-        );
-        ensure_step!(
-            arv.advisor_check_strict_failed_on_aggressive
-                && arv.advisor_fix_applied_count != 0
-                && arv.advisor_fix_human_and_json_ok
-                && arv.reach_tool_op_default_ok
-                && arv.reach_human_and_json_ok
-                && arv.verify_gcode_box_bounds_cyl_ok
-                && arv.verify_gcode_tool_specs_and_lib_ok
-                && arv.verify_gcode_human_warnings_and_errors_ok
-                && arv.invalid_pipeline_inputs_rejected >= 6,
-            "advisor/reach/verify-gcode check failed: {arv:?}"
-        );
-        Ok(())
-    }
-
-    pub fn verify_r2_validate_sim_bundle(
-        cap: &CliR2ValidateSimBundleCapture,
-    ) -> Result<(), StepError> {
-        let vp = require_step!(
-            cap.validate_physics.as_ref(),
-            "missing validate/physics capture"
-        );
-        ensure_step!(
-            vp.human_generate_physics_ok
-                && vp.json_physics_ok
-                && vp.strict_physics_rejected_aggressive
-                && vp.invalid_project_validation_failed,
-            "validate/physics check failed: {vp:?}"
-        );
-        let sb = require_step!(
-            cap.sim_build_reload_bundle.as_ref(),
-            "missing simulate/build/reload/bundle capture"
-        );
-        ensure_step!(
-            sb.tridexel_oblique_probe_and_human_metrics_ok
-                && sb.heightmap_oblique_probe_and_json_ok
-                && sb.initial_stock_from_part_ok
-                && sb.all_setups_carryover_human_ok
-                && sb.filtered_and_carryover_builds_ok
-                && sb.reload_step_inplace_human_and_json_ok
-                && sb.bundle_pack_and_unpack_ok
-                && sb.invalid_sim_and_build_inputs_rejected >= 6,
-            "simulate/build/reload/bundle check failed: {sb:?}"
-        );
-        Ok(())
-    }
 }

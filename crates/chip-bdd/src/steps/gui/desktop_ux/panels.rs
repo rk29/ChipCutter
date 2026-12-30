@@ -63,11 +63,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "reloading saved desktop preferences preserves the theme and display unit with layout drift within 1 px",
-        then_verify_prefs_persistence_only,
+        then_slot!(gui_state.desktop_ux.prefs_layout => verify_prefs_persistence_only),
     );
     reg.then(
         "resetting the workspace layout restores default dock split proportions",
-        then_verify_layout_reset_only,
+        then_slot!(gui_state.desktop_ux.prefs_layout => verify_layout_reset_only),
     );
 
     // Command Palette execute vs Post-Processor profile tabs
@@ -81,18 +81,18 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the Command Palette action increments operation count with modal layout drift within 1 px",
-        then_verify_command_palette_only,
+        then_slot!(gui_state.desktop_ux.palette_post_tabs => verify_command_palette_only),
     );
     reg.then(
         "every Post-Processor profile tab renders content with modal layout drift within 1 px and zero exotic glyphs",
-        then_verify_post_tabs_only,
+        then_slot!(gui_state.desktop_ux.palette_post_tabs => verify_post_tabs_only),
     );
 
     // About dialog
     reg.when("I open the About ChipCutter dialog", when_open_about_dialog);
     reg.then(
         "the About dialog displays the application version, platform, and license details with stable layout",
-        then_verify_about_dialog,
+        then_slot!(gui_state.desktop_ux.about_dialog => verify_about_dialog_capture),
     );
 
     // Multi-setup simulation timeline & metrology summary cards
@@ -106,7 +106,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the simulation panel displays per-setup progress cards and consistent metrology readouts with stable layout",
-        then_verify_multi_setup_sim_and_metrology,
+        then_slot!(gui_state.desktop_ux.multi_setup_sim => verify_multi_setup_sim_cards_capture),
     );
 
     // Standalone backplot diagnostics click-to-jump G-code line highlight
@@ -116,7 +116,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the G-code preview jumps to and highlights the offending line with layout drift within 1 px",
-        then_verify_backplot_diagnostic_line_jump,
+        then_slot!(gui_state.desktop_ux.backplot_diag_jump => verify_backplot_diagnostic_jump_capture),
     );
 }
 
@@ -316,39 +316,19 @@ pub fn verify_prefs_persistence_only(cap: &PrefsAndLayoutResetCapture) -> Result
     Ok(())
 }
 
-/// Pure read-only verifier for workspace dock layout reset.
-pub fn verify_layout_reset_only(cap: &PrefsAndLayoutResetCapture) -> Result<(), StepError> {
-    ensure_step!(
-        cap.perturbed_shares_diverged,
-        "perturbed workspace layout shares did not diverge from defaults before reset"
-    );
-    ensure_step!(
+define_multi_verifiers! {
+    pub fn verify_layout_reset_only(cap: &PrefsAndLayoutResetCapture) {
+        cap.perturbed_shares_diverged => "perturbed workspace layout shares did not diverge from defaults before reset";
         cap.shares_after_reset
-            .approx_eq(WorkspaceLayoutShares::default()),
-        "ResetWorkspaceLayout did not restore default shares: got {:?}, expected {:?}",
+            .approx_eq(WorkspaceLayoutShares::default()) => "ResetWorkspaceLayout did not restore default shares: got {:?}, expected {:?}",
         cap.shares_after_reset,
-        WorkspaceLayoutShares::default()
-    );
-    Ok(())
+        WorkspaceLayoutShares::default();
+    }
 }
 
-/// Pure read-only verifier for (preferences TOML persistence & layout reset).
-#[cfg(test)]
-pub fn verify_prefs_and_layout_reset_capture(
-    cap: &PrefsAndLayoutResetCapture,
-) -> Result<(), StepError> {
-    verify_prefs_persistence_only(cap)?;
-    verify_layout_reset_only(cap)
-}
-
-fn then_verify_prefs_persistence_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.desktop_ux.prefs_layout.as_ref());
-    verify_prefs_persistence_only(cap)
-}
-
-fn then_verify_layout_reset_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.desktop_ux.prefs_layout.as_ref());
-    verify_layout_reset_only(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_prefs_and_layout_reset_capture(cap: &PrefsAndLayoutResetCapture) => [verify_prefs_persistence_only, verify_layout_reset_only];
 }
 
 // ── Command Palette Search/Execute & Post-Processor Profile Tabs ─────────────────────
@@ -507,23 +487,9 @@ pub fn verify_post_tabs_only(cap: &CommandPaletteAndPostTabsCapture) -> Result<(
     Ok(())
 }
 
-/// Pure read-only verifier for (Command Palette & Post-Processor profile tabs).
-#[cfg(test)]
-pub fn verify_command_palette_and_post_tabs_capture(
-    cap: &CommandPaletteAndPostTabsCapture,
-) -> Result<(), StepError> {
-    verify_command_palette_only(cap)?;
-    verify_post_tabs_only(cap)
-}
-
-fn then_verify_command_palette_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.desktop_ux.palette_post_tabs.as_ref());
-    verify_command_palette_only(cap)
-}
-
-fn then_verify_post_tabs_only(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.desktop_ux.palette_post_tabs.as_ref());
-    verify_post_tabs_only(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_command_palette_and_post_tabs_capture(cap: &CommandPaletteAndPostTabsCapture) => [verify_command_palette_only, verify_post_tabs_only];
 }
 
 // ── About ChipCutter Dialog ──────────────────────────────────────────────────────────
@@ -593,11 +559,6 @@ pub fn verify_about_dialog_capture(cap: &AboutDialogCapture) -> Result<(), StepE
         );
     }
     Ok(())
-}
-
-fn then_verify_about_dialog(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.desktop_ux.about_dialog.as_ref());
-    verify_about_dialog_capture(cap)
 }
 
 // ── Multi-Setup Stock Simulation Timeline & Metrology Summary Cards ─────────────────
@@ -864,11 +825,6 @@ pub fn verify_multi_setup_sim_cards_capture(
     Ok(())
 }
 
-fn then_verify_multi_setup_sim_and_metrology(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.desktop_ux.multi_setup_sim.as_ref());
-    verify_multi_setup_sim_cards_capture(cap)
-}
-
 // ── Standalone Backplot Diagnostics & G-Code Line Jump ──────────────────────────────
 
 fn when_select_backplot_diagnostic_entry(world: &mut BddWorld) -> Result<(), StepError> {
@@ -985,9 +941,4 @@ pub fn verify_backplot_diagnostic_jump_capture(
         "G-code preview did not render highlighted offending line {active}"
     );
     Ok(())
-}
-
-fn then_verify_backplot_diagnostic_line_jump(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.desktop_ux.backplot_diag_jump.as_ref());
-    verify_backplot_diagnostic_jump_capture(cap)
 }

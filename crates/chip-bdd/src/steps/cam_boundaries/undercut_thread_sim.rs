@@ -33,34 +33,59 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the auto-detected 3D deburring toolpath cuts only sharp horizontal upper edges at the configured chamfer depth",
-        then_auto_detect_sharp_edges_at_depth,
+        |world| {
+let expected_z = world.cam_boundaries.auto_deburr_expected_z_mm;
+    let rep = query_toolpath_inspection_ok(world, 0, 0, false)?;
+    let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
+    ensure_step!(
+        cut_count >= 20,
+        "expected >= 20 sharp upper edge cut segments, got {cut_count}"
+    );
+    ensure_step!(
+        (rep.cutting_bounds_min_wcs[2] - expected_z).abs() < 0.05
+            && (rep.cutting_bounds_max_wcs[2] - expected_z).abs() < 0.05,
+        "expected horizontal top sharp edges at chamfer tip Z ~{expected_z:.3}, got [{:.3}..{:.3}]",
+        rep.cutting_bounds_min_wcs[2],
+        rep.cutting_bounds_max_wcs[2]
+    );
+    Ok(())
+},
     );
     reg.then(
         "the 3D lollipop undercut passes preserve neck clearance beneath the overhanging lip",
-        then_lollipop_undercut_preserves_neck_clearance,
+        |world| {
+            let (lip_y, r_neck, neck_clr) = (
+                world.cam_boundaries.lollipop_lip_y_mm,
+                world.cam_boundaries.lollipop_r_neck_mm,
+                world.cam_boundaries.lollipop_neck_clr_mm,
+            );
+            let rep = query_toolpath_inspection_ok(world, 0, 0, true)?;
+            verify_report_lollipop_neck_clipping(&rep, lip_y, r_neck, neck_clr)
+        },
     );
     reg.then(
         "the 3D lollipop undercut passes enter and exit in open air",
-        then_lollipop_undercut_enters_exits_open_air,
+        |world| {
+            let (lip_y, r_sphere, neck_clr) = (
+                world.cam_boundaries.lollipop_lip_y_mm,
+                world.cam_boundaries.lollipop_r_sphere_mm,
+                world.cam_boundaries.lollipop_neck_clr_mm,
+            );
+            let rep = query_toolpath_inspection_ok(world, 0, 0, true)?;
+            verify_report_lollipop_open_air_entry(&rep, lip_y, r_sphere, neck_clr)
+        },
     );
     reg.given_param(
         "a helical thread milling {fault:ThreadMillFault} fault target is configured",
-        when_configure_thread_mill_fault,
+        |world, fault: ThreadMillFault| match fault {
+            ThreadMillFault::UnDrilledPlungeIntoSolidStock => {
+                configure_thread_mill_no_pilot_fault_setup(world)
+            }
+            ThreadMillFault::OverDepthExceedingNeckReach => {
+                configure_thread_mill_too_deep_fault_setup(world)
+            }
+        },
     );
-}
-
-fn when_configure_thread_mill_fault(
-    world: &mut BddWorld,
-    fault: ThreadMillFault,
-) -> Result<(), StepError> {
-    match fault {
-        ThreadMillFault::UnDrilledPlungeIntoSolidStock => {
-            configure_thread_mill_no_pilot_fault_setup(world)
-        }
-        ThreadMillFault::OverDepthExceedingNeckReach => {
-            configure_thread_mill_too_deep_fault_setup(world)
-        }
-    }
 }
 
 // ── Lollipop Underside Back-Chamfer ──────────────────────────────────────────────────────────────
@@ -89,45 +114,7 @@ fn then_lollipop_underside_deburr_removes_bevel(world: &mut BddWorld) -> Result<
 
 // ── Auto-Detect Sharp Edges Ignores Smooth Fillets & Vertical Walls ──────────────────────────────
 
-fn then_auto_detect_sharp_edges_at_depth(world: &mut BddWorld) -> Result<(), StepError> {
-    let expected_z = world.cam_boundaries.auto_deburr_expected_z_mm;
-    let rep = query_toolpath_inspection_ok(world, 0, 0, false)?;
-    let cut_count = rep.summary.cut_move_count + rep.summary.finish_cut_move_count;
-    ensure_step!(
-        cut_count >= 20,
-        "expected >= 20 sharp upper edge cut segments, got {cut_count}"
-    );
-    ensure_step!(
-        (rep.cutting_bounds_min_wcs[2] - expected_z).abs() < 0.05
-            && (rep.cutting_bounds_max_wcs[2] - expected_z).abs() < 0.05,
-        "expected horizontal top sharp edges at chamfer tip Z ~{expected_z:.3}, got [{:.3}..{:.3}]",
-        rep.cutting_bounds_min_wcs[2],
-        rep.cutting_bounds_max_wcs[2]
-    );
-    Ok(())
-}
-
 // ── 3D Lollipop Undercut Neck Clipping & Open-Air Entry ──────────────────────────────────────────
-
-fn then_lollipop_undercut_preserves_neck_clearance(world: &mut BddWorld) -> Result<(), StepError> {
-    let (lip_y, r_neck, neck_clr) = (
-        world.cam_boundaries.lollipop_lip_y_mm,
-        world.cam_boundaries.lollipop_r_neck_mm,
-        world.cam_boundaries.lollipop_neck_clr_mm,
-    );
-    let rep = query_toolpath_inspection_ok(world, 0, 0, true)?;
-    verify_report_lollipop_neck_clipping(&rep, lip_y, r_neck, neck_clr)
-}
-
-fn then_lollipop_undercut_enters_exits_open_air(world: &mut BddWorld) -> Result<(), StepError> {
-    let (lip_y, r_sphere, neck_clr) = (
-        world.cam_boundaries.lollipop_lip_y_mm,
-        world.cam_boundaries.lollipop_r_sphere_mm,
-        world.cam_boundaries.lollipop_neck_clr_mm,
-    );
-    let rep = query_toolpath_inspection_ok(world, 0, 0, true)?;
-    verify_report_lollipop_open_air_entry(&rep, lip_y, r_sphere, neck_clr)
-}
 
 pub(super) fn then_lollipop_undercut_carves_cavity_preserves_roof(
     world: &mut BddWorld,

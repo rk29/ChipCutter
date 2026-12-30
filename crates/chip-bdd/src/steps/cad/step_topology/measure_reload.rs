@@ -40,7 +40,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the measurement tool produces a formatted copyable readout matching the measured values",
-        then_measurement_produces_copyable_readout,
+        then_slot!(cad_state.p45_m3.ext_pair_outcome => verify_copyable_measurement_readout),
     );
 
     // Y-up -> Z-up & mirror transforms (single-action outline)
@@ -275,36 +275,17 @@ fn then_extended_measurement_reports_metric(
     verify_extended_pair_metric(out, metric, expected, CAD_MEASURE_TOL_MM)
 }
 
-/// Verifies formatted copyable readouts (`mm` and `in`) include expected prefixes and values.
-pub fn verify_copyable_measurement_readout(
-    out: &DriverExtendedPairMeasureOutcome,
-) -> Result<(), StepError> {
-    ensure_step!(
-        out.copy_text_v2v_mm.contains("Dist=") && out.copy_text_v2v_mm.contains("mm"),
-        "vertex-to-vertex copyable readout malformed: '{}'",
-        out.copy_text_v2v_mm
-    );
-    ensure_step!(
-        out.copy_text_p2p_mm.contains("PerpDist=") && out.copy_text_p2p_mm.contains("mm"),
-        "point-to-plane copyable readout malformed: '{}'",
-        out.copy_text_p2p_mm
-    );
-    ensure_step!(
-        out.copy_text_coax_mm.contains("PitchXY=") && out.copy_text_coax_mm.contains("Wall="),
-        "coaxial bore copyable readout malformed: '{}'",
-        out.copy_text_coax_mm
-    );
-    ensure_step!(
-        out.copy_text_v2v_in.contains("Dist=") && out.copy_text_v2v_in.contains("in"),
-        "inch copyable readout malformed: '{}'",
-        out.copy_text_v2v_in
-    );
-    Ok(())
-}
-
-fn then_measurement_produces_copyable_readout(world: &mut BddWorld) -> Result<(), StepError> {
-    let out = require_state!(world.cad_state.p45_m3.ext_pair_outcome.as_ref());
-    verify_copyable_measurement_readout(out)
+define_multi_verifiers! {
+    pub fn verify_copyable_measurement_readout(out: &DriverExtendedPairMeasureOutcome) {
+        out.copy_text_v2v_mm.contains("Dist=") && out.copy_text_v2v_mm.contains("mm") => "vertex-to-vertex copyable readout malformed: '{}'",
+        out.copy_text_v2v_mm;
+        out.copy_text_p2p_mm.contains("PerpDist=") && out.copy_text_p2p_mm.contains("mm") => "point-to-plane copyable readout malformed: '{}'",
+        out.copy_text_p2p_mm;
+        out.copy_text_coax_mm.contains("PitchXY=") && out.copy_text_coax_mm.contains("Wall=") => "coaxial bore copyable readout malformed: '{}'",
+        out.copy_text_coax_mm;
+        out.copy_text_v2v_in.contains("Dist=") && out.copy_text_v2v_in.contains("in") => "inch copyable readout malformed: '{}'",
+        out.copy_text_v2v_in;
+    }
 }
 
 // ── Y-Up -> Z-Up & Mirror Transforms ─────────────────────────────────────────────────────────────

@@ -32,11 +32,20 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "a 2d-pocket operation with a flat-endmill cutter selecting a pocket face",
-        given_pocket_op_selecting_pocket_face,
+        ensure_pocket_op_with_face_binding,
     );
     reg.given(
         "the auxiliary model has been removed from the project",
-        given_aux_model_removed_for_undo,
+        |world| {
+            world.prefix_cache_eligible = false;
+            let aux_id =
+                require_state!(world.models_persistence_commands.auxiliary_model_id.clone());
+            let _ = world.dispatch_models_persistence_command(
+                ModelsPersistenceCommandRequest::RemoveModel { model_id: aux_id },
+            )?;
+            world.models_persistence_commands.has_pending_undo = true;
+            Ok(())
+        },
     );
 
     // ── When ─────────────────────────────────────────────────────────────────────────────────────
@@ -50,15 +59,52 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.when_template(
         "I translate the primary part model by {shift_x:VarNum} mm in X and {shift_y:VarNum} mm in Y",
-        when_translate_primary_model,
+        |world, args| {
+let sx = args.var_num("shift_x")?;
+    let sy = args.var_num("shift_y")?;
+    let _ = world.dispatch_models_persistence_command(
+        ModelsPersistenceCommandRequest::TranslatePrimaryModel {
+            shift_x_mm: sx,
+            shift_y_mm: sy,
+        },
+    )?;
+    world.record_observation("translated_primary_xy_mm", format!("({sx:.3}, {sy:.3})"));
+    Ok(())
+},
     );
     reg.when(
         "I update the primary model metadata to fixture role with inch import units",
-        when_update_primary_model_metadata_fixture_inch,
+        |world| {
+            let _ = world.dispatch_models_persistence_command(
+                ModelsPersistenceCommandRequest::UpdatePrimaryModelMetadata {
+                    role: Some(ModelRole::Fixture),
+                    unit_override: Some(Some(MeshUnitKind::Inch)),
+                },
+            )?;
+            world.record_observation("updated_model_metadata", "role=fixture, unit=inch");
+            Ok(())
+        },
     );
     reg.when(
         "I submit a model metadata update matching the current role and import units",
-        when_submit_noop_model_metadata_update,
+        |world| {
+            let (cur_role, cur_unit) = require_state!(
+                world
+                    .project_doc()
+                    .and_then(|p| p.models.first())
+                    .map(|m| (m.role, m.unit_override))
+            );
+            let out = world.dispatch_models_persistence_command(
+                ModelsPersistenceCommandRequest::UpdatePrimaryModelMetadata {
+                    role: Some(cur_role),
+                    unit_override: Some(cur_unit),
+                },
+            )?;
+            if let ModelsPersistenceCommandOutcome::ModelMetadataUpdated { changed } = out {
+                world.record_observation("noop_metadata_changed", changed.to_string());
+            }
+            Ok(())
+        },
     );
     reg.when(
         "I reload the primary part model from a compatible revised CAD file",
@@ -77,10 +123,6 @@ pub fn register(reg: &mut StepRegistry) {
     reg.then(
         "the project contains two part models with distinct identifiers",
         then_project!(verify_two_part_models_distinct_ids),
-    );
-    reg.then(
-        "the first setup facing operation is flagged out of date",
-        then_project!(verify_first_setup_facing_dirty),
     );
     reg.then(
         "the auxiliary model is absent from the project models list",
@@ -229,17 +271,18 @@ fn build_incompatible_revised_step() -> (String, Vec<u8>) {
 
 fn top_planar_face_selection(world: &BddWorld) -> Result<GeometrySelectionItem, StepError> {
     let doc = require_state!(world.cad_doc.as_ref());
-    let top_face = doc
-        .faces
-        .iter()
-        .filter(|f| matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.z > 0.9))
-        .max_by(|a, b| {
-            a.signature
-                .centroid_mm
-                .z
-                .total_cmp(&b.signature.centroid_mm.z)
-        })
-        .ok_or_else(|| StepError::MissingState("top planar face on cad_doc".to_string()))?;
+    let top_face = require_state!(
+        doc.faces
+            .iter()
+            .filter(|f| matches!(f.surface, SurfaceKind::Plane { normal, .. } if normal.z > 0.9))
+            .max_by(|a, b| {
+                a.signature
+                    .centroid_mm
+                    .z
+                    .total_cmp(&b.signature.centroid_mm.z)
+            }),
+        "top planar face on cad_doc"
+    );
     let primary_id = world
         .project_doc()
         .and_then(|p| p.primary_part_model())
@@ -385,20 +428,6 @@ fn given_aux_model_referenced_by_placement_fixture_and_pattern(
     Ok(())
 }
 
-fn given_pocket_op_selecting_pocket_face(world: &mut BddWorld) -> Result<(), StepError> {
-    ensure_pocket_op_with_face_binding(world)
-}
-
-fn given_aux_model_removed_for_undo(world: &mut BddWorld) -> Result<(), StepError> {
-    world.prefix_cache_eligible = false;
-    let aux_id = require_state!(world.models_persistence_commands.auxiliary_model_id.clone());
-    let _ = world.dispatch_models_persistence_command(
-        ModelsPersistenceCommandRequest::RemoveModel { model_id: aux_id },
-    )?;
-    world.models_persistence_commands.has_pending_undo = true;
-    Ok(())
-}
-
 // ── When Implementations ─────────────────────────────────────────────────────────────────────────
 
 fn when_add_new_aux_part_model(world: &mut BddWorld) -> Result<(), StepError> {
@@ -446,49 +475,6 @@ fn when_remove_aux_model(world: &mut BddWorld) -> Result<(), StepError> {
             "unexpected RemoveModel outcome: {other:?}"
         ))),
     }
-}
-
-fn when_translate_primary_model(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let sx = args.var_num("shift_x")?;
-    let sy = args.var_num("shift_y")?;
-    let _ = world.dispatch_models_persistence_command(
-        ModelsPersistenceCommandRequest::TranslatePrimaryModel {
-            shift_x_mm: sx,
-            shift_y_mm: sy,
-        },
-    )?;
-    world.record_observation("translated_primary_xy_mm", format!("({sx:.3}, {sy:.3})"));
-    Ok(())
-}
-
-fn when_update_primary_model_metadata_fixture_inch(world: &mut BddWorld) -> Result<(), StepError> {
-    let _ = world.dispatch_models_persistence_command(
-        ModelsPersistenceCommandRequest::UpdatePrimaryModelMetadata {
-            role: Some(ModelRole::Fixture),
-            unit_override: Some(Some(MeshUnitKind::Inch)),
-        },
-    )?;
-    world.record_observation("updated_model_metadata", "role=fixture, unit=inch");
-    Ok(())
-}
-
-fn when_submit_noop_model_metadata_update(world: &mut BddWorld) -> Result<(), StepError> {
-    let (cur_role, cur_unit) = require_state!(
-        world
-            .project_doc()
-            .and_then(|p| p.models.first())
-            .map(|m| (m.role, m.unit_override))
-    );
-    let out = world.dispatch_models_persistence_command(
-        ModelsPersistenceCommandRequest::UpdatePrimaryModelMetadata {
-            role: Some(cur_role),
-            unit_override: Some(cur_unit),
-        },
-    )?;
-    if let ModelsPersistenceCommandOutcome::ModelMetadataUpdated { changed } = out {
-        world.record_observation("noop_metadata_changed", changed.to_string());
-    }
-    Ok(())
 }
 
 fn when_reload_primary_compatible(world: &mut BddWorld) -> Result<(), StepError> {
@@ -609,15 +595,14 @@ pub fn verify_two_part_models_distinct_ids(project: &ProjectDocument) -> Result<
 }
 
 pub fn verify_first_setup_facing_dirty(project: &ProjectDocument) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .first()
-        .and_then(|s| {
+    let op = require_state!(
+        project.setups.first().and_then(|s| {
             s.operations
                 .iter()
                 .find(|o| o.kind == OperationKind::Facing)
-        })
-        .ok_or_else(|| StepError::MissingState("first setup facing operation".to_string()))?;
+        }),
+        "first setup facing operation"
+    );
     ensure_step!(
         op.runtime_status == OperationStatus::Dirty,
         "expected first setup facing op '{}' to be Dirty, got {:?}",
@@ -627,20 +612,9 @@ pub fn verify_first_setup_facing_dirty(project: &ProjectDocument) -> Result<(), 
     Ok(())
 }
 
-pub fn verify_model_absent(project: &ProjectDocument, model_id: &str) -> Result<(), StepError> {
-    ensure_step!(
-        !project.models.iter().any(|m| m.id == model_id),
-        "expected model '{model_id}' to be absent from project models"
-    );
-    Ok(())
-}
-
-pub fn verify_model_present(project: &ProjectDocument, model_id: &str) -> Result<(), StepError> {
-    ensure_step!(
-        project.models.iter().any(|m| m.id == model_id),
-        "expected model '{model_id}' to be present in project models"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_model_absent(project: &ProjectDocument, model_id: &str) => !project.models.iter().any(|m| m.id == model_id), "expected model '{model_id}' to be absent from project models";
+    pub fn verify_model_present(project: &ProjectDocument, model_id: &str) => project.models.iter().any(|m| m.id == model_id), "expected model '{model_id}' to be present in project models";
 }
 
 pub fn verify_no_part_placements_referencing(
@@ -754,15 +728,14 @@ pub fn verify_pocket_op_valid_face_bindings(
         needs_repick_count == 0,
         "expected 0 needs_repick bindings after compatible reload, got {needs_repick_count}"
     );
-    let op = project
-        .setups
-        .first()
-        .and_then(|s| {
+    let op = require_state!(
+        project.setups.first().and_then(|s| {
             s.operations
                 .iter()
                 .find(|o| o.kind == OperationKind::Pocket2D)
-        })
-        .ok_or_else(|| StepError::MissingState("pocket operation".to_string()))?;
+        }),
+        "pocket operation"
+    );
     ensure_step!(
         !op.selections.is_empty(),
         "pocket operation lost its face selections on reload"
@@ -776,15 +749,14 @@ pub fn verify_pocket_op_valid_face_bindings(
 }
 
 pub fn verify_pocket_op_clean(project: &ProjectDocument) -> Result<(), StepError> {
-    let op = project
-        .setups
-        .first()
-        .and_then(|s| {
+    let op = require_state!(
+        project.setups.first().and_then(|s| {
             s.operations
                 .iter()
                 .find(|o| o.kind == OperationKind::Pocket2D)
-        })
-        .ok_or_else(|| StepError::MissingState("pocket operation".to_string()))?;
+        }),
+        "pocket operation"
+    );
     ensure_step!(
         op.runtime_status == OperationStatus::Clean,
         "expected pocket operation '{}' to remain Clean, got {:?}",
@@ -794,32 +766,20 @@ pub fn verify_pocket_op_clean(project: &ProjectDocument) -> Result<(), StepError
     Ok(())
 }
 
-pub fn verify_model_reload_fault_rejected(
-    obs: &P58ModelReloadFaultObs,
-    expected_fault: ModelReloadFault,
-) -> Result<(), StepError> {
-    ensure_step!(
-        obs.fault == expected_fault,
-        "expected fault {:?}, recorded {:?}",
+define_multi_verifiers! {
+    pub fn verify_model_reload_fault_rejected(obs: &P58ModelReloadFaultObs, expected_fault: ModelReloadFault) {
+        obs.fault == expected_fault => "expected fault {:?}, recorded {:?}",
         expected_fault,
-        obs.fault
-    );
-    ensure_step!(obs.rejected, "fault {:?} was not rejected", expected_fault);
-    ensure_step!(
-        !obs.error_message.trim().is_empty(),
-        "fault {:?} produced an empty error message",
-        expected_fault
-    );
-    Ok(())
+        obs.fault;
+        obs.rejected => "fault {:?} was not rejected", expected_fault;
+        !obs.error_message.trim().is_empty() => "fault {:?} produced an empty error message",
+        expected_fault;
+    }
 }
 
-pub fn verify_models_snapshot_unchanged(obs: &P58ModelReloadFaultObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.before == obs.after,
-        "models mutated despite rejected {:?} request",
-        obs.fault
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_models_snapshot_unchanged(obs: &P58ModelReloadFaultObs) => obs.before == obs.after, "models mutated despite rejected {:?} request",
+        obs.fault;
 }
 
 pub fn verify_restored_imported_fixture(

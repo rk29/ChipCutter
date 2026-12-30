@@ -26,7 +26,7 @@ Feature: Keep-Out Region Command Parity Across Surfaces
     And an independent second 3-axis setup with a facing operation
     And baseline toolpaths have been generated for all setups
     When I apply the <keepout_change> shared keep-out action
-    Then the linked roughing operation is flagged out of date
+    Then the roughing-pocket scope is flagged out of date
     And the downstream rest machining operation is flagged out of date
     And the operation in the unrelated setup remains up to date
 
@@ -45,7 +45,7 @@ Feature: Keep-Out Region Command Parity Across Surfaces
     And an unlinked shared keep-out region in the project
     When I apply the shared keep-out region to all operations in the active setup
     Then every operation in the active setup links the shared keep-out region
-    And every operation in the active setup is flagged out of date
+    And the active-setup scope is flagged out of date
 
   Scenario: Promoting a local operation keep-out creates a linked shared keep-out region
     Given a prismatic-block 3D model
@@ -73,7 +73,7 @@ Feature: Keep-Out Region Command Parity Across Surfaces
     And a shared keep-out region in the project
     When I submit an invalid <fault> shared keep-out request
     Then the shared keep-out request is rejected with a <fault> error
-    And the project shared keep-out list remains unchanged
+    And the shared-keepouts state remains unchanged
 
     Examples:
       | fault                       |

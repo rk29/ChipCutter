@@ -26,11 +26,42 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the model bounding-box boundary preserves sharp corners",
-        then_model_bounding_box_preserves_sharp_corners,
+        |world| {
+            let ev = resolve_model_bbox_boundary_pair(world)?;
+            ensure_step!(
+                ev.nom_warnings_empty && ev.nom_regions_len == 1 && ev.nom_outer_segs == 4,
+                "ModelBoundingBox must emit a warning-free 4-segment rectangle"
+            );
+            ensure_step!(
+                ev.sides_warnings_empty
+                    && ev.sides_eff_regions_len == 1
+                    && ev.sides_eff_outer_segs == 4,
+                "per-side offset ModelBoundingBox must preserve 4-segment sharp corners"
+            );
+            Ok(())
+        },
     );
     reg.then(
         "the 3D Adaptive roughing toolpath clears the concave exterior bays",
-        then_model_bounding_box_clears_concave_bays,
+        |world| {
+let features = world.cursor.require_model_features()?.clone();
+    let y_end = require_state!(features.y_end_mm, "ModelFeatures.y_end_mm");
+    let bay_depth = require_state!(features.bay_depth_mm, "ModelFeatures.bay_depth_mm");
+
+    let (rough_s, rough_o) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
+    let rep = query_toolpath_inspection_ok(world, rough_s, rough_o, false)?;
+
+    let bay_y_thresh = y_end - bay_depth + 2.0;
+    let max_abs_y = rep.cutting_bounds_min_wcs[1]
+        .abs()
+        .max(rep.cutting_bounds_max_wcs[1].abs());
+    ensure_step!(
+        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0
+            && max_abs_y > bay_y_thresh,
+        "Adaptive3D with ModelBoundingBox did not clear concave exterior bays (max_abs_y={max_abs_y:.2} <= {bay_y_thresh:.2})"
+    );
+    Ok(())
+},
     );
     reg.then(
         "the 3D Adaptive roughing toolpath stops short of the extended stock ends",
@@ -38,7 +69,23 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "toolpath generation produces no invalid cutting passes for the collapsed boundary",
-        then_collapsed_model_bounding_box_produces_no_passes,
+        |world| {
+let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
+    ensure_step!(
+        !world.cam_2d.last_gen_errors.is_empty(),
+        "collapsed ModelBoundingBox toolpath generation must not silently succeed with invalid passes"
+    );
+    let summary_res =
+        world.query_with_driver(|drv, env| drv.query_toolpath_summary(env, s_idx, Some(o_idx)))?;
+    if let Ok(summary) = summary_res
+        && summary.operations.iter().any(|op| op.segment_count > 0)
+    {
+        return Err(StepError::Assertion(
+            "collapsed ModelBoundingBox must not produce valid cutting passes".to_string(),
+        ));
+    }
+    Ok(())
+},
     );
     reg.then_param(
         "3D undercut passes stay strictly within the {mode:UndercutContainmentMode} containment boundary",
@@ -195,39 +242,6 @@ fn then_model_bounding_box_applies_signed_offsets(world: &mut BddWorld) -> Resul
     Ok(())
 }
 
-fn then_model_bounding_box_preserves_sharp_corners(world: &mut BddWorld) -> Result<(), StepError> {
-    let ev = resolve_model_bbox_boundary_pair(world)?;
-    ensure_step!(
-        ev.nom_warnings_empty && ev.nom_regions_len == 1 && ev.nom_outer_segs == 4,
-        "ModelBoundingBox must emit a warning-free 4-segment rectangle"
-    );
-    ensure_step!(
-        ev.sides_warnings_empty && ev.sides_eff_regions_len == 1 && ev.sides_eff_outer_segs == 4,
-        "per-side offset ModelBoundingBox must preserve 4-segment sharp corners"
-    );
-    Ok(())
-}
-
-fn then_model_bounding_box_clears_concave_bays(world: &mut BddWorld) -> Result<(), StepError> {
-    let features = world.cursor.require_model_features()?.clone();
-    let y_end = require_state!(features.y_end_mm, "ModelFeatures.y_end_mm");
-    let bay_depth = require_state!(features.bay_depth_mm, "ModelFeatures.bay_depth_mm");
-
-    let (rough_s, rough_o) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
-    let rep = query_toolpath_inspection_ok(world, rough_s, rough_o, false)?;
-
-    let bay_y_thresh = y_end - bay_depth + 2.0;
-    let max_abs_y = rep.cutting_bounds_min_wcs[1]
-        .abs()
-        .max(rep.cutting_bounds_max_wcs[1].abs());
-    ensure_step!(
-        rep.summary.cut_move_count + rep.summary.finish_cut_move_count != 0
-            && max_abs_y > bay_y_thresh,
-        "Adaptive3D with ModelBoundingBox did not clear concave exterior bays (max_abs_y={max_abs_y:.2} <= {bay_y_thresh:.2})"
-    );
-    Ok(())
-}
-
 fn then_model_bounding_box_stops_short_of_stock_ends(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -292,26 +306,6 @@ pub(super) fn then_collapsed_model_bounding_box_warns(
         "collapsed ModelBoundingBox must emit a clear diagnostic warning, got: {:?}",
         res.warnings
     );
-    Ok(())
-}
-
-fn then_collapsed_model_bounding_box_produces_no_passes(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let (s_idx, o_idx) = world.cursor.op_by_tag(OpTag::PrimaryRough)?;
-    ensure_step!(
-        !world.cam_2d.last_gen_errors.is_empty(),
-        "collapsed ModelBoundingBox toolpath generation must not silently succeed with invalid passes"
-    );
-    let summary_res =
-        world.query_with_driver(|drv, env| drv.query_toolpath_summary(env, s_idx, Some(o_idx)))?;
-    if let Ok(summary) = summary_res
-        && summary.operations.iter().any(|op| op.segment_count > 0)
-    {
-        return Err(StepError::Assertion(
-            "collapsed ModelBoundingBox must not produce valid cutting passes".to_string(),
-        ));
-    }
     Ok(())
 }
 

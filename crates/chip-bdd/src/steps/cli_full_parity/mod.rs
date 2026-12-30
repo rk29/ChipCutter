@@ -28,6 +28,11 @@ use crate::{
     driver::{CliParityAction, CliParityOutcome},
     registry::{StepError, StepRegistry},
     steps::{
+        params::{
+            CliParityCatalogFixtureAction, CliParityKeepoutAction, CliParityModelAction,
+            CliParityOpAction, CliParitySetupAction, CliParityToolsAction,
+            CliParityVerifyGcodeCase,
+        },
         project::verify_project_roundtrip_deterministic,
         simulation::standalone_backplot::PendingBackplotProgram,
     },
@@ -135,14 +140,35 @@ pub fn register(reg: &mut StepRegistry) {
             true;
         Ok(())
     });
-    reg.given(
-        "a second operation exists in the primary setup",
-        given_second_operation_exists,
-    );
-    reg.given(
-        "a shared keep-out region exists in the project",
-        given_shared_keepout_exists,
-    );
+    reg.given("a second operation exists in the primary setup", |world| {
+        let mut project = world.edit_project_doc()?;
+        let tool_id = project
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .and_then(|o| o.tool_id.clone());
+        let mut op2 = Operation::new("op_second_cli", "Cloned Pocket", OperationKind::Pocket2D);
+        op2.tool_id = tool_id;
+        require_state!(project.setups.first_mut(), "primary setup")
+            .operations
+            .push(op2);
+        Ok(())
+    });
+    reg.given("a shared keep-out region exists in the project", |world| {
+        world
+            .edit_project_doc()?
+            .avoid_regions
+            .push(SharedAvoidRegion {
+                id: SHARED_KEEPOUT_ID.to_string(),
+                name: "Clamp Zone".to_string(),
+                suppressed: false,
+                selections: Vec::new(),
+                fixture_ids: Vec::new(),
+                radial_clearance: Some(ParamLength::from_mm(2.0)),
+                axial_clearance: Some(ParamLength::from_mm(1.5)),
+            });
+        Ok(())
+    });
     reg.given(
         "an unused spare cutter exists in the project tool library",
         |w| {
@@ -160,172 +186,67 @@ pub fn register(reg: &mut StepRegistry) {
         given_custom_step_fixture_attached,
     );
 
-    // Focused single-action `When` steps
+    // Focused `When` + `Then` steps (parameterized by domain action)
     reg.when(
         "I swap the project machine to carvera-air via the command-line",
-        when_cli_swap_machine,
+        |world| {
+            let outcome =
+                dispatch_project_parity(world, |project, model_bytes, extra_model_files| {
+                    CliParityAction::MachineSwap {
+                        project,
+                        model_bytes,
+                        extra_model_files,
+                    }
+                })?;
+            store_parity_outcome(world, outcome)?;
+            world.cam_2d.expected_reload_check = Some(verify_machine_swap_reload_identical);
+            Ok(())
+        },
     );
-    reg.when(
-        "I add a secondary part model via the command-line",
-        when_cli_model_add,
+    reg.then(
+        "the reloaded project persists the swapped machine ID carvera-air",
+        |world| {
+            let mut cap = require_state!(world.cli_full_parity.project_setup.clone());
+            if let Some(reloaded) = world.project_state.reloaded_project.as_ref() {
+                cap.reloaded_machine_matches =
+                    reloaded.effective_machine_id() == cap.expected_machine_id;
+            }
+            world.record_observation("swapped_machine_id", cap.machine_swapped_to.clone());
+            verify_cli_machine_swap(&cap)
+        },
     );
-    reg.when(
-        "I remove the secondary part model via the command-line",
-        cli_parity_when!(ModelRemove, model_id: SECONDARY_MODEL_ID),
+
+    reg.when_param(
+        "I run secondary part model {action:CliParityModelAction} via the command-line",
+        |w, action: CliParityModelAction| match action {
+            CliParityModelAction::Add => when_cli_model_add(w),
+            CliParityModelAction::Remove => {
+                let o = dispatch_project_parity(w, |project, model_bytes, extra_model_files| {
+                    CliParityAction::ModelRemove {
+                        project,
+                        model_bytes,
+                        extra_model_files,
+                        model_id: SECONDARY_MODEL_ID,
+                    }
+                })?;
+                store_parity_outcome(w, o)
+            }
+        },
     );
+    reg.then_param(
+        "the project model list confirms secondary part model {action:CliParityModelAction}",
+        |w, action: CliParityModelAction| {
+            let cap = require_state!(w.cli_full_parity.project_setup.as_ref());
+            match action {
+                CliParityModelAction::Add => verify_cli_model_added(cap),
+                CliParityModelAction::Remove => verify_cli_model_removed(cap),
+            }
+        },
+    );
+
     reg.when(
         "I add a secondary setup with G55 WCS slot via the command-line",
         cli_parity_when!(SetupAddG55),
-    );
-    reg.when(
-        "I configure fixed-box stock on the secondary setup via the command-line",
-        cli_parity_when!(SetupSetFixedBoxStock, setup_id: SECONDARY_SETUP_ID),
-    );
-    reg.when(
-        "I override the secondary setup post-processor to linuxcnc via the command-line",
-        cli_parity_when!(SetupSetPostLinuxcnc, setup_id: SECONDARY_SETUP_ID),
-    );
-    reg.when(
-        "I duplicate the secondary setup via the command-line",
-        cli_parity_when!(SetupDuplicate, setup_id: SECONDARY_SETUP_ID),
-    );
-    reg.when(
-        "I remove the secondary setup via the command-line",
-        cli_parity_when!(SetupRemove, setup_id: SECONDARY_SETUP_ID),
-    );
-    reg.when(
-        "I select the pocket planar face on the operation via the command-line",
-        when_cli_op_select_face,
-    );
-    reg.when(
-        "I suppress the operation via the command-line",
-        cli_parity_when!(OpSuppress),
-    );
-    reg.when(
-        "I unsuppress the operation via the command-line",
-        cli_parity_when!(OpUnsuppress),
-    );
-    reg.when(
-        "I duplicate the operation via the command-line",
-        cli_parity_when!(OpDuplicate),
-    );
-    reg.when(
-        "I reorder the second operation to index 0 via the command-line",
-        cli_parity_when!(OpReorderSecondFirst),
-    );
-    reg.when(
-        "I add a shared keep-out region via the command-line",
-        cli_parity_when!(KeepoutAdd),
-    );
-    reg.when(
-        "I edit the shared keep-out region via the command-line",
-        cli_parity_when!(KeepoutEdit, keepout_id: SHARED_KEEPOUT_ID),
-    );
-    reg.when(
-        "I link the shared keep-out region to the operation via the command-line",
-        cli_parity_when!(KeepoutLink, keepout_id: SHARED_KEEPOUT_ID),
-    );
-    reg.when(
-        "I apply the shared keep-out region to the setup via the command-line",
-        cli_parity_when!(KeepoutApplyToSetup, keepout_id: SHARED_KEEPOUT_ID),
-    );
-    reg.when(
-        "I attempt to remove the in-use cutter without force via the command-line",
-        cli_parity_when!(ToolsRefuseInUse),
-    );
-    reg.when(
-        "I force-remove the in-use cutter via the command-line",
-        cli_parity_when!(ToolsForceRemove),
-    );
-    reg.when(
-        "I edit the project cutter name and stickout via the command-line",
-        cli_parity_when!(ToolsEdit),
-    );
-    reg.when(
-        "I duplicate the project cutter via the command-line",
-        cli_parity_when!(ToolsDuplicate),
-    );
-    reg.when(
-        "I prune unused project cutters via the command-line",
-        cli_parity_when!(ToolsPruneUnused, spare_tool_id: SPARE_TOOL_ID),
-    );
-    reg.when(
-        "I add a derived cutting preset to the cutter via the command-line",
-        cli_parity_when!(ToolsPresetAdd),
-    );
-    reg.when(
-        "I delete the cutting preset from the cutter via the command-line",
-        cli_parity_when!(ToolsPresetDelete, preset_id: CLI_PRESET_ID),
-    );
-    reg.when(
-        "I sync machine tools from carvera-air via the command-line",
-        cli_parity_when!(ToolsSyncFromMachine),
-    );
-    reg.when(
-        "I list built-in post-processors via the command-line",
-        cli_parity_when!(unit: PostsList),
-    );
-    reg.when(
-        "I inspect the grbl post-processor via the command-line",
-        cli_parity_when!(unit: PostsInspectGrbl),
-    );
-    reg.when(
-        "I generate a built-in sample STEP part via the command-line",
-        cli_parity_when!(unit: SamplesGenerate),
-    );
-    reg.when(
-        "I attach a custom STEP fixture model via the command-line",
-        when_cli_fixture_attach,
-    );
-    reg.when(
-        "I remove the custom STEP fixture model via the command-line",
-        cli_parity_when!(FixtureRemove, fixture_id: CUSTOM_FIXTURE_ID),
-    );
-    reg.when(
-        "I run command-line verify-gcode with JSON report, tool library, and stock STL export",
-        cli_parity_when!(gcode: "valid_multipass" => VerifyGcodeValidReportMesh),
-    );
-    reg.when(
-        "I run command-line verify-gcode in strict mode on the rapid-crash program",
-        cli_parity_when!(gcode: "rapid_crash" => VerifyGcodeStrictCrash),
-    );
-    reg.when(
-        "I run command-line verify-gcode with inch unit fallback",
-        cli_parity_when!(gcode: "inch_fallback" => VerifyGcodeInchFallback),
-    );
-    reg.when(
-        "I run command-line verify-gcode with absolute arc-center mode",
-        cli_parity_when!(gcode: "abs_arc" => VerifyGcodeAbsArc),
-    );
-    reg.when(
-        "I run command-line verify-gcode in strict mode on the undefined-tool program",
-        cli_parity_when!(gcode: "warning_only" => VerifyGcodeStrictWarning),
-    );
-    reg.when(
-        "I run command-line validate with generation enabled",
-        cli_parity_when!(ValidateGenerate),
-    );
-    reg.when(
-        "I run command-line simulation benchmark with stock STL export",
-        cli_parity_when!(SimBenchmarkExport),
-    );
-    reg.when(
-        "I run command-line bore entity measurement on the STEP model",
-        when_cli_measure_bores,
-    );
-
-    // Concrete, current-state, atomic read-only `Then` steps
-    reg.then(
-        "the reloaded project persists the swapped machine ID carvera-air",
-        then_machine_swap_persists,
-    );
-    reg.then(
-        "the project model list includes the secondary part model",
-        then_slot!(cli_full_parity.project_setup, obs: "model_added_listed" => |c| c.model_added_and_listed.to_string(), verify_cli_model_added),
-    );
-    reg.then(
-        "the project model list does not contain the secondary part model",
-        then_slot!(cli_full_parity.project_setup, obs: "model_removed_cleanly" => |c| c.model_removed_cleanly.to_string(), verify_cli_model_removed),
     );
     reg.then(
         "the reloaded project contains the added secondary setup",
@@ -335,57 +256,180 @@ pub fn register(reg: &mut StepRegistry) {
         "the added secondary setup uses WCS slot G55",
         then_slot!(cli_full_parity.setup_crud => verify_cli_setup_uses_g55),
     );
-    reg.then(
-        "the secondary setup persists fixed-box stock",
-        then_slot!(cli_full_parity.setup_crud => verify_cli_setup_fixed_box),
+
+    reg.when_param(
+        "I run secondary setup {action:CliParitySetupAction} via the command-line",
+        |w, action: CliParitySetupAction| {
+            let o =
+                dispatch_project_parity(
+                    w,
+                    |project, model_bytes, extra_model_files| match action {
+                        CliParitySetupAction::SetFixedBoxStock => {
+                            CliParityAction::SetupSetFixedBoxStock {
+                                project,
+                                model_bytes,
+                                extra_model_files,
+                                setup_id: SECONDARY_SETUP_ID,
+                            }
+                        }
+                        CliParitySetupAction::SetPostLinuxcnc => {
+                            CliParityAction::SetupSetPostLinuxcnc {
+                                project,
+                                model_bytes,
+                                extra_model_files,
+                                setup_id: SECONDARY_SETUP_ID,
+                            }
+                        }
+                        CliParitySetupAction::Duplicate => CliParityAction::SetupDuplicate {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                            setup_id: SECONDARY_SETUP_ID,
+                        },
+                        CliParitySetupAction::Remove => CliParityAction::SetupRemove {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                            setup_id: SECONDARY_SETUP_ID,
+                        },
+                    },
+                )?;
+            store_parity_outcome(w, o)
+        },
     );
-    reg.then(
-        "the secondary setup persists post override linuxcnc",
-        then_slot!(cli_full_parity.setup_crud => verify_cli_setup_post_linuxcnc),
+    reg.then_param(
+        "the reloaded project confirms secondary setup {action:CliParitySetupAction}",
+        |w, action: CliParitySetupAction| {
+            let cap = require_state!(w.cli_full_parity.setup_crud.as_ref());
+            match action {
+                CliParitySetupAction::SetFixedBoxStock => verify_cli_setup_fixed_box(cap),
+                CliParitySetupAction::SetPostLinuxcnc => verify_cli_setup_post_linuxcnc(cap),
+                CliParitySetupAction::Duplicate => verify_cli_setup_duplicated(cap),
+                CliParitySetupAction::Remove => verify_cli_setup_removed(cap),
+            }
+        },
     );
-    reg.then(
-        "the reloaded project includes the duplicated setup",
-        then_slot!(cli_full_parity.setup_crud, obs: "duplicated_setup_id" => |c| c.duplicated_setup_id.clone(), verify_cli_setup_duplicated),
-    );
-    reg.then(
-        "the removed secondary setup is absent from the reloaded project",
-        then_slot!(cli_full_parity.setup_crud => verify_cli_setup_removed),
+
+    reg.when(
+        "I select the pocket planar face on the operation via the command-line",
+        |world| {
+            let face_id = resolve_pocket_face_id(world)?;
+            let outcome =
+                dispatch_project_parity(world, |project, model_bytes, extra_model_files| {
+                    CliParityAction::OpSelectFace {
+                        project,
+                        model_bytes,
+                        extra_model_files,
+                        face_id,
+                    }
+                })?;
+            store_parity_outcome(world, outcome)
+        },
     );
     reg.then(
         "the operation has bound face selections",
         then_slot!(cli_full_parity.op_keepout => verify_cli_op_bound_selections),
     );
-    reg.then(
-        "the operation is suppressed in the reloaded project",
-        then_slot!(cli_full_parity.op_keepout => verify_cli_op_suppressed),
+
+    reg.when_param(
+        "I run parity operation {action:CliParityOpAction} via the command-line",
+        |w, action: CliParityOpAction| {
+            let o =
+                dispatch_project_parity(
+                    w,
+                    |project, model_bytes, extra_model_files| match action {
+                        CliParityOpAction::Suppress => CliParityAction::OpSuppress {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                        },
+                        CliParityOpAction::Unsuppress => CliParityAction::OpUnsuppress {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                        },
+                        CliParityOpAction::Duplicate => CliParityAction::OpDuplicate {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                        },
+                        CliParityOpAction::ReorderSecondFirst => {
+                            CliParityAction::OpReorderSecondFirst {
+                                project,
+                                model_bytes,
+                                extra_model_files,
+                            }
+                        }
+                    },
+                )?;
+            store_parity_outcome(w, o)
+        },
     );
-    reg.then(
-        "the operation is active in the reloaded project",
-        then_slot!(cli_full_parity.op_keepout => verify_cli_op_active),
+    reg.then_param(
+        "the reloaded project confirms parity operation {action:CliParityOpAction}",
+        |w, action: CliParityOpAction| {
+            let cap = require_state!(w.cli_full_parity.op_keepout.as_ref());
+            match action {
+                CliParityOpAction::Suppress => verify_cli_op_suppressed(cap),
+                CliParityOpAction::Unsuppress => verify_cli_op_active(cap),
+                CliParityOpAction::Duplicate => verify_cli_op_duplicated(cap),
+                CliParityOpAction::ReorderSecondFirst => verify_cli_op_reordered_first(cap),
+            }
+        },
     );
-    reg.then(
-        "the setup contains the duplicated operation",
-        then_slot!(cli_full_parity.op_keepout => verify_cli_op_duplicated),
+
+    reg.when_param(
+        "I run parity keep-out {action:CliParityKeepoutAction} via the command-line",
+        |w, action: CliParityKeepoutAction| {
+            let o =
+                dispatch_project_parity(
+                    w,
+                    |project, model_bytes, extra_model_files| match action {
+                        CliParityKeepoutAction::Add => CliParityAction::KeepoutAdd {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                        },
+                        CliParityKeepoutAction::Edit => CliParityAction::KeepoutEdit {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                            keepout_id: SHARED_KEEPOUT_ID,
+                        },
+                        CliParityKeepoutAction::Link => CliParityAction::KeepoutLink {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                            keepout_id: SHARED_KEEPOUT_ID,
+                        },
+                    },
+                )?;
+            store_parity_outcome(w, o)
+        },
     );
-    reg.then(
-        "the reordered operation appears first in the setup",
-        then_slot!(cli_full_parity.op_keepout => verify_cli_op_reordered_first),
+    reg.then_param(
+        "the reloaded project confirms parity keep-out {action:CliParityKeepoutAction}",
+        |w, action: CliParityKeepoutAction| {
+            let cap = require_state!(w.cli_full_parity.op_keepout.as_ref());
+            match action {
+                CliParityKeepoutAction::Add => verify_cli_keepout_present(cap),
+                CliParityKeepoutAction::Edit => verify_cli_keepout_edited(cap),
+                CliParityKeepoutAction::Link => verify_cli_keepout_linked(cap),
+            }
+        },
     );
-    reg.then(
-        "the project contains the shared keep-out region",
-        then_slot!(cli_full_parity.op_keepout, obs: "keepout_id" => |c| c.keepout_id.clone(), verify_cli_keepout_present),
-    );
-    reg.then(
-        "the shared keep-out region persists its updated name and clearance",
-        then_slot!(cli_full_parity.op_keepout => verify_cli_keepout_edited),
-    );
-    reg.then(
-        "the operation links the shared keep-out ID",
-        then_slot!(cli_full_parity.op_keepout => verify_cli_keepout_linked),
+    reg.when(
+        "I apply the shared keep-out region to the setup via the command-line",
+        cli_parity_when!(KeepoutApplyToSetup, keepout_id: SHARED_KEEPOUT_ID),
     );
     reg.then(
         "the operation enables fixture avoidance",
         then_slot!(cli_full_parity.op_keepout => verify_cli_keepout_avoid_all),
+    );
+
+    reg.when(
+        "I attempt to remove the in-use cutter without force via the command-line",
+        cli_parity_when!(ToolsRefuseInUse),
     );
     reg.then(
         "the command-line tool removal exits non-zero",
@@ -395,6 +439,10 @@ pub fn register(reg: &mut StepRegistry) {
         "the in-use cutter remains in the project tool library",
         then_slot!(cli_full_parity.tools_crud => verify_cli_in_use_cutter_retained),
     );
+    reg.when(
+        "I force-remove the in-use cutter via the command-line",
+        cli_parity_when!(ToolsForceRemove),
+    );
     reg.then(
         "the cutter is absent from the project tool library",
         then_slot!(cli_full_parity.tools_crud => verify_cli_cutter_absent_after_force_remove),
@@ -403,37 +451,113 @@ pub fn register(reg: &mut StepRegistry) {
         "the operation tool reference is cleared",
         then_slot!(cli_full_parity.tools_crud => verify_cli_op_tool_reference_cleared),
     );
-    reg.then(
-        "the edited cutter persists its updated name and stickout",
-        then_slot!(cli_full_parity.tools_crud => verify_cli_tools_edited),
+
+    reg.when_param(
+        "I run parity tools {action:CliParityToolsAction} via the command-line",
+        |w, action: CliParityToolsAction| {
+            let o =
+                dispatch_project_parity(
+                    w,
+                    |project, model_bytes, extra_model_files| match action {
+                        CliParityToolsAction::Edit => CliParityAction::ToolsEdit {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                        },
+                        CliParityToolsAction::Duplicate => CliParityAction::ToolsDuplicate {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                        },
+                        CliParityToolsAction::PruneUnused => CliParityAction::ToolsPruneUnused {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                            spare_tool_id: SPARE_TOOL_ID,
+                        },
+                        CliParityToolsAction::PresetAdd => CliParityAction::ToolsPresetAdd {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                        },
+                        CliParityToolsAction::PresetDelete => CliParityAction::ToolsPresetDelete {
+                            project,
+                            model_bytes,
+                            extra_model_files,
+                            preset_id: CLI_PRESET_ID,
+                        },
+                        CliParityToolsAction::SyncMachine => {
+                            CliParityAction::ToolsSyncFromMachine {
+                                project,
+                                model_bytes,
+                                extra_model_files,
+                            }
+                        }
+                    },
+                )?;
+            store_parity_outcome(w, o)
+        },
     );
-    reg.then(
-        "the duplicated cutter is present in the project tool library",
-        then_slot!(cli_full_parity.tools_crud => verify_cli_tools_duplicated),
+    reg.then_param(
+        "the reloaded project confirms parity tools {action:CliParityToolsAction}",
+        |w, action: CliParityToolsAction| {
+            let cap = require_state!(w.cli_full_parity.tools_crud.as_ref());
+            match action {
+                CliParityToolsAction::Edit => verify_cli_tools_edited(cap),
+                CliParityToolsAction::Duplicate => verify_cli_tools_duplicated(cap),
+                CliParityToolsAction::PruneUnused => verify_cli_unused_spare_pruned(cap),
+                CliParityToolsAction::PresetAdd => verify_cli_preset_added(cap),
+                CliParityToolsAction::PresetDelete => verify_cli_preset_deleted(cap),
+                CliParityToolsAction::SyncMachine => verify_cli_tools_synced(cap),
+            }
+        },
     );
-    reg.then(
-        "the unused spare cutter is absent from the project tool library",
-        then_slot!(cli_full_parity.tools_crud, obs: "unused_pruned_count" => |c| c.unused_pruned_count.to_string(), verify_cli_unused_spare_pruned),
+
+    reg.when_param(
+        "I run parity catalog or fixture {action:CliParityCatalogFixtureAction} via the command-line",
+        |w, action: CliParityCatalogFixtureAction| match action {
+            CliParityCatalogFixtureAction::ListPosts => {
+                let o = w.driver.cli_run_parity_action(CliParityAction::PostsList)?;
+                w.mark_driver_exercised();
+                store_parity_outcome(w, o)
+            }
+            CliParityCatalogFixtureAction::InspectGrbl => {
+                let o = w
+                    .driver
+                    .cli_run_parity_action(CliParityAction::PostsInspectGrbl)?;
+                w.mark_driver_exercised();
+                store_parity_outcome(w, o)
+            }
+            CliParityCatalogFixtureAction::AttachStepFixture => when_cli_fixture_attach(w),
+            CliParityCatalogFixtureAction::RemoveStepFixture => {
+                let o = dispatch_project_parity(w, |project, model_bytes, extra_model_files| {
+                    CliParityAction::FixtureRemove {
+                        project,
+                        model_bytes,
+                        extra_model_files,
+                        fixture_id: CUSTOM_FIXTURE_ID,
+                    }
+                })?;
+                store_parity_outcome(w, o)
+            }
+        },
     );
-    reg.then(
-        "the cutter contains the added cutting preset",
-        then_slot!(cli_full_parity.tools_crud => verify_cli_preset_added),
+    reg.then_param(
+        "the command-line confirms parity catalog or fixture {action:CliParityCatalogFixtureAction}",
+        |w, action: CliParityCatalogFixtureAction| {
+            let cap = require_state!(w.cli_full_parity.workholding_samples.as_ref());
+            match action {
+                CliParityCatalogFixtureAction::ListPosts => verify_cli_posts_list(cap),
+                CliParityCatalogFixtureAction::InspectGrbl => verify_cli_posts_inspect_grbl(cap),
+                CliParityCatalogFixtureAction::AttachStepFixture => verify_cli_fixture_attached(cap),
+                CliParityCatalogFixtureAction::RemoveStepFixture => verify_cli_fixture_removed(cap),
+            }
+        },
     );
-    reg.then(
-        "the deleted cutting preset is absent from the cutter",
-        then_slot!(cli_full_parity.tools_crud => verify_cli_preset_deleted),
-    );
-    reg.then(
-        "the project tool count increases after machine tool sync",
-        then_slot!(cli_full_parity.tools_crud => verify_cli_tools_synced),
-    );
-    reg.then(
-        "the post-processor catalog lists at least 1 built-in entry",
-        then_slot!(cli_full_parity.workholding_samples, obs: "post_catalog_count" => |c| c.post_catalog_count.to_string(), verify_cli_posts_list),
-    );
-    reg.then(
-        "post-processor inspection reports post ID grbl",
-        then_slot!(cli_full_parity.workholding_samples => verify_cli_posts_inspect_grbl),
+
+    reg.when(
+        "I generate a built-in sample STEP part via the command-line",
+        cli_parity_when!(unit: SamplesGenerate),
     );
     reg.then(
         "the generated sample STEP file imports with at least 1 face",
@@ -443,13 +567,46 @@ pub fn register(reg: &mut StepRegistry) {
         "the generated sample STEP file has positive bounding dimensions",
         then_slot!(cli_full_parity.workholding_samples => verify_cli_sample_step_bounds),
     );
-    reg.then(
-        "the setup workholding list includes the custom STEP fixture ID",
-        then_slot!(cli_full_parity.workholding_samples, obs: "custom_fixture_id" => |c| c.custom_fixture_id.clone(), verify_cli_fixture_attached),
+
+    reg.when(
+        "I run command-line verify-gcode with JSON report, tool library, and stock STL export",
+        cli_parity_when!(gcode: "valid_multipass" => VerifyGcodeValidReportMesh),
     );
-    reg.then(
-        "the custom STEP fixture ID is absent from the setup workholding list",
-        then_slot!(cli_full_parity.workholding_samples => verify_cli_fixture_removed),
+    reg.when(
+        "I run command-line verify-gcode in strict mode on the rapid-crash program",
+        cli_parity_when!(gcode: "rapid_crash" => VerifyGcodeStrictCrash),
+    );
+    reg.when_param(
+        "I run command-line verify-gcode with {case:CliParityVerifyGcodeCase} options",
+        |w, case: CliParityVerifyGcodeCase| {
+            let (label, action) = match case {
+                CliParityVerifyGcodeCase::InchFallback => ("inch_fallback", true),
+                CliParityVerifyGcodeCase::AbsArc => ("abs_arc", false),
+            };
+            let gcode = find_declared_gcode(w, label)?;
+            let req = if action {
+                CliParityAction::VerifyGcodeInchFallback { gcode: &gcode }
+            } else {
+                CliParityAction::VerifyGcodeAbsArc { gcode: &gcode }
+            };
+            let o = w.driver.cli_run_parity_action(req)?;
+            w.mark_driver_exercised();
+            store_parity_outcome(w, o)
+        },
+    );
+    reg.then_param(
+        "verify-gcode confirms {case:CliParityVerifyGcodeCase} parsing",
+        |w, case: CliParityVerifyGcodeCase| {
+            let cap = require_state!(w.cli_full_parity.verify_gcode.as_ref());
+            match case {
+                CliParityVerifyGcodeCase::InchFallback => verify_cli_verify_gcode_inch(cap),
+                CliParityVerifyGcodeCase::AbsArc => verify_cli_verify_gcode_abs_arc(cap),
+            }
+        },
+    );
+    reg.when(
+        "I run command-line verify-gcode in strict mode on the undefined-tool program",
+        cli_parity_when!(gcode: "warning_only" => VerifyGcodeStrictWarning),
     );
     reg.then(
         "verify-gcode exits 0",
@@ -498,14 +655,6 @@ pub fn register(reg: &mut StepRegistry) {
         then_slot!(cli_full_parity.verify_gcode, obs: "strict_crash_critical_count" => |c| c.strict_crash_critical_count.to_string(), verify_cli_verify_gcode_strict_crash),
     );
     reg.then(
-        "verify-gcode reports initial_units as inches",
-        then_slot!(cli_full_parity.verify_gcode, obs: "units_fallback_in" => |c| c.units_fallback_inches_detected.to_string(), verify_cli_verify_gcode_inch),
-    );
-    reg.then(
-        "verify-gcode reports passed true for the absolute-arc program",
-        then_slot!(cli_full_parity.verify_gcode, obs: "arc_ijk_absolute_passed" => |c| c.arc_ijk_absolute_passed.to_string(), verify_cli_verify_gcode_abs_arc),
-    );
-    reg.then(
         "verify-gcode reports strict mode active with at least 1 warning diagnostic",
         then_slot!(cli_full_parity.verify_gcode, obs: "strict_warning_count" => |c| c.strict_warning_count.to_string(), |cap| {
             ensure_step!(
@@ -516,6 +665,19 @@ pub fn register(reg: &mut StepRegistry) {
             );
             verify_cli_verify_gcode_strict_warning(cap)
         }),
+    );
+
+    reg.when(
+        "I run command-line validate with generation enabled",
+        cli_parity_when!(ValidateGenerate),
+    );
+    reg.when(
+        "I run command-line simulation benchmark with stock STL export",
+        cli_parity_when!(SimBenchmarkExport),
+    );
+    reg.when(
+        "I run command-line bore entity measurement on the STEP model",
+        when_cli_measure_bores,
     );
     reg.then(
         "command-line validate JSON reports passed true with 0 errors",
@@ -575,15 +737,15 @@ fn given_secondary_part_model_exists(world: &mut BddWorld) -> Result<(), StepErr
     let sec_x = world.rng.f64_step("cli_p1_sec_x_mm", 28.0, 44.0, 2.0);
     let sec_y = world.rng.f64_step("cli_p1_sec_y_mm", 20.0, 34.0, 2.0);
     let sec_z = world.rng.f64_step("cli_p1_sec_z_mm", 8.0, 14.0, 1.0);
-    let step_text = build_parametric_plate_step(
+    let bytes = build_parametric_plate_step(
         "secondary_part.step",
         [sec_x, sec_y, sec_z],
         0.0,
         &[],
         &[],
         false,
-    )?;
-    let bytes = step_text.into_bytes();
+    )?
+    .into_bytes();
     let sha = compute_sha256_hex(&bytes);
     world
         .model_files
@@ -596,45 +758,16 @@ fn given_secondary_part_model_exists(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn given_second_operation_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut project = world.edit_project_doc()?;
-    let tool_id = project
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .and_then(|o| o.tool_id.clone());
-    let mut op2 = Operation::new("op_second_cli", "Cloned Pocket", OperationKind::Pocket2D);
-    op2.tool_id = tool_id;
-    require_state!(project.setups.first_mut(), "primary setup")
-        .operations
-        .push(op2);
-    Ok(())
-}
-
-fn given_shared_keepout_exists(world: &mut BddWorld) -> Result<(), StepError> {
-    world
-        .edit_project_doc()?
-        .avoid_regions
-        .push(SharedAvoidRegion {
-            id: SHARED_KEEPOUT_ID.to_string(),
-            name: "Clamp Zone".to_string(),
-            suppressed: false,
-            selections: Vec::new(),
-            fixture_ids: Vec::new(),
-            radial_clearance: Some(ParamLength::from_mm(2.0)),
-            axial_clearance: Some(ParamLength::from_mm(1.5)),
-        });
-    Ok(())
-}
-
 fn given_cutting_preset_exists(world: &mut BddWorld) -> Result<(), StepError> {
     let mut project = world.edit_project_doc()?;
-    let tool_id: ToolId = project
-        .setups
-        .first()
-        .and_then(|s| s.operations.first())
-        .and_then(|o| o.tool_id.clone())
-        .ok_or_else(|| StepError::MissingState("primary operation tool_id".to_string()))?;
+    let tool_id: ToolId = require_state!(
+        project
+            .setups
+            .first()
+            .and_then(|s| s.operations.first())
+            .and_then(|o| o.tool_id.clone()),
+        "primary operation tool_id"
+    );
     let tool = require_state!(project.tools.iter_mut().find(|t| t.id == tool_id));
     tool.presets.push(CuttingPreset {
         id: CLI_PRESET_ID.to_string(),
@@ -657,18 +790,13 @@ fn given_cutting_preset_exists(world: &mut BddWorld) -> Result<(), StepError> {
 }
 
 fn given_custom_step_fixture_attached(world: &mut BddWorld) -> Result<(), StepError> {
-    let fx_x = world.rng.f64_step("cli_p4_fix_x_mm", 20.0, 36.0, 2.0);
-    let fx_y = world.rng.f64_step("cli_p4_fix_y_mm", 14.0, 26.0, 2.0);
-    let fx_z = world.rng.f64_step("cli_p4_fix_z_mm", 6.0, 12.0, 1.0);
-    let bytes = build_parametric_plate_step(
-        "custom_fixture.step",
-        [fx_x, fx_y, fx_z],
-        0.0,
-        &[],
-        &[],
-        false,
-    )?
-    .into_bytes();
+    let dims = [
+        world.rng.f64_step("cli_p4_fix_x_mm", 20.0, 36.0, 2.0),
+        world.rng.f64_step("cli_p4_fix_y_mm", 14.0, 26.0, 2.0),
+        world.rng.f64_step("cli_p4_fix_z_mm", 6.0, 12.0, 1.0),
+    ];
+    let bytes = build_parametric_plate_step("custom_fixture.step", dims, 0.0, &[], &[], false)?
+        .into_bytes();
     let sha = compute_sha256_hex(&bytes);
     world
         .model_files
@@ -803,19 +931,6 @@ fn store_parity_outcome(world: &mut BddWorld, outcome: CliParityOutcome) -> Resu
     Ok(())
 }
 
-fn when_cli_swap_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let outcome = dispatch_project_parity(world, |project, model_bytes, extra_model_files| {
-        CliParityAction::MachineSwap {
-            project,
-            model_bytes,
-            extra_model_files,
-        }
-    })?;
-    store_parity_outcome(world, outcome)?;
-    world.cam_2d.expected_reload_check = Some(verify_machine_swap_reload_identical);
-    Ok(())
-}
-
 fn dispatch_project_parity_with_bytes<F>(
     world: &mut BddWorld,
     extra: &[u8],
@@ -863,19 +978,6 @@ fn when_cli_model_add(world: &mut BddWorld) -> Result<(), StepError> {
     )
 }
 
-fn when_cli_op_select_face(world: &mut BddWorld) -> Result<(), StepError> {
-    let face_id = resolve_pocket_face_id(world)?;
-    let outcome = dispatch_project_parity(world, |project, model_bytes, extra_model_files| {
-        CliParityAction::OpSelectFace {
-            project,
-            model_bytes,
-            extra_model_files,
-            face_id,
-        }
-    })?;
-    store_parity_outcome(world, outcome)
-}
-
 fn when_cli_fixture_attach(world: &mut BddWorld) -> Result<(), StepError> {
     let dims = [
         world.rng.f64_step("cli_p4_fix_x_mm", 20.0, 36.0, 2.0),
@@ -919,13 +1021,4 @@ fn when_cli_measure_bores(world: &mut BddWorld) -> Result<(), StepError> {
         })?;
     world.mark_driver_exercised();
     store_parity_outcome(world, outcome)
-}
-
-fn then_machine_swap_persists(world: &mut BddWorld) -> Result<(), StepError> {
-    let mut cap = require_state!(world.cli_full_parity.project_setup.clone());
-    if let Some(reloaded) = world.project_state.reloaded_project.as_ref() {
-        cap.reloaded_machine_matches = reloaded.effective_machine_id() == cap.expected_machine_id;
-    }
-    world.record_observation("swapped_machine_id", cap.machine_swapped_to.clone());
-    verify_cli_machine_swap(&cap)
 }

@@ -30,7 +30,16 @@ pub fn register(reg: &mut StepRegistry) {
     // Given
     reg.given(
         "the setup uses a custom post-processor profile override",
-        given_setup_uses_custom_post_override,
+        |world| {
+            let setup_idx = world.active_setup_idx;
+            let _ = world.execute_project_command(ProjectCommand::SetSetupPostProfile {
+                setup_idx,
+                post_profile: CUSTOM_POST_OVERRIDE_ID.to_string(),
+            })?;
+            world.project_tools_sketch_commands.custom_post_profile_id =
+                Some(CUSTOM_POST_OVERRIDE_ID.to_string());
+            Ok(())
+        },
     );
     reg.given(
         "a pure-2D project with a parametric sketch driven by unit-aware expressions",
@@ -46,7 +55,19 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "an unused ball-nose cutter in the project tool library",
-        given_unused_ball_nose_cutter_in_project,
+        |world| {
+            let tool = {
+                let proj = world.require_project()?;
+                build_unused_ball_nose_tool(proj)
+            };
+            let tid = tool.id.0.clone();
+            let _ = world.execute_project_command(ProjectCommand::AddProjectTool {
+                tool: Box::new(tool),
+                undo_label: None,
+            })?;
+            world.project_tools_sketch_commands.unused_ball_tool_id = Some(tid);
+            Ok(())
+        },
     );
     reg.given(
         "the project machine has been swapped to an alternate target machine",
@@ -56,27 +77,93 @@ pub fn register(reg: &mut StepRegistry) {
     // When
     reg.when(
         "I update project properties to a rotary-capable machine with setup synchronization enabled",
-        when_update_props_to_rotary_machine_sync_enabled,
+        |world| {
+let target = CARVERA_MACHINE_ID.to_string();
+    world.project_tools_sketch_commands.target_machine_id = Some(target.clone());
+    let _ = world.dispatch_project_tools_sketch_command(
+        ProjectToolsSketchCommandRequest::UpdateProjectProperties {
+            machine_id: Some(target),
+            sync_setups: true,
+            display_units: None,
+        },
+    )?;
+    Ok(())
+},
     );
     reg.when(
         "I update project properties to an alternate machine with setup synchronization disabled",
-        when_update_props_to_alternate_machine_sync_disabled,
+        |world| {
+            let target = CARVERA_MACHINE_ID.to_string();
+            world.project_tools_sketch_commands.target_machine_id = Some(target.clone());
+            let _ = world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::UpdateProjectProperties {
+                    machine_id: Some(target),
+                    sync_setups: false,
+                    display_units: None,
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I switch the project display units from millimeter to inch",
-        when_switch_display_units_mm_to_inch,
+        |world| {
+            sync_shared_op_cursors(world);
+            let _ = world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::UpdateProjectProperties {
+                    machine_id: None,
+                    sync_setups: false,
+                    display_units: Some(DisplayUnit::Inch),
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I switch the workpiece material to aluminum-6061 and apply matching material presets",
-        when_switch_material_al6061_and_apply_presets,
+        |world| {
+            sync_shared_op_cursors(world);
+            let _ = world.dispatch_project_tools_sketch_command(
+                ProjectToolsSketchCommandRequest::SwitchWorkpieceMaterialAndApplyPresets {
+                    material_id: ALUMINUM_6061_T6_ID.to_string(),
+                },
+            )?;
+            Ok(())
+        },
     );
     reg.when(
         "I swap the project machine to an alternate target machine with unused cutter pruning enabled",
-        when_swap_machine_to_alternate_with_prune,
+        |world| {
+sync_shared_op_cursors(world);
+    let target = CARVERA_MACHINE_ID.to_string();
+    world.project_tools_sketch_commands.target_machine_id = Some(target.clone());
+    let _ = world.dispatch_project_tools_sketch_command(
+        ProjectToolsSketchCommandRequest::SwapProjectMachine {
+            target_machine_id: target,
+            sync_setups: true,
+            prune_unused: true,
+        },
+    )?;
+    Ok(())
+},
     );
     reg.when_param(
         "I submit an invalid {fault:ProjectPropertyFault} project property or machine swap request",
-        when_submit_invalid_project_property_fault,
+        |world, fault: ProjectPropertyFault| match world.dispatch_project_tools_sketch_command(
+            ProjectToolsSketchCommandRequest::SubmitInvalidProjectPropertyFault { fault },
+        )? {
+            ProjectToolsSketchCommandOutcome::ProjectPropertyFault(obs) => {
+                world.record_observation("p57_prop_fault_rejected", obs.rejected.to_string());
+                world.record_observation("p57_prop_fault_msg", obs.error_message.clone());
+                world
+                    .project_tools_sketch_commands
+                    .last_project_property_fault = Some(*obs);
+                Ok(())
+            }
+            other => Err(StepError::Execution(format!(
+                "unexpected SubmitInvalidProjectPropertyFault outcome: {other:?}"
+            ))),
+        },
     );
 
     // Then
@@ -86,11 +173,20 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the 4th-axis rotary setup retains a 4th-axis rotary post-processor profile",
-        then_rotary_setup_retains_4axis_post,
+        then_project!(|p, _w| verify_rotary_setup_post_is_4axis(p, 0)),
     );
     reg.then(
         "the 4th-axis rotary setup chuck dimensions match the updated machine profile",
-        then_rotary_setup_chuck_matches_machine,
+        |world| {
+            let proj = world.require_project()?;
+            let target = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .target_machine_id
+                    .as_deref()
+            );
+            verify_rotary_setup_chuck_matches_machine(proj, 0, target)
+        },
     );
     reg.then(
         "the active project uses the updated alternate machine profile",
@@ -98,27 +194,43 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the setup retains its custom post-processor profile override",
-        then_setup_retains_custom_post_override,
+        |world| {
+            let proj = world.require_project()?;
+            let expected = world
+                .project_tools_sketch_commands
+                .custom_post_profile_id
+                .as_deref()
+                .unwrap_or(CUSTOM_POST_OVERRIDE_ID);
+            verify_setup_post_profile(proj, 0, expected)
+        },
     );
     reg.then(
         "the project display units equal inch",
-        then_project_display_units_inch,
+        then_project!(|p, _w| verify_display_units(p, DisplayUnit::Inch)),
     );
     reg.then(
         "the parametric sketch expressions evaluate consistently under inch display units",
-        then_parametric_sketch_evaluates_under_inch,
+        then_project!(|p, _w| verify_parametric_sketch_evaluated_in_inches(p, 0)),
     );
     reg.then(
         "the project workpiece material equals aluminum-6061",
-        then_project_material_is_al6061,
+        then_project!(|p, _w| verify_workpiece_material(p, ALUMINUM_6061_T6_ID)),
     );
     reg.then(
         "the roughing pocket operation uses an aluminum-6061 cutting preset",
-        then_roughing_pocket_uses_al6061_preset,
+        then_project!(|p, _w| verify_roughing_pocket_uses_material_preset(
+            p,
+            0,
+            ALUMINUM_6061_T6_ID
+        )),
     );
     reg.then(
         "the V-Carve clearing cutter uses an aluminum-6061 cutting preset",
-        then_vcarve_clearing_uses_al6061_preset,
+        then_project!(|p, _w| verify_vcarve_clearing_uses_material_preset(
+            p,
+            0,
+            ALUMINUM_6061_T6_ID
+        )),
     );
     reg.then(
         "the active project uses the alternate target machine profile",
@@ -126,27 +238,67 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the roughing pocket and V-Carve clearing cutters reference the target machine cutters",
-        then_roughing_and_clearing_use_target_machine_cutters,
+        |world| {
+            let proj = world.require_project()?;
+            let target = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .target_machine_id
+                    .as_deref()
+            );
+            verify_ops_reference_target_machine_cutters(proj, 0, target)
+        },
     );
     reg.then(
         "the unused ball-nose cutter is removed from the project tool library",
-        then_unused_ball_nose_removed,
+        |world| {
+            let proj = world.require_project()?;
+            let tid = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .unused_ball_tool_id
+                    .as_deref()
+            );
+            verify_tool_absent_from_project(proj, tid)
+        },
     );
     reg.then_param(
         "the project property or machine swap request is rejected with a {fault:ProjectPropertyFault} error",
-        then_project_property_fault_rejected,
+        |world, fault: ProjectPropertyFault| {
+let obs = require_state!(
+        world
+            .project_tools_sketch_commands
+            .last_project_property_fault
+            .as_ref()
     );
-    reg.then(
-        "the project properties and machine profile remain unchanged",
-        then_project_props_unchanged,
+    verify_project_property_fault_rejected(obs, fault)
+},
     );
     reg.then(
         "the active project uses the original machine profile",
-        then_project_uses_original_machine,
+        |world| {
+            let proj = world.require_project()?;
+            let orig = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .original_machine_id
+                    .as_deref()
+            );
+            verify_project_machine_id(proj, orig)
+        },
     );
     reg.then(
         "the pocket operation uses its original embedded cutter",
-        then_pocket_op_uses_original_cutter,
+        |world| {
+            let proj = world.require_project()?;
+            let orig = require_state!(
+                world
+                    .project_tools_sketch_commands
+                    .original_pocket_tool_id
+                    .as_deref()
+            );
+            verify_op_tool_id(proj, 0, 0, orig)
+        },
     );
 }
 
@@ -248,17 +400,6 @@ pub(crate) fn build_unused_ball_nose_tool(project: &ProjectDocument) -> Tool {
 }
 
 // ── Given ────────────────────────────────────────────────────────────────────────────────────────
-
-fn given_setup_uses_custom_post_override(world: &mut BddWorld) -> Result<(), StepError> {
-    let setup_idx = world.active_setup_idx;
-    let _ = world.execute_project_command(ProjectCommand::SetSetupPostProfile {
-        setup_idx,
-        post_profile: CUSTOM_POST_OVERRIDE_ID.to_string(),
-    })?;
-    world.project_tools_sketch_commands.custom_post_profile_id =
-        Some(CUSTOM_POST_OVERRIDE_ID.to_string());
-    Ok(())
-}
 
 fn given_pure2d_parametric_unit_expr_sketch(world: &mut BddWorld) -> Result<(), StepError> {
     world.reset_contextual_project();
@@ -441,12 +582,14 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
             "unexpected AddOperation(VCarve) outcome: {out:?}"
         )));
     };
-    let mut op = world
-        .project_doc()
-        .and_then(|p| p.setups.get(setup_idx))
-        .and_then(|s| s.operations.get(op_idx))
-        .cloned()
-        .ok_or_else(|| StepError::MissingState("vcarve operation".to_string()))?;
+    let mut op = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.get(setup_idx))
+            .and_then(|s| s.operations.get(op_idx))
+            .cloned(),
+        "vcarve operation"
+    );
     op.tool_id = Some(vbit.id.clone());
     op.preset_id = vbit
         .presets
@@ -553,33 +696,23 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
     Ok(())
 }
 
-fn given_unused_ball_nose_cutter_in_project(world: &mut BddWorld) -> Result<(), StepError> {
-    let tool = {
-        let proj = world.require_project()?;
-        build_unused_ball_nose_tool(proj)
-    };
-    let tid = tool.id.0.clone();
-    let _ = world.execute_project_command(ProjectCommand::AddProjectTool {
-        tool: Box::new(tool),
-        undo_label: None,
-    })?;
-    world.project_tools_sketch_commands.unused_ball_tool_id = Some(tid);
-    Ok(())
-}
-
 fn given_project_machine_swapped_to_alternate(world: &mut BddWorld) -> Result<(), StepError> {
     world.prefix_cache_eligible = false;
-    let orig_machine = world
-        .project_doc()
-        .map(|p| p.effective_machine_id().to_string())
-        .ok_or_else(|| StepError::MissingState("project".to_string()))?;
-    let orig_tool = world
-        .project_doc()
-        .and_then(|p| p.setups.first())
-        .and_then(|s| s.operations.first())
-        .and_then(|o| o.tool_id.as_ref())
-        .map(|t| t.0.clone())
-        .ok_or_else(|| StepError::MissingState("pocket operation tool".to_string()))?;
+    let orig_machine = require_state!(
+        world
+            .project_doc()
+            .map(|p| p.effective_machine_id().to_string()),
+        "project"
+    );
+    let orig_tool = require_state!(
+        world
+            .project_doc()
+            .and_then(|p| p.setups.first())
+            .and_then(|s| s.operations.first())
+            .and_then(|o| o.tool_id.as_ref())
+            .map(|t| t.0.clone()),
+        "pocket operation tool"
+    );
     let target = if orig_machine == CARVERA_MACHINE_ID {
         MILO_2_0_ID.to_string()
     } else {
@@ -601,91 +734,6 @@ fn given_project_machine_swapped_to_alternate(world: &mut BddWorld) -> Result<()
 
 // ── When ─────────────────────────────────────────────────────────────────────────────────────────
 
-fn when_update_props_to_rotary_machine_sync_enabled(world: &mut BddWorld) -> Result<(), StepError> {
-    let target = CARVERA_MACHINE_ID.to_string();
-    world.project_tools_sketch_commands.target_machine_id = Some(target.clone());
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::UpdateProjectProperties {
-            machine_id: Some(target),
-            sync_setups: true,
-            display_units: None,
-        },
-    )?;
-    Ok(())
-}
-
-fn when_update_props_to_alternate_machine_sync_disabled(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let target = CARVERA_MACHINE_ID.to_string();
-    world.project_tools_sketch_commands.target_machine_id = Some(target.clone());
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::UpdateProjectProperties {
-            machine_id: Some(target),
-            sync_setups: false,
-            display_units: None,
-        },
-    )?;
-    Ok(())
-}
-
-fn when_switch_display_units_mm_to_inch(world: &mut BddWorld) -> Result<(), StepError> {
-    sync_shared_op_cursors(world);
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::UpdateProjectProperties {
-            machine_id: None,
-            sync_setups: false,
-            display_units: Some(DisplayUnit::Inch),
-        },
-    )?;
-    Ok(())
-}
-
-fn when_switch_material_al6061_and_apply_presets(world: &mut BddWorld) -> Result<(), StepError> {
-    sync_shared_op_cursors(world);
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::SwitchWorkpieceMaterialAndApplyPresets {
-            material_id: ALUMINUM_6061_T6_ID.to_string(),
-        },
-    )?;
-    Ok(())
-}
-
-fn when_swap_machine_to_alternate_with_prune(world: &mut BddWorld) -> Result<(), StepError> {
-    sync_shared_op_cursors(world);
-    let target = CARVERA_MACHINE_ID.to_string();
-    world.project_tools_sketch_commands.target_machine_id = Some(target.clone());
-    let _ = world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::SwapProjectMachine {
-            target_machine_id: target,
-            sync_setups: true,
-            prune_unused: true,
-        },
-    )?;
-    Ok(())
-}
-
-fn when_submit_invalid_project_property_fault(
-    world: &mut BddWorld,
-    fault: ProjectPropertyFault,
-) -> Result<(), StepError> {
-    match world.dispatch_project_tools_sketch_command(
-        ProjectToolsSketchCommandRequest::SubmitInvalidProjectPropertyFault { fault },
-    )? {
-        ProjectToolsSketchCommandOutcome::ProjectPropertyFault(obs) => {
-            world.record_observation("p57_prop_fault_rejected", obs.rejected.to_string());
-            world.record_observation("p57_prop_fault_msg", obs.error_message.clone());
-            world
-                .project_tools_sketch_commands
-                .last_project_property_fault = Some(*obs);
-            Ok(())
-        }
-        other => Err(StepError::Execution(format!(
-            "unexpected SubmitInvalidProjectPropertyFault outcome: {other:?}"
-        ))),
-    }
-}
-
 // ── Then ─────────────────────────────────────────────────────────────────────────────────────────
 
 fn then_project_uses_target_machine(world: &mut BddWorld) -> Result<(), StepError> {
@@ -697,126 +745,6 @@ fn then_project_uses_target_machine(world: &mut BddWorld) -> Result<(), StepErro
             .as_deref()
     );
     verify_project_machine_id(proj, expected)
-}
-
-fn then_rotary_setup_retains_4axis_post(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_rotary_setup_post_is_4axis(proj, 0)
-}
-
-fn then_rotary_setup_chuck_matches_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let target = require_state!(
-        world
-            .project_tools_sketch_commands
-            .target_machine_id
-            .as_deref()
-    );
-    verify_rotary_setup_chuck_matches_machine(proj, 0, target)
-}
-
-fn then_setup_retains_custom_post_override(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let expected = world
-        .project_tools_sketch_commands
-        .custom_post_profile_id
-        .as_deref()
-        .unwrap_or(CUSTOM_POST_OVERRIDE_ID);
-    verify_setup_post_profile(proj, 0, expected)
-}
-
-fn then_project_display_units_inch(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_display_units(proj, DisplayUnit::Inch)
-}
-
-fn then_parametric_sketch_evaluates_under_inch(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_parametric_sketch_evaluated_in_inches(proj, 0)
-}
-
-fn then_project_material_is_al6061(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_workpiece_material(proj, ALUMINUM_6061_T6_ID)
-}
-
-fn then_roughing_pocket_uses_al6061_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_roughing_pocket_uses_material_preset(proj, 0, ALUMINUM_6061_T6_ID)
-}
-
-fn then_vcarve_clearing_uses_al6061_preset(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    verify_vcarve_clearing_uses_material_preset(proj, 0, ALUMINUM_6061_T6_ID)
-}
-
-fn then_roughing_and_clearing_use_target_machine_cutters(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let target = require_state!(
-        world
-            .project_tools_sketch_commands
-            .target_machine_id
-            .as_deref()
-    );
-    verify_ops_reference_target_machine_cutters(proj, 0, target)
-}
-
-fn then_unused_ball_nose_removed(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let tid = require_state!(
-        world
-            .project_tools_sketch_commands
-            .unused_ball_tool_id
-            .as_deref()
-    );
-    verify_tool_absent_from_project(proj, tid)
-}
-
-fn then_project_property_fault_rejected(
-    world: &mut BddWorld,
-    fault: ProjectPropertyFault,
-) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .project_tools_sketch_commands
-            .last_project_property_fault
-            .as_ref()
-    );
-    verify_project_property_fault_rejected(obs, fault)
-}
-
-fn then_project_props_unchanged(world: &mut BddWorld) -> Result<(), StepError> {
-    let obs = require_state!(
-        world
-            .project_tools_sketch_commands
-            .last_project_property_fault
-            .as_ref()
-    );
-    verify_project_props_unchanged(obs)
-}
-
-fn then_project_uses_original_machine(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let orig = require_state!(
-        world
-            .project_tools_sketch_commands
-            .original_machine_id
-            .as_deref()
-    );
-    verify_project_machine_id(proj, orig)
-}
-
-fn then_pocket_op_uses_original_cutter(world: &mut BddWorld) -> Result<(), StepError> {
-    let proj = world.require_project()?;
-    let orig = require_state!(
-        world
-            .project_tools_sketch_commands
-            .original_pocket_tool_id
-            .as_deref()
-    );
-    verify_op_tool_id(proj, 0, 0, orig)
 }
 
 // ── Public Falsifiable Verifiers (tested by `p57_negative_tests.rs`) ─────────────────────────────
@@ -861,8 +789,10 @@ pub fn verify_rotary_setup_chuck_matches_machine(
     machine_id: &str,
 ) -> Result<(), StepError> {
     let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
-    let machine = resolve_machine_definition_in(machine_id, None, None)
-        .map_err(|e| StepError::Assertion(format!("resolve machine '{machine_id}': {e}")))?;
+    let machine = require_ok!(
+        resolve_machine_definition_in(machine_id, None, None),
+        "resolve machine '{machine_id}'"
+    );
     let rotary_defaults = require_step!(
         machine.rotary.as_ref(),
         "machine '{machine_id}' has no rotary defaults"
@@ -898,18 +828,10 @@ pub fn verify_setup_post_profile(
     Ok(())
 }
 
-/// Verifies `project.display_units == expected`.
-pub fn verify_display_units(
-    project: &ProjectDocument,
-    expected: DisplayUnit,
-) -> Result<(), StepError> {
-    ensure_step!(
-        project.display_units == expected,
-        "expected display units {:?}, found {:?}",
+define_capture_verifiers! {
+    pub fn verify_display_units(project: &ProjectDocument, expected: DisplayUnit) => project.display_units == expected, "expected display units {:?}, found {:?}",
         expected,
-        project.display_units
-    );
-    Ok(())
+        project.display_units;
 }
 
 /// Verifies the parametric rectangle expression in `project.sketches[sketch_idx]` evaluated under
@@ -1010,17 +932,16 @@ pub fn verify_roughing_pocket_uses_material_preset(
     material_id: &str,
 ) -> Result<(), StepError> {
     let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
-    let op = setup
-        .operations
-        .iter()
-        .find(|o| {
+    let op = require_step!(
+        setup.operations.iter().find(|o| {
             o.kind == OperationKind::Pocket2D
                 && !matches!(
                     o.passes.rest_machining.mode,
                     RestMachiningMode::FromPrecedingOperations { .. }
                 )
-        })
-        .ok_or_else(|| StepError::Assertion("roughing pocket operation not found".to_string()))?;
+        }),
+        "roughing pocket operation not found"
+    );
     ensure_step!(
         preset_matches_material(
             project,
@@ -1076,22 +997,23 @@ pub fn verify_ops_reference_target_machine_cutters(
     setup_idx: usize,
     target_machine_id: &str,
 ) -> Result<(), StepError> {
-    let machine = resolve_machine_definition_in(target_machine_id, None, None)
-        .map_err(|e| StepError::Assertion(format!("resolve machine '{target_machine_id}': {e}")))?;
+    let machine = require_ok!(
+        resolve_machine_definition_in(target_machine_id, None, None),
+        "resolve machine '{target_machine_id}'"
+    );
     let target_ids: std::collections::HashSet<&str> =
         machine.tools.iter().map(|t| t.id.0.as_str()).collect();
     let setup = require_step!(project.setups.get(setup_idx), "missing setup #{setup_idx}");
-    let rough = setup
-        .operations
-        .iter()
-        .find(|o| {
+    let rough = require_step!(
+        setup.operations.iter().find(|o| {
             o.kind == OperationKind::Pocket2D
                 && !matches!(
                     o.passes.rest_machining.mode,
                     RestMachiningMode::FromPrecedingOperations { .. }
                 )
-        })
-        .ok_or_else(|| StepError::Assertion("roughing pocket not found".to_string()))?;
+        }),
+        "roughing pocket not found"
+    );
     let rough_tid = rough.tool_id.as_ref().map(|t| t.0.as_str()).unwrap_or("");
     ensure_step!(
         target_ids.contains(rough_tid),
@@ -1115,16 +1037,8 @@ pub fn verify_ops_reference_target_machine_cutters(
     Ok(())
 }
 
-/// Verifies `tool_id` is absent from `project.tools`.
-pub fn verify_tool_absent_from_project(
-    project: &ProjectDocument,
-    tool_id: &str,
-) -> Result<(), StepError> {
-    ensure_step!(
-        !project.tools.iter().any(|t| t.id.0 == tool_id),
-        "expected tool '{tool_id}' to be removed from project tool library, but it is still present"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_tool_absent_from_project(project: &ProjectDocument, tool_id: &str) => !project.tools.iter().any(|t| t.id.0 == tool_id), "expected tool '{tool_id}' to be removed from project tool library, but it is still present";
 }
 
 /// Verifies an invalid project property or machine swap fault was rejected with a matching reason.
@@ -1171,16 +1085,11 @@ pub fn verify_project_property_fault_rejected(
     Ok(())
 }
 
-/// Verifies `obs.before == obs.after` after a rejected project property / machine swap fault.
-pub fn verify_project_props_unchanged(obs: &P57ProjectPropertyFaultObs) -> Result<(), StepError> {
-    ensure_step!(
-        obs.before == obs.after,
-        "project properties mutated after rejected {:?} fault: before={:?}, after={:?}",
+define_capture_verifiers! {
+    pub fn verify_project_props_unchanged(obs: &P57ProjectPropertyFaultObs) => obs.before == obs.after, "project properties mutated after rejected {:?} fault: before={:?}, after={:?}",
         obs.fault,
         obs.before,
-        obs.after
-    );
-    Ok(())
+        obs.after;
 }
 
 /// Verifies `project.setups[setup_idx].operations[op_idx].tool_id == Some(expected_tool_id)`.

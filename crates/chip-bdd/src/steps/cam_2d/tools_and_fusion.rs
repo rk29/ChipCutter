@@ -33,7 +33,19 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.when_template(
         "I evaluate radial chip thinning for a stepover below half of diameter {diam:VarNum} mm",
-        when_evaluate_radial_chip_thinning,
+        |world, args| {
+            let d = args.var_num("diam")?;
+            world.cam_2d.fs_diameter_mm = d;
+            when_update_feeds_and_speeds(world)?;
+            if let Some(h) = world.cam_2d.fs_thinning_hint {
+                world.record_observation("thinning_ratio", format!("{:.4}", h.thickness_ratio));
+                world.record_observation(
+                    "compensated_feed_mm_min",
+                    format!("{:.2}", h.compensated_feed_mm_min),
+                );
+            }
+            Ok(())
+        },
     );
     reg.then(
         "the coupled spindle speed, surface speed, feedrate, and chipload obey exact cutting kinematics",
@@ -53,11 +65,37 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "all {presets:usize} imported Fusion 360 presets preserve exact cutting parameters",
-        then_fusion_presets_converted,
+        |world, args| {
+            let expected_presets = args.usize("presets")?;
+            let st = &world.cam_2d;
+            let rep = require_state!(st.fusion_report.as_ref(), "fusion_report");
+            verify_fusion_imported_presets(
+                rep.imported_preset_count,
+                expected_presets,
+                &rep.library.tools,
+                st.fusion_metric_flat_rpm,
+                st.fusion_metric_flat_fz,
+                st.fusion_inch_ball_sfm,
+            )
+        },
     );
     reg.then(
         "the import report includes a warning for the unsupported tool type without failing the import",
-        then_fusion_warns_on_unsupported_type,
+        |world| {
+let st = &world.cam_2d;
+    let rep = require_state!(st.fusion_report.as_ref(), "fusion_report");
+    let warned = rep
+        .warnings
+        .iter()
+        .any(|w| w.to_ascii_lowercase().contains(&st.fusion_unsupported_type));
+    ensure_step!(
+        warned,
+        "expected warning mentioning '{}', got warnings: {:?}",
+        st.fusion_unsupported_type,
+        rep.warnings
+    );
+    Ok(())
+},
     );
     reg.given_param(
         "a {archive_fault:FusionArchiveFault} Fusion 360 tool archive on disk",
@@ -69,7 +107,16 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_param(
         "Fusion 360 tool import fails with a {error_kind:FusionArchiveErrorKind} error",
-        then_fusion_import_fails_with_error_kind,
+        |world, error_kind: FusionArchiveErrorKind| match error_kind {
+            FusionArchiveErrorKind::ArchiveParseError => {
+                let res = require_state!(world.cam_2d.fusion_malformed_result.as_ref());
+                verify_fusion_malformed_rejected(res)
+            }
+            FusionArchiveErrorKind::UnsafeArchivePathError => {
+                let res = require_state!(world.cam_2d.fusion_traversal_result.as_ref());
+                verify_fusion_traversal_rejected(res)
+            }
+        },
     );
 
     // File 2: tool_and_cutter_validation.feature
@@ -114,23 +161,6 @@ fn given_cutting_tool_preset_params(
     world.cam_2d.fs_fz_updated = fz1;
     world.cam_2d.fs_vf_updated = vf1;
     world.cam_2d.fs_stepover_mm = d * ae_frac;
-    Ok(())
-}
-
-fn when_evaluate_radial_chip_thinning(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let d = args.var_num("diam")?;
-    world.cam_2d.fs_diameter_mm = d;
-    when_update_feeds_and_speeds(world)?;
-    if let Some(h) = world.cam_2d.fs_thinning_hint {
-        world.record_observation("thinning_ratio", format!("{:.4}", h.thickness_ratio));
-        world.record_observation(
-            "compensated_feed_mm_min",
-            format!("{:.2}", h.compensated_feed_mm_min),
-        );
-    }
     Ok(())
 }
 
@@ -586,36 +616,6 @@ pub fn verify_fusion_imported_presets(
     Ok(())
 }
 
-fn then_fusion_presets_converted(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let expected_presets = args.usize("presets")?;
-    let st = &world.cam_2d;
-    let rep = require_state!(st.fusion_report.as_ref(), "fusion_report");
-    verify_fusion_imported_presets(
-        rep.imported_preset_count,
-        expected_presets,
-        &rep.library.tools,
-        st.fusion_metric_flat_rpm,
-        st.fusion_metric_flat_fz,
-        st.fusion_inch_ball_sfm,
-    )
-}
-
-fn then_fusion_warns_on_unsupported_type(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.cam_2d;
-    let rep = require_state!(st.fusion_report.as_ref(), "fusion_report");
-    let warned = rep
-        .warnings
-        .iter()
-        .any(|w| w.to_ascii_lowercase().contains(&st.fusion_unsupported_type));
-    ensure_step!(
-        warned,
-        "expected warning mentioning '{}', got warnings: {:?}",
-        st.fusion_unsupported_type,
-        rep.warnings
-    );
-    Ok(())
-}
-
 fn given_single_invalid_fusion_archive(
     world: &mut BddWorld,
     fault: FusionArchiveFault,
@@ -698,22 +698,6 @@ pub fn verify_fusion_traversal_rejected(
             "path-traversal Fusion `.tools` archive unexpectedly succeeded (imported {} tool(s))!",
             rep.imported_tool_count
         ))),
-    }
-}
-
-fn then_fusion_import_fails_with_error_kind(
-    world: &mut BddWorld,
-    error_kind: FusionArchiveErrorKind,
-) -> Result<(), StepError> {
-    match error_kind {
-        FusionArchiveErrorKind::ArchiveParseError => {
-            let res = require_state!(world.cam_2d.fusion_malformed_result.as_ref());
-            verify_fusion_malformed_rejected(res)
-        }
-        FusionArchiveErrorKind::UnsafeArchivePathError => {
-            let res = require_state!(world.cam_2d.fusion_traversal_result.as_ref());
-            verify_fusion_traversal_rejected(res)
-        }
     }
 }
 

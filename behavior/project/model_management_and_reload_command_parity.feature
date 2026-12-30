@@ -14,8 +14,8 @@ Feature: Model Management and Associative CAD Reload Command Parity
     And an auxiliary part model has been added and removed from the project
     When I add a new auxiliary part model to the project
     Then the project contains two part models with distinct identifiers
-    And the first setup facing operation is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    And the facing scope is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
   Scenario: Removing a referenced model prunes part placements, imported-model fixtures, and part patterns across setups
     Given a prismatic-block 3D model
@@ -27,7 +27,7 @@ Feature: Model Management and Associative CAD Reload Command Parity
     And no setup retains part placements referencing the removed model
     And no setup retains imported-model fixtures referencing the removed model
     And no setup retains part patterns referencing the removed model
-    And the contour operation is flagged out of date
+    And the contour scope is flagged out of date
 
   Scenario: Applying a rigid transform to a project model updates its translation and flags operations out of date
     Given a variable "shift_x" with an arbitrary value between 5 and 25
@@ -38,7 +38,7 @@ Feature: Model Management and Associative CAD Reload Command Parity
     And baseline toolpaths have been generated for the setup
     When I translate the primary part model by $shift_x mm in X and $shift_y mm in Y
     Then the primary part model translation equals $shift_x mm in X and $shift_y mm in Y
-    And the facing operation is flagged out of date
+    And the facing scope is flagged out of date
 
   Scenario: Updating a model role and import unit override flags operations out of date
     Given a prismatic-block 3D model
@@ -48,7 +48,7 @@ Feature: Model Management and Associative CAD Reload Command Parity
     When I update the primary model metadata to fixture role with inch import units
     Then the primary model role equals fixture
     And the primary model import unit override equals inch
-    And the facing operation is flagged out of date
+    And the facing scope is flagged out of date
 
   Scenario: Submitting an unchanged model metadata update leaves up-to-date operations unchanged
     Given a prismatic-block 3D model
@@ -67,7 +67,7 @@ Feature: Model Management and Associative CAD Reload Command Parity
     When I reload the primary part model from a compatible revised CAD file
     Then the primary part model checksum matches the revised CAD file
     And the pocket operation retains valid face bindings
-    And the pocket operation is flagged out of date
+    And the roughing-pocket scope is flagged out of date
 
   Scenario: Reloading an incompatible revised CAD model with re-selection disallowed rejects the reload without mutating the project
     Given a prismatic-block 3D model

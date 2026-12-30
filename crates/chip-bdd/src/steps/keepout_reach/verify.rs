@@ -55,22 +55,12 @@ pub fn verify_drill_skips_blocked_hole_report(
     Ok(())
 }
 
-/// Verifies an operation with a partial keep-out still cuts its unblocked area.
-pub fn verify_unblocked_cuts_remain_report(
-    label: &str,
-    rep: &ToolpathInspectionReport,
-    min_passes: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        rep.summary.segment_count != 0,
-        "{label}: produced 0 toolpath segments on unblocked side"
-    );
-    ensure_step!(
-        !(min_passes > 0 && rep.summary.pass_count < min_passes),
-        "{label}: expected at least {min_passes} unblocked pass(es), got {}",
-        rep.summary.pass_count
-    );
-    Ok(())
+define_multi_verifiers! {
+    pub fn verify_unblocked_cuts_remain_report(label: &str, rep: &ToolpathInspectionReport, min_passes: usize) {
+        rep.summary.segment_count != 0 => "{label}: produced 0 toolpath segments on unblocked side";
+        !(min_passes > 0 && rep.summary.pass_count < min_passes) => "{label}: expected at least {min_passes} unblocked pass(es), got {}",
+        rep.summary.pass_count;
+    }
 }
 
 /// Verifies no cutting segments enter the inflated keep-out rectangle `[rx0, ry0, rx1, ry1]`.

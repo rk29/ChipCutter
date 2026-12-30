@@ -233,7 +233,10 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "a reloaded built-in sample project with synthetic part and fixture geometry",
-        given_reloaded_builtin_sample_project_with_part_and_fixture,
+        |world| {
+            given_builtin_sample_project_with_part_and_fixture(world)?;
+            when_save_and_reload_project(world)
+        },
     );
     reg.then(
         "the reloaded project restores both the part and fixture geometry without missing file errors",
@@ -1200,13 +1203,6 @@ fn given_builtin_sample_project_with_part_and_fixture(
     world.project_state.bundle_src_project = Some(project);
     world.project_state.active_validation_dir = None;
     Ok(())
-}
-
-fn given_reloaded_builtin_sample_project_with_part_and_fixture(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    given_builtin_sample_project_with_part_and_fixture(world)?;
-    when_save_and_reload_project(world)
 }
 
 fn then_reloaded_project_restores_part_and_fixture_geometry(

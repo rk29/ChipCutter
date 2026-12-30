@@ -40,8 +40,8 @@ Feature: Setup Configuration Command Parity Across Surfaces
     And a facing operation with a flat-endmill cutter
     And baseline toolpaths have been generated for all setups
     When I change the upstream setup <config_change> configuration
-    Then every operation in the upstream setup is flagged out of date
-    And every operation in the downstream carryover setup is flagged out of date
+    Then the upstream-setup scope is flagged out of date
+    And the downstream-carryover scope is flagged out of date
 
     Examples:
       | config_change        |
@@ -65,7 +65,7 @@ Feature: Setup Configuration Command Parity Across Surfaces
     And a 3-axis setup with flipped-180-carryover-box stock
     When I submit an invalid <fault> setup configuration request
     Then the setup configuration request is rejected with a <fault> error
-    And the active setup configuration remains unchanged
+    And the setup-config state remains unchanged
 
     Examples:
       | fault                      |

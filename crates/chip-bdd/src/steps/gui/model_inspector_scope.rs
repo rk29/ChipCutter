@@ -92,19 +92,19 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the Model Properties inspector shows model details, role, import units, and uniform scale controls",
-        then_model_inspector_shows_project_level_controls,
+        then_slot!(gui_state.model_inspector_scope.model_props => verify_model_inspector_shows_global_controls),
     );
     reg.then(
         "the Model Properties inspector omits setup-scoped orientation and placement controls",
-        then_model_inspector_omits_setup_pose_controls,
+        then_slot!(gui_state.model_inspector_scope.model_props => verify_model_inspector_omits_setup_pose_controls),
     );
     reg.then(
         "the Setup Properties inspector displays setup-scoped orientation and placement controls for the active setup",
-        then_setup_inspector_displays_setup_pose_controls,
+        then_slot!(gui_state.model_inspector_scope.setup_pose => verify_setup_inspector_displays_pose_controls),
     );
     reg.then(
         "migrating the legacy model pose copies the saved orientation and placement into Setup 1 without altering Setup 2",
-        then_legacy_pose_migration_copies_to_setup_1_without_altering_setup_2,
+        then_slot!(gui_state.model_inspector_scope.migration => verify_legacy_pose_migration_outcome),
     );
 }
 
@@ -558,30 +558,4 @@ pub fn verify_legacy_pose_migration_outcome(
     );
 
     Ok(())
-}
-
-fn then_model_inspector_shows_project_level_controls(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.model_inspector_scope.model_props.as_ref());
-    verify_model_inspector_shows_global_controls(cap)
-}
-
-fn then_model_inspector_omits_setup_pose_controls(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.model_inspector_scope.model_props.as_ref());
-    verify_model_inspector_omits_setup_pose_controls(cap)
-}
-
-fn then_setup_inspector_displays_setup_pose_controls(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.model_inspector_scope.setup_pose.as_ref());
-    verify_setup_inspector_displays_pose_controls(cap)
-}
-
-fn then_legacy_pose_migration_copies_to_setup_1_without_altering_setup_2(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let cap = require_state!(world.gui_state.model_inspector_scope.migration.as_ref());
-    verify_legacy_pose_migration_outcome(cap)
 }

@@ -14,7 +14,12 @@ use crate::{
         McpRotarySetupPoseCapture, McpSketchAuthoringCapture, McpWizardOutcomeEntry,
     },
     registry::{StepError, StepRegistry},
-    steps::params::{McpBackplotStockKind, WorkholdingFixturePreset, WorkholdingWizardKind},
+    steps::params::{
+        CliCustomProfileAction, McpBackplotStockKind, McpEdgeRejectCase, McpProfileDomain,
+        McpRotaryPoseAction, McpSimProbeAction, McpSketchEditAction, WorkholdingFixturePreset,
+        WorkholdingWizardKind,
+    },
+    template::StepArgs,
     world::BddWorld,
 };
 
@@ -85,54 +90,58 @@ macro_rules! mcp_edge_when {
 /// Registers all `mcp_executor_edge_coverage.feature` step bindings on `reg`.
 pub fn register(reg: &mut StepRegistry) {
     // ── Rotary, WCS, Poses ───────────────────────────────────────────────────────────────────────
-    reg.when(
-        "I configure a 4th-axis B-axis rotary setup with cylindrical stock through local automation",
-        mcp_edge_when!(ConfigureRotaryAndCylinderStock => RotaryStockWcsPoses, rotary_pose),
+    reg.when_param(
+        "I run automation setup pose {action:McpRotaryPoseAction}",
+        |w: &mut BddWorld, action: McpRotaryPoseAction| {
+            let outcome = run_edge_workflow(w, |project, model_bytes| match action {
+                McpRotaryPoseAction::RotaryCylinder => {
+                    McpEdgeWorkflowRequest::ConfigureRotaryAndCylinderStock {
+                        project,
+                        model_bytes,
+                    }
+                }
+                McpRotaryPoseAction::WcsDatums => McpEdgeWorkflowRequest::ConfigureWcsDatums {
+                    project,
+                    model_bytes,
+                },
+                McpRotaryPoseAction::RigidPoses => McpEdgeWorkflowRequest::ConfigureRigidPoses {
+                    project,
+                    model_bytes,
+                },
+                McpRotaryPoseAction::InvalidRotaryAxis => {
+                    McpEdgeWorkflowRequest::RejectInvalidRotaryAxis {
+                        project,
+                        model_bytes,
+                    }
+                }
+            })?;
+            match outcome {
+                McpEdgeWorkflowOutcome::RotaryStockWcsPoses(cap) => {
+                    w.mcp_edge_coverage.rotary_pose = Some(cap);
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!(
+                    "unexpected outcome: {other:?}"
+                ))),
+            }
+        },
     );
-    reg.then(
-        "setup inspection reports rotary mode enabled on the Y axis and cylindrical stock bounds",
-        then_slot!(
-            mcp_edge_coverage.rotary_pose,
-            obs: "rotary_cylinder" => |c| format!(
-                "rotary={} axis_ok={} cyl={}",
-                c.rotary_enabled, c.rotary_axis_updated, c.cylinder_stock_reported
-            ),
-            verify_mcp_rotary_and_cylinder
-        ),
+    reg.then_param(
+        "local automation confirms setup pose {action:McpRotaryPoseAction}",
+        |w: &mut BddWorld, action: McpRotaryPoseAction| {
+            let cap = require_state!(w.mcp_edge_coverage.rotary_pose.as_ref());
+            match action {
+                McpRotaryPoseAction::RotaryCylinder => verify_mcp_rotary_and_cylinder(cap),
+                McpRotaryPoseAction::WcsDatums => verify_mcp_wcs_datums(cap),
+                McpRotaryPoseAction::RigidPoses => verify_mcp_rigid_poses(cap),
+                McpRotaryPoseAction::InvalidRotaryAxis => {
+                    verify_mcp_invalid_rotary_axis_rejected(cap)
+                }
+            }
+        },
     );
 
-    reg.when(
-        "I configure stock-box and model-box WCS datums through local automation",
-        mcp_edge_when!(ConfigureWcsDatums => RotaryStockWcsPoses, rotary_pose),
-    );
-    reg.then(
-        "local automation applies both work coordinate datum modes",
-        then_slot!(mcp_edge_coverage.rotary_pose, obs: "wcs_modes_applied" => |c| c.wcs_modes_applied.to_string(), verify_mcp_wcs_datums),
-    );
-
-    reg.when(
-        "I configure rigid setup model and per-part poses through local automation",
-        mcp_edge_when!(ConfigureRigidPoses => RotaryStockWcsPoses, rotary_pose),
-    );
-    reg.then(
-        "local automation reports an updated model transform and at least 1 part placement",
-        then_slot!(
-            mcp_edge_coverage.rotary_pose,
-            obs: "rigid_poses" => |c| format!("model={} part={}", c.model_pose_applied, c.part_pose_applied),
-            verify_mcp_rigid_poses
-        ),
-    );
-
-    reg.when(
-        "I submit an invalid rotary axis identifier through local automation",
-        mcp_edge_when!(RejectInvalidRotaryAxis => RotaryStockWcsPoses, rotary_pose),
-    );
-    reg.then(
-        "local automation returns a structured error for the invalid rotary axis",
-        then_slot!(mcp_edge_coverage.rotary_pose, obs: "invalid_rotary_axis_rejected" => |c| c.invalid_rotary_axis_rejected.to_string(), verify_mcp_invalid_rotary_axis_rejected),
-    );
-
-    // ── Fixtures ─────────────────────────────────────────────────────────────────────────────────
+    // ── Fixtures, Wizards, & Structured Rejections ───────────────────────────────────────────────
     reg.when_param(
         "I place a {kind:WorkholdingFixturePreset} fixture through local automation",
         |world: &mut BddWorld, kind: WorkholdingFixturePreset| match run_edge_workflow(
@@ -156,17 +165,6 @@ pub fn register(reg: &mut StepRegistry) {
         "local automation lists the placed {kind:WorkholdingFixturePreset} fixture with geometric telemetry",
         then_single_fixture_verified,
     );
-
-    reg.when(
-        "I submit an invalid workholding fixture configuration through local automation",
-        mcp_edge_when!(reject: RejectInvalidFixture),
-    );
-    reg.then(
-        "local automation returns a structured error for the invalid workholding fixture",
-        then_last_rejection_observed,
-    );
-
-    // ── Workholding Wizards ──────────────────────────────────────────────────────────────────────
     reg.when_param(
         "I run the {wizard:WorkholdingWizardKind} workholding wizard through local automation",
         |world: &mut BddWorld, wizard: WorkholdingWizardKind| match run_edge_workflow(
@@ -190,14 +188,43 @@ pub fn register(reg: &mut StepRegistry) {
         "the {wizard:WorkholdingWizardKind} workholding wizard creates a second setup with verified geometry and exports",
         then_single_wizard_verified,
     );
-
-    reg.when(
-        "I submit an unknown workholding wizard identifier through local automation",
-        mcp_edge_when!(reject: RejectUnknownWizard),
+    reg.when_param(
+        "I submit {case:McpEdgeRejectCase} through local automation",
+        |w: &mut BddWorld, case: McpEdgeRejectCase| {
+            let outcome = run_edge_workflow(w, |project, model_bytes| match case {
+                McpEdgeRejectCase::InvalidWorkholdingFixture => {
+                    McpEdgeWorkflowRequest::RejectInvalidFixture {
+                        project,
+                        model_bytes,
+                    }
+                }
+                McpEdgeRejectCase::UnknownWorkholdingWizard => {
+                    McpEdgeWorkflowRequest::RejectUnknownWizard {
+                        project,
+                        model_bytes,
+                    }
+                }
+                McpEdgeRejectCase::InvalidBackplotStock => {
+                    McpEdgeWorkflowRequest::RejectInvalidBackplotInput {
+                        project,
+                        model_bytes,
+                    }
+                }
+            })?;
+            match outcome {
+                McpEdgeWorkflowOutcome::RejectionObserved { rejected, detail } => {
+                    w.mcp_edge_coverage.last_rejection = Some((rejected, detail));
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!(
+                    "unexpected outcome: {other:?}"
+                ))),
+            }
+        },
     );
-    reg.then(
-        "local automation returns a structured error for the unknown workholding wizard",
-        then_last_rejection_observed,
+    reg.then_param(
+        "local automation returns a structured error for {case:McpEdgeRejectCase}",
+        |w: &mut BddWorld, _case: McpEdgeRejectCase| then_last_rejection_observed(w),
     );
 
     // ── Parametric Sketches ──────────────────────────────────────────────────────────────────────
@@ -217,45 +244,60 @@ pub fn register(reg: &mut StepRegistry) {
         "local automation reports at least 1 closed sketch region",
         then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_regions" => |c| c.region_count_after_rebuild.to_string(), verify_mcp_sketch_regions_closed),
     );
-    reg.when(
-        "I translate the sketch circle entity through local automation",
-        mcp_edge_when!(MoveSketchCircle => ParametricSketches, sketch_authoring),
+    reg.when_param(
+        "I run automation sketch edit {action:McpSketchEditAction}",
+        |w: &mut BddWorld, action: McpSketchEditAction| {
+            let outcome = run_edge_workflow(w, |project, model_bytes| match action {
+                McpSketchEditAction::TranslateCircle => McpEdgeWorkflowRequest::MoveSketchCircle {
+                    project,
+                    model_bytes,
+                },
+                McpSketchEditAction::SetConstruction => {
+                    McpEdgeWorkflowRequest::ToggleSketchCircleConstruction {
+                        project,
+                        model_bytes,
+                    }
+                }
+                McpSketchEditAction::ExtractFeatures => {
+                    McpEdgeWorkflowRequest::ExtractSketchFeatures {
+                        project,
+                        model_bytes,
+                    }
+                }
+                McpSketchEditAction::RemoveCircle => McpEdgeWorkflowRequest::RemoveSketchCircle {
+                    project,
+                    model_bytes,
+                },
+                McpSketchEditAction::RemoveSketch => {
+                    McpEdgeWorkflowRequest::RemoveParametricSketch {
+                        project,
+                        model_bytes,
+                    }
+                }
+            })?;
+            match outcome {
+                McpEdgeWorkflowOutcome::ParametricSketches(cap) => {
+                    w.mcp_edge_coverage.sketch_authoring = Some(cap);
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!(
+                    "unexpected outcome: {other:?}"
+                ))),
+            }
+        },
     );
-    reg.then(
-        "local automation confirms the translated sketch entity",
-        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_moved" => |c| c.moved_entity_count.to_string(), verify_mcp_sketch_circle_moved),
-    );
-    reg.when(
-        "I enable construction mode on the sketch circle entity through local automation",
-        mcp_edge_when!(ToggleSketchCircleConstruction => ParametricSketches, sketch_authoring),
-    );
-    reg.then(
-        "the sketch circle entity is marked as construction geometry",
-        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_construction" => |c| c.construction_toggled.to_string(), verify_mcp_sketch_circle_construction),
-    );
-    reg.when(
-        "I extract machining features from the parametric sketch through local automation",
-        mcp_edge_when!(ExtractSketchFeatures => ParametricSketches, sketch_authoring),
-    );
-    reg.then(
-        "local automation reports at least 1 extracted sketch feature",
-        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_features" => |c| c.extracted_feature_count.to_string(), verify_mcp_sketch_features_extracted),
-    );
-    reg.when(
-        "I remove the sketch circle entity through local automation",
-        mcp_edge_when!(RemoveSketchCircle => ParametricSketches, sketch_authoring),
-    );
-    reg.then(
-        "the removed sketch circle entity is absent from sketch inspection",
-        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_entity_removed" => |c| c.entity_removed.to_string(), verify_mcp_sketch_circle_removed),
-    );
-    reg.when(
-        "I remove the parametric sketch through local automation",
-        mcp_edge_when!(RemoveParametricSketch => ParametricSketches, sketch_authoring),
-    );
-    reg.then(
-        "the removed parametric sketch is absent from sketch listing",
-        then_slot!(mcp_edge_coverage.sketch_authoring, obs: "sketch_removed" => |c| c.sketch_removed.to_string(), verify_mcp_parametric_sketch_removed),
+    reg.then_param(
+        "local automation confirms sketch edit {action:McpSketchEditAction}",
+        |w: &mut BddWorld, action: McpSketchEditAction| {
+            let cap = require_state!(w.mcp_edge_coverage.sketch_authoring.as_ref());
+            match action {
+                McpSketchEditAction::TranslateCircle => verify_mcp_sketch_circle_moved(cap),
+                McpSketchEditAction::SetConstruction => verify_mcp_sketch_circle_construction(cap),
+                McpSketchEditAction::ExtractFeatures => verify_mcp_sketch_features_extracted(cap),
+                McpSketchEditAction::RemoveCircle => verify_mcp_sketch_circle_removed(cap),
+                McpSketchEditAction::RemoveSketch => verify_mcp_parametric_sketch_removed(cap),
+            }
+        },
     );
 
     // ── Specialty Cutters & Profiles ─────────────────────────────────────────────────────────────
@@ -275,120 +317,127 @@ pub fn register(reg: &mut StepRegistry) {
         "the edited project cutter name and stickout persist in local automation",
         then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "project_cutter_edited" => |c| c.tool_edited_duplicated_and_preset_added.to_string(), verify_mcp_project_cutter_edited),
     );
-
-    reg.given(
-        "a custom machine profile exists in the automation config directory",
-        mcp_edge_when!(seed: SeedCustomMachineProfile),
+    reg.given_param(
+        "a custom {domain:McpProfileDomain} profile exists in the automation config directory",
+        |w, domain: McpProfileDomain| {
+            let req = match domain {
+                McpProfileDomain::Machine => McpEdgeWorkflowRequest::SeedCustomMachineProfile,
+                McpProfileDomain::Post => McpEdgeWorkflowRequest::SeedCustomPostProfile,
+            };
+            let _ = w.driver.mcp_execute_edge_workflow(req)?;
+            w.mark_driver_exercised();
+            Ok(())
+        },
     );
-    reg.given(
-        "an exported custom machine profile file exists on disk",
-        mcp_edge_when!(seed: SeedExportedMachineProfile),
+    reg.given_param(
+        "an exported custom {domain:McpProfileDomain} profile file exists on disk",
+        |w, domain: McpProfileDomain| {
+            let req = match domain {
+                McpProfileDomain::Machine => McpEdgeWorkflowRequest::SeedExportedMachineProfile,
+                McpProfileDomain::Post => McpEdgeWorkflowRequest::SeedExportedPostProfile,
+            };
+            let _ = w.driver.mcp_execute_edge_workflow(req)?;
+            w.mark_driver_exercised();
+            Ok(())
+        },
     );
-    reg.when(
-        "I clone a custom machine profile through local automation",
-        mcp_edge_when!(profile: CloneCustomMachineProfile),
+    reg.when_template(
+        "I run custom {domain:McpProfileDomain} profile {action:CliCustomProfileAction} through local automation",
+        |w: &mut BddWorld, args: &StepArgs| {
+            let domain: McpProfileDomain = args.param("domain")?;
+            let action: CliCustomProfileAction = args.param("action")?;
+            let req = match (domain, action) {
+                (McpProfileDomain::Machine, CliCustomProfileAction::Clone) => {
+                    McpEdgeWorkflowRequest::CloneCustomMachineProfile
+                }
+                (McpProfileDomain::Machine, CliCustomProfileAction::Edit) => {
+                    McpEdgeWorkflowRequest::EditCustomMachineProfile
+                }
+                (McpProfileDomain::Machine, CliCustomProfileAction::Export) => {
+                    McpEdgeWorkflowRequest::ExportCustomMachineProfile
+                }
+                (McpProfileDomain::Machine, CliCustomProfileAction::Delete) => {
+                    McpEdgeWorkflowRequest::DeleteCustomMachineProfile
+                }
+                (McpProfileDomain::Machine, CliCustomProfileAction::Import) => {
+                    McpEdgeWorkflowRequest::ImportCustomMachineProfile
+                }
+                (McpProfileDomain::Post, CliCustomProfileAction::Clone) => {
+                    McpEdgeWorkflowRequest::CloneCustomPostProfile
+                }
+                (McpProfileDomain::Post, CliCustomProfileAction::Edit) => {
+                    McpEdgeWorkflowRequest::EditCustomPostProfile
+                }
+                (McpProfileDomain::Post, CliCustomProfileAction::Export) => {
+                    McpEdgeWorkflowRequest::ExportCustomPostProfile
+                }
+                (McpProfileDomain::Post, CliCustomProfileAction::Delete) => {
+                    McpEdgeWorkflowRequest::DeleteCustomPostProfile
+                }
+                (McpProfileDomain::Post, CliCustomProfileAction::Import) => {
+                    McpEdgeWorkflowRequest::ImportCustomPostProfile
+                }
+            };
+            dispatch_profile(w, req)
+        },
     );
-    reg.when(
-        "I edit the custom machine profile through local automation",
-        mcp_edge_when!(profile: EditCustomMachineProfile),
+    reg.then_template(
+        "local automation confirms custom {domain:McpProfileDomain} profile {action:CliCustomProfileAction}",
+        |w: &mut BddWorld, args: &StepArgs| {
+            let domain: McpProfileDomain = args.param("domain")?;
+            let action: CliCustomProfileAction = args.param("action")?;
+            let cap = require_state!(w.mcp_edge_coverage.profiles_lifecycle.as_ref());
+            match (domain, action) {
+                (
+                    McpProfileDomain::Machine,
+                    CliCustomProfileAction::Clone | CliCustomProfileAction::Import,
+                ) => verify_mcp_custom_machine_listed(cap),
+                (McpProfileDomain::Machine, CliCustomProfileAction::Edit) => {
+                    verify_mcp_custom_machine_updated(cap)
+                }
+                (McpProfileDomain::Machine, CliCustomProfileAction::Export) => {
+                    verify_mcp_custom_machine_exported(cap)
+                }
+                (McpProfileDomain::Machine, CliCustomProfileAction::Delete) => {
+                    verify_mcp_custom_machine_absent(cap)
+                }
+                (
+                    McpProfileDomain::Post,
+                    CliCustomProfileAction::Clone | CliCustomProfileAction::Import,
+                ) => verify_mcp_custom_post_listed(cap),
+                (McpProfileDomain::Post, CliCustomProfileAction::Edit) => {
+                    verify_mcp_custom_post_updated(cap)
+                }
+                (McpProfileDomain::Post, CliCustomProfileAction::Export) => {
+                    verify_mcp_custom_post_exported(cap)
+                }
+                (McpProfileDomain::Post, CliCustomProfileAction::Delete) => {
+                    verify_mcp_custom_post_absent(cap)
+                }
+            }
+        },
     );
-    reg.when(
-        "I export the custom machine profile through local automation",
-        mcp_edge_when!(profile: ExportCustomMachineProfile),
+    reg.when_param(
+        "I attempt to edit a built-in {domain:McpProfileDomain} profile through local automation",
+        |w, domain: McpProfileDomain| {
+            dispatch_profile(
+                w,
+                match domain {
+                    McpProfileDomain::Machine => McpEdgeWorkflowRequest::RejectBuiltinMachineEdit,
+                    McpProfileDomain::Post => McpEdgeWorkflowRequest::RejectBuiltinPostEdit,
+                },
+            )
+        },
     );
-    reg.when(
-        "I delete the custom machine profile through local automation",
-        mcp_edge_when!(profile: DeleteCustomMachineProfile),
-    );
-    reg.when(
-        "I import the custom machine profile through local automation",
-        mcp_edge_when!(profile: ImportCustomMachineProfile),
-    );
-    reg.then(
-        "the custom machine profile is listed in the automation machine catalog",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "machine_listed" => |c| c.machine_listed.to_string(), verify_mcp_custom_machine_listed),
-    );
-    reg.then(
-        "the custom machine profile reports its updated machine ID",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "machine_updated" => |c| c.machine_updated.to_string(), verify_mcp_custom_machine_updated),
-    );
-    reg.then(
-        "the exported custom machine profile file exists on disk",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "machine_exported" => |c| c.machine_exported_exists.to_string(), verify_mcp_custom_machine_exported),
-    );
-    reg.then(
-        "the custom machine profile is absent from the automation machine catalog",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "machine_absent" => |c| c.machine_absent.to_string(), verify_mcp_custom_machine_absent),
-    );
-    reg.then(
-        "the re-imported custom machine profile is listed in the automation machine catalog",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "machine_listed" => |c| c.machine_listed.to_string(), verify_mcp_custom_machine_listed),
-    );
-
-    reg.given(
-        "a custom post profile exists in the automation config directory",
-        mcp_edge_when!(seed: SeedCustomPostProfile),
-    );
-    reg.given(
-        "an exported custom post profile file exists on disk",
-        mcp_edge_when!(seed: SeedExportedPostProfile),
-    );
-    reg.when(
-        "I clone a custom post profile through local automation",
-        mcp_edge_when!(profile: CloneCustomPostProfile),
-    );
-    reg.when(
-        "I edit the custom post profile through local automation",
-        mcp_edge_when!(profile: EditCustomPostProfile),
-    );
-    reg.when(
-        "I export the custom post profile through local automation",
-        mcp_edge_when!(profile: ExportCustomPostProfile),
-    );
-    reg.when(
-        "I delete the custom post profile through local automation",
-        mcp_edge_when!(profile: DeleteCustomPostProfile),
-    );
-    reg.when(
-        "I import the custom post profile through local automation",
-        mcp_edge_when!(profile: ImportCustomPostProfile),
-    );
-    reg.then(
-        "the custom post profile is listed in the automation post catalog",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "post_listed" => |c| c.post_listed.to_string(), verify_mcp_custom_post_listed),
-    );
-    reg.then(
-        "the custom post profile reports its updated post ID",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "post_updated" => |c| c.post_updated.to_string(), verify_mcp_custom_post_updated),
-    );
-    reg.then(
-        "the exported custom post profile file exists on disk",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "post_exported" => |c| c.post_exported_exists.to_string(), verify_mcp_custom_post_exported),
-    );
-    reg.then(
-        "the custom post profile is absent from the automation post catalog",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "post_absent" => |c| c.post_absent.to_string(), verify_mcp_custom_post_absent),
-    );
-    reg.then(
-        "the re-imported custom post profile is listed in the automation post catalog",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "post_listed" => |c| c.post_listed.to_string(), verify_mcp_custom_post_listed),
-    );
-
-    reg.when(
-        "I attempt to edit a built-in machine profile through local automation",
-        mcp_edge_when!(profile: RejectBuiltinMachineEdit),
-    );
-    reg.then(
-        "local automation refuses the built-in machine profile edit",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "builtin_machine_refused" => |c| c.builtin_machine_edit_rejected.to_string(), verify_mcp_builtin_machine_edit_refused),
-    );
-    reg.when(
-        "I attempt to edit a built-in post profile through local automation",
-        mcp_edge_when!(profile: RejectBuiltinPostEdit),
-    );
-    reg.then(
-        "local automation refuses the built-in post profile edit",
-        then_slot!(mcp_edge_coverage.profiles_lifecycle, obs: "builtin_post_refused" => |c| c.builtin_post_edit_rejected.to_string(), verify_mcp_builtin_post_edit_refused),
+    reg.then_param(
+        "local automation refuses the built-in {domain:McpProfileDomain} profile edit",
+        |w, domain: McpProfileDomain| {
+            let cap = require_state!(w.mcp_edge_coverage.profiles_lifecycle.as_ref());
+            match domain {
+                McpProfileDomain::Machine => verify_mcp_builtin_machine_edit_refused(cap),
+                McpProfileDomain::Post => verify_mcp_builtin_post_edit_refused(cap),
+            }
+        },
     );
 
     // ── External G-Code Backplot ─────────────────────────────────────────────────────────────────
@@ -415,61 +464,51 @@ pub fn register(reg: &mut StepRegistry) {
         then_single_backplot_verified,
     );
 
-    reg.when(
-        "I submit an invalid stock mode to G-code backplot verification through local automation",
-        mcp_edge_when!(reject: RejectInvalidBackplotInput),
-    );
-    reg.then(
-        "local automation returns a structured error for the invalid backplot stock mode",
-        then_last_rejection_observed,
-    );
-
     // ── Extended Stock Simulation Probes, Holding Tabs, and STL Export ───────────────────────────
-    reg.when(
-        "I run stock simulation with ray probes and smooth preview through local automation",
-        mcp_edge_when!(SimRayProbesAndSmoothPreview => ExtendedSimProbes, sim_probes),
+    reg.when_param(
+        "I run automation simulation {action:McpSimProbeAction}",
+        |w: &mut BddWorld, action: McpSimProbeAction| {
+            let outcome = run_edge_workflow(w, |project, model_bytes| match action {
+                McpSimProbeAction::RayProbesAndSmooth => {
+                    McpEdgeWorkflowRequest::SimRayProbesAndSmoothPreview {
+                        project,
+                        model_bytes,
+                    }
+                }
+                McpSimProbeAction::HoldingTabBridges => {
+                    McpEdgeWorkflowRequest::SimHoldingTabVerification {
+                        project,
+                        model_bytes,
+                    }
+                }
+                McpSimProbeAction::ExportStockStl => {
+                    McpEdgeWorkflowRequest::SimExportMachinedStockStl {
+                        project,
+                        model_bytes,
+                    }
+                }
+            })?;
+            match outcome {
+                McpEdgeWorkflowOutcome::ExtendedSimProbes(cap) => {
+                    w.mcp_edge_coverage.sim_probes = Some(cap);
+                    Ok(())
+                }
+                other => Err(StepError::Execution(format!(
+                    "unexpected outcome: {other:?}"
+                ))),
+            }
+        },
     );
-    reg.then(
-        "local automation reports non-empty ray-probe spans and smooth preview metrics",
-        then_slot!(
-            mcp_edge_coverage.sim_probes,
-            obs: "sim_ray_probes" => |c| format!(
-                "td={} hf={} smooth={}",
-                c.tridexel_ray_probe_non_empty,
-                c.heightmap_ray_probe_non_empty,
-                c.smooth_preview_reported
-            ),
-            verify_mcp_sim_ray_probes_smooth
-        ),
-    );
-
-    reg.when(
-        "I run holding-tab bridge verification through local automation",
-        mcp_edge_when!(SimHoldingTabVerification => ExtendedSimProbes, sim_probes),
-    );
-    reg.then(
-        "local automation reports at least 1 verified holding tab with passing bridge checks",
-        then_slot!(
-            mcp_edge_coverage.sim_probes,
-            obs: "sim_holding_tabs" => |c| format!("tabs={} passed={}", c.verified_tab_count, c.tabs_passed),
-            verify_mcp_sim_holding_tabs
-        ),
-    );
-
-    reg.when(
-        "I export the simulated stock mesh and report through local automation",
-        mcp_edge_when!(SimExportMachinedStockStl => ExtendedSimProbes, sim_probes),
-    );
-    reg.then(
-        "local automation writes the stock STL file with positive triangle count and a report file",
-        then_slot!(
-            mcp_edge_coverage.sim_probes,
-            obs: "sim_stock_stl" => |c| format!(
-                "tris={} stl={} report={}",
-                c.exported_stl_triangles, c.exported_stl_exists, c.report_file_exists
-            ),
-            verify_mcp_sim_export_stock_stl
-        ),
+    reg.then_param(
+        "local automation confirms simulation {action:McpSimProbeAction}",
+        |w: &mut BddWorld, action: McpSimProbeAction| {
+            let cap = require_state!(w.mcp_edge_coverage.sim_probes.as_ref());
+            match action {
+                McpSimProbeAction::RayProbesAndSmooth => verify_mcp_sim_ray_probes_smooth(cap),
+                McpSimProbeAction::HoldingTabBridges => verify_mcp_sim_holding_tabs(cap),
+                McpSimProbeAction::ExportStockStl => verify_mcp_sim_export_stock_stl(cap),
+            }
+        },
     );
 }
 
@@ -652,33 +691,16 @@ define_capture_verifiers! {
         "machined stock STL or report export failed: {cap:?}";
 }
 
-pub fn verify_mcp_single_fixture(
-    kind: WorkholdingFixturePreset,
-    entry: &McpFixtureCatalogEntry,
-) -> Result<(), StepError> {
-    ensure_step!(
-        entry.kind == kind
+define_capture_verifiers! {
+    pub fn verify_mcp_single_fixture(kind: WorkholdingFixturePreset, entry: &McpFixtureCatalogEntry) => entry.kind == kind
             && !entry.fixture_id.trim().is_empty()
             && entry.has_telemetry_or_plate_fields
-            && entry.listed_in_workholding_list,
-        "fixture catalog entry failed verification for {kind:?}: {entry:?}"
-    );
-    Ok(())
-}
-
-pub fn verify_mcp_single_wizard(
-    wizard: WorkholdingWizardKind,
-    entry: &McpWizardOutcomeEntry,
-) -> Result<(), StepError> {
-    ensure_step!(
-        entry.wizard == wizard
+            && entry.listed_in_workholding_list, "fixture catalog entry failed verification for {kind:?}: {entry:?}";
+    pub fn verify_mcp_single_wizard(wizard: WorkholdingWizardKind, entry: &McpWizardOutcomeEntry) => entry.wizard == wizard
             && entry.setup_count_after >= 2
             && !entry.created_setup_id.as_deref().unwrap_or("").is_empty()
             && entry.pin_or_pocket_verified
-            && entry.exported_stl_files_exist,
-        "workholding wizard entry failed verification for {wizard:?}: {entry:?}"
-    );
-    Ok(())
+            && entry.exported_stl_files_exist, "workholding wizard entry failed verification for {wizard:?}: {entry:?}";
 }
 
 pub fn verify_mcp_single_backplot(
@@ -702,12 +724,8 @@ pub fn verify_mcp_single_backplot(
     Ok(())
 }
 
-pub fn verify_mcp_rejection_observed(rejected: bool, detail: &str) -> Result<(), StepError> {
-    ensure_step!(
-        rejected && !detail.trim().is_empty(),
-        "expected structured rejection error, got rejected={rejected} detail='{detail}'"
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub fn verify_mcp_rejection_observed(rejected: bool, detail: &str) => rejected && !detail.trim().is_empty(), "expected structured rejection error, got rejected={rejected} detail='{detail}'";
 }
 
 // ── Backwards-Compatible Aggregate Verifiers (used by unit tests) ────────────────────────────────

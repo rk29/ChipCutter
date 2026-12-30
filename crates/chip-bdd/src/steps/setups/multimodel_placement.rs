@@ -24,7 +24,24 @@ pub fn register(reg: &mut StepRegistry) {
     // Linear X, Wrapped 2D Grid, Linear Y arrangement
     reg.when_template(
         "I arrange the setup parts in a linear row with gap {gap:VarNum} mm and stock-bottom grounding",
-        when_arrange_linear_row,
+        |world, args| {
+let gap_mm = args.var_num("gap")?;
+    world.part_placement.arrange_gap_mm = gap_mm;
+    let out = world.dispatch_part_placement(PartPlacementRequest::ArrangeParts(P46ArrangeReq {
+        setup_id: "setup_1".to_string(),
+        mode: P46ArrangeMode::LinearX,
+        gap_mm,
+        ground_z: P46ZGroundMode::StockBottom,
+        part_selectors: Vec::new(),
+    }))?;
+    world.mark_driver_exercised();
+    let PartPlacementOutcome::Arrange(rep) = out else {
+        return Err(StepError::Execution("expected Arrange outcome".into()));
+    };
+    world.record_observation("linear_x_arranged_parts", format!("{}", rep.parts.len()));
+    world.part_placement.linear_report = Some(rep);
+    Ok(())
+},
     );
     reg.then_template(
         "every linearly arranged part model is spaced by {gap:VarNum} mm along X and grounded to the stock bottom",
@@ -92,25 +109,6 @@ pub fn register(reg: &mut StepRegistry) {
 
 fn build_box_step_bytes(name: &str, dims: [f64; 3]) -> Result<Vec<u8>, StepError> {
     crate::builders::geometry::build_plate_step_bytes(name, dims, &[])
-}
-
-fn when_arrange_linear_row(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let gap_mm = args.var_num("gap")?;
-    world.part_placement.arrange_gap_mm = gap_mm;
-    let out = world.dispatch_part_placement(PartPlacementRequest::ArrangeParts(P46ArrangeReq {
-        setup_id: "setup_1".to_string(),
-        mode: P46ArrangeMode::LinearX,
-        gap_mm,
-        ground_z: P46ZGroundMode::StockBottom,
-        part_selectors: Vec::new(),
-    }))?;
-    world.mark_driver_exercised();
-    let PartPlacementOutcome::Arrange(rep) = out else {
-        return Err(StepError::Execution("expected Arrange outcome".into()));
-    };
-    world.record_observation("linear_x_arranged_parts", format!("{}", rep.parts.len()));
-    world.part_placement.linear_report = Some(rep);
-    Ok(())
 }
 
 fn when_arrange_wrapped_grid(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {

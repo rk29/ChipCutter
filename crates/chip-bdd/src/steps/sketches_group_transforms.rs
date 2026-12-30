@@ -25,7 +25,7 @@ pub fn register(reg: &mut StepRegistry) {
     // Uniform group scaling around group center
     reg.given(
         "a pure-2D sketch containing an imported multi-shape vector drawing with disjoint contours and inner circles",
-        given_pure2d_multishape_with_circles,
+        |world| { world.install_project(build_pure2d_multishape_project(true)); Ok(()) },
     );
     reg.when_template(
         "I scale the drawing group uniformly around its group center by factor {scale:VarNum}",
@@ -33,7 +33,12 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "all shapes in the drawing scale by factor {scale:VarNum} around the group center with preserved relative hole-to-outline spacing",
-        then_verify_uniform_group_scale,
+        |world, args| {
+let scale = args.var_num("scale")?;
+    let pre = require_state!(world.part_placement.sketch_pre_report.clone());
+    let post = query_p46_sketch_report(world, "sketch_1")?;
+    verify_uniform_group_scale(&pre, &post, scale)
+},
     );
     reg.then_template(
         "the scaled drawing regenerates at least {min_regions:usize} closed machinable carving regions",
@@ -55,7 +60,11 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the fitted drawing preserves its original aspect ratio",
-        then_verify_fitted_drawing_aspect_ratio,
+        |world| {
+            let aspect = world.part_placement.sketch_aspect_ratio_pre;
+            let post = query_p46_sketch_report(world, "sketch_1")?;
+            verify_fitted_drawing_aspect_ratio(&post, aspect)
+        },
     );
 
     // Translate, center at origin, and rotate sketch layer
@@ -77,7 +86,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the centered sketch layer has its bounding center at the origin with preserved inter-shape spacing",
-        then_verify_layer_centered_at_origin,
+        |world| { let pre = require_state!(world.part_placement.sketch_pre_report.clone()); let post = query_p46_sketch_report(world, "sketch_1")?; verify_layer_centered_at_origin(&pre, &post) },
     );
     reg.when_template(
         "I rotate the sketch layer by {angle:VarNum} degrees",
@@ -182,11 +191,6 @@ fn build_pure2d_multishape_project(with_circle: bool) -> ProjectDocument {
     sk.rebuild_regions(None);
     project.sketches.push(sk);
     project
-}
-
-fn given_pure2d_multishape_with_circles(world: &mut BddWorld) -> Result<(), StepError> {
-    world.install_project(build_pure2d_multishape_project(true));
-    Ok(())
 }
 
 fn given_pure2d_multishape_disjoint(world: &mut BddWorld) -> Result<(), StepError> {
@@ -348,28 +352,14 @@ pub(crate) fn verify_uniform_group_scale(
     Ok(())
 }
 
-fn then_verify_uniform_group_scale(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let scale = args.var_num("scale")?;
-    let pre = require_state!(world.part_placement.sketch_pre_report.clone());
-    let post = query_p46_sketch_report(world, "sketch_1")?;
-    verify_uniform_group_scale(&pre, &post, scale)
-}
-
 #[cfg(test)]
 pub(crate) fn verify_regions_regenerated(post: &P46SketchTransformReport) -> Result<(), StepError> {
     verify_min_regions_regenerated(post, 1)
 }
 
-pub(crate) fn verify_min_regions_regenerated(
-    post: &P46SketchTransformReport,
-    min_regions: usize,
-) -> Result<(), StepError> {
-    ensure_step!(
-        post.region_count >= min_regions,
-        "expected at least {min_regions} regenerated closed machinable carving region(s), got {}",
-        post.region_count
-    );
-    Ok(())
+define_capture_verifiers! {
+    pub(crate) fn verify_min_regions_regenerated(post: &P46SketchTransformReport, min_regions: usize) => post.region_count >= min_regions, "expected at least {min_regions} regenerated closed machinable carving region(s), got {}",
+        post.region_count;
 }
 
 fn then_verify_regions_regenerated(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
@@ -522,12 +512,6 @@ fn then_verify_single_axis_fit_dimension(
     verify_single_axis_fit_dimension(&post, mode, target)
 }
 
-fn then_verify_fitted_drawing_aspect_ratio(world: &mut BddWorld) -> Result<(), StepError> {
-    let aspect = world.part_placement.sketch_aspect_ratio_pre;
-    let post = query_p46_sketch_report(world, "sketch_1")?;
-    verify_fitted_drawing_aspect_ratio(&post, aspect)
-}
-
 fn when_translate_layer(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
     let dx = args.var_num("dx")?;
     let dy = args.var_num("dy")?;
@@ -663,12 +647,6 @@ pub(crate) fn verify_layer_centered_at_origin(
         );
     }
     Ok(())
-}
-
-fn then_verify_layer_centered_at_origin(world: &mut BddWorld) -> Result<(), StepError> {
-    let pre = require_state!(world.part_placement.sketch_pre_report.clone());
-    let post = query_p46_sketch_report(world, "sketch_1")?;
-    verify_layer_centered_at_origin(&pre, &post)
 }
 
 fn when_rotate_layer(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {

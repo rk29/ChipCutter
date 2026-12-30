@@ -106,7 +106,7 @@ pub fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "reloading the setup lists the added custom fixture ID in human-readable output",
-        then_custom_fixture_added_persists,
+        then_slot!(cli_human_errors.fixture_lifecycle, obs: "added_fixture_id" => |cap| cap.added_fixture_id.clone(), verify_cli_custom_fixture_added),
     );
     reg.then(
         "reloading the setup leaves 0 workholding fixtures",
@@ -531,13 +531,9 @@ pub fn verify_cli_custom_fixture_removed(
     Ok(())
 }
 
-/// Verifies custom fixture model attach + remove persistence.
-#[cfg(test)]
-pub fn verify_cli_custom_fixture_lifecycle_capture(
-    cap: &CliCustomFixtureLifecycleCapture,
-) -> Result<(), StepError> {
-    verify_cli_custom_fixture_added(cap)?;
-    verify_cli_custom_fixture_removed(cap)
+define_composite_verifiers! {
+    #[cfg(test)]
+    pub fn verify_cli_custom_fixture_lifecycle_capture(cap: &CliCustomFixtureLifecycleCapture) => [verify_cli_custom_fixture_added, verify_cli_custom_fixture_removed];
 }
 
 // ── Then Steps (strictly read-only) ──────────────────────────────────────────────────────────────
@@ -606,12 +602,6 @@ fn then_single_cli_error_exit_valid(
         format!("exit={}", rec.exit_code),
     );
     verify_single_cli_error_exit(case, &rec)
-}
-
-fn then_custom_fixture_added_persists(world: &mut BddWorld) -> Result<(), StepError> {
-    let cap = require_state!(world.cli_human_errors.fixture_lifecycle.clone());
-    world.record_observation("added_fixture_id", cap.added_fixture_id.clone());
-    verify_cli_custom_fixture_added(&cap)
 }
 
 fn then_custom_fixture_removed_leaves_zero(world: &mut BddWorld) -> Result<(), StepError> {

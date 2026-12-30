@@ -22,33 +22,101 @@ use crate::{
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.given_template(
         "a parametric-block 3D model of dimensions {w:VarNum} by {d:VarNum} by {h:VarNum} mm",
-        given_parametric_block_model,
+        |world, args| {
+            let w = args.var_num("w")?;
+            let d = args.var_num("d")?;
+            let h = args.var_num("h")?;
+            let step = build_parametric_plate_step(
+                "p54_param_block.step",
+                [w, d, h],
+                0.0,
+                &[],
+                &[],
+                false,
+            )?;
+            let _ = install_step_model(
+                world,
+                "model_p54_param_block",
+                "p54_param_block.step",
+                step,
+                Some(ModelArchetype::PrismaticBlock),
+            )?;
+            Ok(())
+        },
     );
-    reg.given(
-        "a bored-flange-and-curved-sleeve 3D model",
-        given_bored_flange_and_curved_sleeve_model,
-    );
-    reg.given(
-        "a prismatic-with-cylindrical-hole 3D model",
-        given_prismatic_with_cylindrical_hole_model,
-    );
+    reg.given("a bored-flange-and-curved-sleeve 3D model", |world| {
+        let step = build_parametric_plate_step(
+            "p54_bored_flange_sleeve.step",
+            [64.0, 52.0, 14.0],
+            0.0,
+            &[(32.0, 26.0, 7.0)],
+            &[],
+            false,
+        )?;
+        let _ = install_step_model(
+            world,
+            "model_p54_bored_flange",
+            "p54_bored_flange_sleeve.step",
+            step,
+            Some(ModelArchetype::ThroughHolePlate),
+        )?;
+        Ok(())
+    });
+    reg.given("a prismatic-with-cylindrical-hole 3D model", |world| {
+        let step = build_parametric_plate_step(
+            "p54_prismatic_hole.step",
+            [60.0, 44.0, 14.0],
+            0.0,
+            &[(30.0, 22.0, 5.0)],
+            &[],
+            false,
+        )?;
+        let _ = install_step_model(
+            world,
+            "model_p54_prismatic_hole",
+            "p54_prismatic_hole.step",
+            step,
+            Some(ModelArchetype::ThroughHolePlate),
+        )?;
+        Ok(())
+    });
     reg.given_template(
         "a stepped-block 3D model with vertex offset {span_x:VarNum} mm in X and {span_z:VarNum} mm in Z",
         given_stepped_block_with_vertex_offset,
     );
     reg.given(
         "the measured pocket floor face height has been applied to the active operation bottom height",
-        given_measured_pocket_floor_applied,
+        |world| { world.prefix_cache_eligible = false; apply_measured_pocket_floor_helper(world) },
     );
 
-    reg.when(
-        "I inspect the imported 3D model summary",
-        when_inspect_imported_3d_model_summary,
-    );
-    reg.when(
-        "I inspect the 3D model surface topology",
-        when_inspect_3d_model_surface_topology,
-    );
+    reg.when("I inspect the imported 3D model summary", |world| {
+        let rep = world
+            .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
+            .map_err(|e| StepError::Assertion(format!("query_cad_inspection failed: {e}")))?;
+        world.record_observation(
+            "cad.size_mm",
+            format!(
+                "{:.3} x {:.3} x {:.3}",
+                rep.size_mm[0], rep.size_mm[1], rep.size_mm[2]
+            ),
+        );
+        world.record_observation("cad.planar_faces", rep.planar_face_count.to_string());
+        world.measurement_queries.last_cad_inspection = Some(rep);
+        Ok(())
+    });
+    reg.when("I inspect the 3D model surface topology", |world| {
+        let rep = world
+            .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?
+            .map_err(|e| {
+                StepError::Assertion(format!("query_cad_inspection(topology) failed: {e}"))
+            })?;
+        world.record_observation(
+            "cad.all_face_normals_outward",
+            rep.all_face_normals_outward.to_string(),
+        );
+        world.measurement_queries.last_cad_inspection = Some(rep);
+        Ok(())
+    });
     reg.when_param(
         "I measure a single {entity_kind:P54CadMeasureEntityKind} entity on the 3D model",
         when_measure_single_cad_entity,
@@ -59,7 +127,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I apply the measured pocket floor face height to the active operation bottom height",
-        when_apply_measured_pocket_floor_bottom_height,
+        apply_measured_pocket_floor_helper,
     );
     reg.when_param(
         "I submit an invalid {fault:P54CadMeasureFault} CAD entity measurement query",
@@ -68,19 +136,31 @@ pub(super) fn register(reg: &mut StepRegistry) {
 
     reg.then_template(
         "I expect that model size X is between {low:VarNum} and {high:VarNum} mm",
-        then_model_size_x_between,
+        |world, args| then_model_size_axis_between(world, args, 0, "cad.size_x_mm"),
     );
     reg.then_template(
         "I expect that model size Y is between {low:VarNum} and {high:VarNum} mm",
-        then_model_size_y_between,
+        |world, args| then_model_size_axis_between(world, args, 1, "cad.size_y_mm"),
     );
     reg.then_template(
         "I expect that model size Z is between {low:VarNum} and {high:VarNum} mm",
-        then_model_size_z_between,
+        |world, args| then_model_size_axis_between(world, args, 2, "cad.size_z_mm"),
     );
     reg.then_template(
         "I expect that model planar face count is >= {min:usize}",
-        then_model_planar_face_count_ge,
+        |world, args| {
+            let min = args.usize("min")?;
+            let actual = require_state!(world.measurement_queries.last_cad_inspection.as_ref())
+                .planar_face_count;
+            assert_quant_metric(
+                world,
+                "cad.planar_face_count",
+                actual as f64,
+                QuantCmp::Ge,
+                min as f64,
+                "",
+            )
+        },
     );
     reg.then(
         "every inspected surface face reports an outward surface normal",
@@ -100,19 +180,47 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that measured vertex delta X is between {low:VarNum} and {high:VarNum} mm",
-        then_measured_vertex_delta_x_between,
+        |world, args| {
+            then_measured_vertex_delta_axis_between(world, args, 0, "cad_measure.vertex_dx_mm")
+        },
     );
     reg.then_template(
         "I expect that measured vertex delta Z is between {low:VarNum} and {high:VarNum} mm",
-        then_measured_vertex_delta_z_between,
+        |world, args| {
+            then_measured_vertex_delta_axis_between(world, args, 2, "cad_measure.vertex_dz_mm")
+        },
     );
     reg.then_template(
         "the active operation bottom height matches the measured pocket floor height within {tol:VarNum} mm",
-        then_active_op_bottom_height_matches_measured,
+        |world, args| {
+let tol = args.var_num("tol")?;
+    let expected = require_state!(world.measurement_queries.measured_target_z_wcs_mm);
+    let actual = resolve_active_op_bottom_z_wcs(world)?;
+    assert_quant_between(
+        world,
+        "op.bottom_height_wcs_mm",
+        actual,
+        expected - tol,
+        expected + tol,
+        "mm",
+    )
+},
     );
     reg.then_template(
         "the active operation bottom height matches its previous bottom height within {tol:VarNum} mm",
-        then_active_op_bottom_height_matches_previous,
+        |world, args| {
+let tol = args.var_num("tol")?;
+    let expected = require_state!(world.measurement_queries.previous_op_bottom_height_mm);
+    let actual = resolve_active_op_bottom_z_wcs(world)?;
+    assert_quant_between(
+        world,
+        "op.restored_bottom_height_wcs_mm",
+        actual,
+        expected - tol,
+        expected + tol,
+        "mm",
+    )
+},
     );
     reg.then_param(
         "the CAD entity measurement query is rejected with a {fault:P54CadMeasureFault} error",
@@ -158,60 +266,6 @@ fn install_step_model(
     Ok(features)
 }
 
-fn given_parametric_block_model(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let w = args.var_num("w")?;
-    let d = args.var_num("d")?;
-    let h = args.var_num("h")?;
-    let step =
-        build_parametric_plate_step("p54_param_block.step", [w, d, h], 0.0, &[], &[], false)?;
-    let _ = install_step_model(
-        world,
-        "model_p54_param_block",
-        "p54_param_block.step",
-        step,
-        Some(ModelArchetype::PrismaticBlock),
-    )?;
-    Ok(())
-}
-
-fn given_bored_flange_and_curved_sleeve_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let step = build_parametric_plate_step(
-        "p54_bored_flange_sleeve.step",
-        [64.0, 52.0, 14.0],
-        0.0,
-        &[(32.0, 26.0, 7.0)],
-        &[],
-        false,
-    )?;
-    let _ = install_step_model(
-        world,
-        "model_p54_bored_flange",
-        "p54_bored_flange_sleeve.step",
-        step,
-        Some(ModelArchetype::ThroughHolePlate),
-    )?;
-    Ok(())
-}
-
-fn given_prismatic_with_cylindrical_hole_model(world: &mut BddWorld) -> Result<(), StepError> {
-    let step = build_parametric_plate_step(
-        "p54_prismatic_hole.step",
-        [60.0, 44.0, 14.0],
-        0.0,
-        &[(30.0, 22.0, 5.0)],
-        &[],
-        false,
-    )?;
-    let _ = install_step_model(
-        world,
-        "model_p54_prismatic_hole",
-        "p54_prismatic_hole.step",
-        step,
-        Some(ModelArchetype::ThroughHolePlate),
-    )?;
-    Ok(())
-}
-
 fn given_stepped_block_with_vertex_offset(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -233,34 +287,6 @@ fn given_stepped_block_with_vertex_offset(
         step,
         Some(ModelArchetype::PrismaticBlock),
     )?;
-    Ok(())
-}
-
-fn when_inspect_imported_3d_model_summary(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, false, None))?
-        .map_err(|e| StepError::Assertion(format!("query_cad_inspection failed: {e}")))?;
-    world.record_observation(
-        "cad.size_mm",
-        format!(
-            "{:.3} x {:.3} x {:.3}",
-            rep.size_mm[0], rep.size_mm[1], rep.size_mm[2]
-        ),
-    );
-    world.record_observation("cad.planar_faces", rep.planar_face_count.to_string());
-    world.measurement_queries.last_cad_inspection = Some(rep);
-    Ok(())
-}
-
-fn when_inspect_3d_model_surface_topology(world: &mut BddWorld) -> Result<(), StepError> {
-    let rep = world
-        .query_with_driver(|drv, env| drv.query_cad_inspection(env, None, true, None))?
-        .map_err(|e| StepError::Assertion(format!("query_cad_inspection(topology) failed: {e}")))?;
-    world.record_observation(
-        "cad.all_face_normals_outward",
-        rep.all_face_normals_outward.to_string(),
-    );
-    world.measurement_queries.last_cad_inspection = Some(rep);
     Ok(())
 }
 
@@ -469,15 +495,6 @@ fn apply_measured_pocket_floor_helper(world: &mut BddWorld) -> Result<(), StepEr
     Ok(())
 }
 
-fn when_apply_measured_pocket_floor_bottom_height(world: &mut BddWorld) -> Result<(), StepError> {
-    apply_measured_pocket_floor_helper(world)
-}
-
-fn given_measured_pocket_floor_applied(world: &mut BddWorld) -> Result<(), StepError> {
-    world.prefix_cache_eligible = false;
-    apply_measured_pocket_floor_helper(world)
-}
-
 fn when_submit_invalid_cad_measure_query(
     world: &mut BddWorld,
     fault: P54CadMeasureFault,
@@ -512,32 +529,6 @@ fn then_model_size_axis_between(
     let high = args.var_num("high")?;
     let val = require_state!(world.measurement_queries.last_cad_inspection.as_ref()).size_mm[axis];
     assert_quant_between(world, label, val, low, high, "mm")
-}
-
-fn then_model_size_x_between(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    then_model_size_axis_between(world, args, 0, "cad.size_x_mm")
-}
-
-fn then_model_size_y_between(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    then_model_size_axis_between(world, args, 1, "cad.size_y_mm")
-}
-
-fn then_model_size_z_between(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    then_model_size_axis_between(world, args, 2, "cad.size_z_mm")
-}
-
-fn then_model_planar_face_count_ge(world: &mut BddWorld, args: &StepArgs) -> Result<(), StepError> {
-    let min = args.usize("min")?;
-    let actual =
-        require_state!(world.measurement_queries.last_cad_inspection.as_ref()).planar_face_count;
-    assert_quant_metric(
-        world,
-        "cad.planar_face_count",
-        actual as f64,
-        QuantCmp::Ge,
-        min as f64,
-        "",
-    )
 }
 
 pub(super) fn then_every_surface_face_outward_normal(
@@ -703,20 +694,6 @@ fn then_measured_vertex_delta_axis_between(
     assert_quant_between(world, label, delta, low, high, "mm")
 }
 
-fn then_measured_vertex_delta_x_between(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    then_measured_vertex_delta_axis_between(world, args, 0, "cad_measure.vertex_dx_mm")
-}
-
-fn then_measured_vertex_delta_z_between(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    then_measured_vertex_delta_axis_between(world, args, 2, "cad_measure.vertex_dz_mm")
-}
-
 fn resolve_active_op_bottom_z_wcs(world: &mut BddWorld) -> Result<f64, StepError> {
     let setup_idx = world.active_setup_idx;
     let op_idx = world.cursor.active_op_idx.unwrap_or(0);
@@ -730,40 +707,6 @@ fn resolve_active_op_bottom_z_wcs(world: &mut BddWorld) -> Result<f64, StepError
         .map(|o| o.heights.bottom.clone())
         .ok_or_else(|| StepError::MissingState("active operation bottom height".to_string()))?;
     Ok(resolve_height_spec_wcs(&spec, &setup_insp))
-}
-
-fn then_active_op_bottom_height_matches_measured(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let tol = args.var_num("tol")?;
-    let expected = require_state!(world.measurement_queries.measured_target_z_wcs_mm);
-    let actual = resolve_active_op_bottom_z_wcs(world)?;
-    assert_quant_between(
-        world,
-        "op.bottom_height_wcs_mm",
-        actual,
-        expected - tol,
-        expected + tol,
-        "mm",
-    )
-}
-
-fn then_active_op_bottom_height_matches_previous(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let tol = args.var_num("tol")?;
-    let expected = require_state!(world.measurement_queries.previous_op_bottom_height_mm);
-    let actual = resolve_active_op_bottom_z_wcs(world)?;
-    assert_quant_between(
-        world,
-        "op.restored_bottom_height_wcs_mm",
-        actual,
-        expected - tol,
-        expected + tol,
-        "mm",
-    )
 }
 
 pub(super) fn then_cad_measure_query_rejected(

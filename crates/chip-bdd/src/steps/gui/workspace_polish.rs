@@ -67,7 +67,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.when_param(
         "I update the Sample Projects Gallery filter by {action:GalleryFilterAction}",
-        when_update_sample_gallery_filter,
+        |world, action: GalleryFilterAction| match action {
+            GalleryFilterAction::SwitchCategories => when_switch_sample_gallery_categories(world),
+            GalleryFilterAction::SearchQuery => when_filter_sample_gallery_with_search_query(world),
+            GalleryFilterAction::ClearFilter => when_clear_sample_gallery_filter(world),
+        },
     );
     reg.when(
         "I open a project file or built-in sample containing a part model, raw stock, and enabled fixtures",
@@ -96,23 +100,57 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then(
         "the bottom status bar displays the listening local automation server indicator",
-        then_status_bar_displays_listening_local_indicator,
+        |world| {
+            let rec = require_state!(world.gui_state.workspace_polish.status_bar_clicks.last());
+            verify_status_bar_started_local_server(rec)
+        },
     );
     reg.then(
         "the bottom status bar displays the stopped automation server indicator",
-        then_status_bar_displays_stopped_indicator,
+        |world| {
+            let rec = require_state!(world.gui_state.workspace_polish.status_bar_clicks.last());
+            verify_status_bar_stopped_server(rec)
+        },
     );
     reg.then(
         "the bottom status bar maintains a stable height within 1 px across rendered frames",
-        then_bottom_status_bar_maintains_stable_height,
+        |world| {
+            verify_status_bar_stable_height(&world.gui_state.workspace_polish.status_bar_heights)
+        },
     );
     reg.then(
         "the local automation server remains stopped instead of listening unauthenticated on the network",
-        then_local_automation_server_remains_stopped,
+        |world| {
+let app = require_exec!(
+        world.gui_state.app.as_ref(),
+        "missing open desktop workspace app"
+    );
+    let last = require_step!(
+        world.gui_state.workspace_polish.status_bar_clicks.last(),
+        "missing status bar click observation"
+    );
+    ensure_step!(
+        !app.is_mcp_server_running()
+            && !last.running_after
+            && last.mcp_state_after == StatusBarMcpPillState::Off,
+        "automation server must remain stopped when network mode lacks an access token: {last:?}"
+    );
+    Ok(())
+},
     );
     reg.then(
         "the desktop workspace opens the automation server settings panel so an access token can be configured",
-        then_workspace_opens_mcp_settings_panel,
+        |world| {
+let app = require_exec!(
+        world.gui_state.app.as_ref(),
+        "missing open desktop workspace app"
+    );
+    ensure_step!(
+        app.is_settings_modal_open_on(SettingsSection::McpServer),
+        "expected desktop workspace to open Application Settings directly to MCP Server section"
+    );
+    Ok(())
+},
     );
 }
 
@@ -305,17 +343,6 @@ fn when_open_sample_projects_gallery(world: &mut BddWorld) -> Result<(), StepErr
     Ok(())
 }
 
-fn when_update_sample_gallery_filter(
-    world: &mut BddWorld,
-    action: GalleryFilterAction,
-) -> Result<(), StepError> {
-    match action {
-        GalleryFilterAction::SwitchCategories => when_switch_sample_gallery_categories(world),
-        GalleryFilterAction::SearchQuery => when_filter_sample_gallery_with_search_query(world),
-        GalleryFilterAction::ClearFilter => when_clear_sample_gallery_filter(world),
-    }
-}
-
 fn when_switch_sample_gallery_categories(world: &mut BddWorld) -> Result<(), StepError> {
     let ctx = require_exec!(world.gui_state.app_ctx.clone(), "missing egui context");
     let app = require_exec!(
@@ -505,28 +532,11 @@ pub fn verify_status_bar_started_local_server(rec: &StatusBarClickRecord) -> Res
     Ok(())
 }
 
-/// Pure read-only verifier proving a status bar click stopped the running automation server.
-pub fn verify_status_bar_stopped_server(rec: &StatusBarClickRecord) -> Result<(), StepError> {
-    ensure_step!(
-        !rec.running_after
+define_capture_verifiers! {
+    pub fn verify_status_bar_stopped_server(rec: &StatusBarClickRecord) => !rec.running_after
             && rec.mcp_state_after == StatusBarMcpPillState::Off
             && rec.mcp_pill_label_after == "MCP: Off"
-            && rec.rendered_mcp_text_after,
-        "status bar click on running server must stop it and show 'MCP: Off': {rec:?}"
-    );
-    Ok(())
-}
-
-fn then_status_bar_displays_listening_local_indicator(
-    world: &mut BddWorld,
-) -> Result<(), StepError> {
-    let rec = require_state!(world.gui_state.workspace_polish.status_bar_clicks.last());
-    verify_status_bar_started_local_server(rec)
-}
-
-fn then_status_bar_displays_stopped_indicator(world: &mut BddWorld) -> Result<(), StepError> {
-    let rec = require_state!(world.gui_state.workspace_polish.status_bar_clicks.last());
-    verify_status_bar_stopped_server(rec)
+            && rec.rendered_mcp_text_after, "status bar click on running server must stop it and show 'MCP: Off': {rec:?}";
 }
 
 /// Pure read-only verifier proving bottom status bar height stays within `<= 1.0 px` drift across
@@ -553,40 +563,6 @@ pub fn verify_status_bar_stable_height(heights: &[f32]) -> Result<(), StepError>
             "bottom status bar height drifted on frame {idx}: dh={dh:.2} px ({h:.2} vs {base:.2})"
         );
     }
-    Ok(())
-}
-
-fn then_bottom_status_bar_maintains_stable_height(world: &mut BddWorld) -> Result<(), StepError> {
-    verify_status_bar_stable_height(&world.gui_state.workspace_polish.status_bar_heights)
-}
-
-fn then_local_automation_server_remains_stopped(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = require_exec!(
-        world.gui_state.app.as_ref(),
-        "missing open desktop workspace app"
-    );
-    let last = require_step!(
-        world.gui_state.workspace_polish.status_bar_clicks.last(),
-        "missing status bar click observation"
-    );
-    ensure_step!(
-        !app.is_mcp_server_running()
-            && !last.running_after
-            && last.mcp_state_after == StatusBarMcpPillState::Off,
-        "automation server must remain stopped when network mode lacks an access token: {last:?}"
-    );
-    Ok(())
-}
-
-fn then_workspace_opens_mcp_settings_panel(world: &mut BddWorld) -> Result<(), StepError> {
-    let app = require_exec!(
-        world.gui_state.app.as_ref(),
-        "missing open desktop workspace app"
-    );
-    ensure_step!(
-        app.is_settings_modal_open_on(SettingsSection::McpServer),
-        "expected desktop workspace to open Application Settings directly to MCP Server section"
-    );
     Ok(())
 }
 

@@ -29,7 +29,23 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "a pure-2D project with an imported DXF vector drawing containing a gap-healed outer boundary and inner island",
-        given_pure_2d_gap_healed_dxf_sketch,
+        |world| {
+let dxf_bytes = build_synthetic_dxf_bytes(3.0, 2.0, 0.8, 0.6, 0.001);
+    let rep = import_dxf_bytes(
+        &dxf_bytes,
+        &DxfImportOptions {
+            units: VectorImportUnits::Inches,
+            join_tolerance_mm: 0.1,
+            ..DxfImportOptions::default()
+        },
+    )
+    .map_err(|e| StepError::Execution(format!("build gap-healed DXF sketch: {e}")))?;
+    let mut sk = rep.sketch;
+    sk.id = "sk_p54_dxf".to_string();
+    sk.name = "Gap-Healed DXF".to_string();
+    init_pure_2d_sketch_project(world, "P54 DXF Gap-Heal Project", sk)?;
+    Ok(())
+},
     );
     reg.given(
         "a 2D sketch anchored to the top planar face of the part",
@@ -39,10 +55,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
         "a pure-2D project with a sketch containing two circles spaced {spacing:VarNum} mm apart scaled uniformly by {scale_factor:VarNum}",
         given_pure_2d_two_scaled_circles_sketch,
     );
-    reg.given(
-        "a pure-2D project with an empty sketch layer",
-        given_pure_2d_empty_sketch_layer,
-    );
+    reg.given("a pure-2D project with an empty sketch layer", |world| {
+        let sk = SketchLayer::new("sk_p54_empty", "Empty Sketch", "setup_1");
+        init_pure_2d_sketch_project(world, "P54 Empty Sketch Project", sk)?;
+        Ok(())
+    });
 
     reg.when(
         "I inspect the active 2D sketch",
@@ -54,7 +71,22 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.when(
         "I submit a sketch inspection query for a non-existent sketch",
-        when_submit_sketch_inspect_non_existent,
+        |world| {
+            let outcome = world.query_with_driver(|drv, env| {
+                drv.query_sketch_inspection(env, "sk_non_existent_p54_id", None, None)
+            })?;
+            match outcome {
+                Ok(rep) => {
+                    world.measurement_queries.last_sketch_inspection = Some(rep);
+                    world.measurement_queries.last_query_error = None;
+                }
+                Err(qerr) => {
+                    world.record_observation("sketch.rejected_error_code", qerr.error_code());
+                    world.measurement_queries.last_query_error = Some(qerr);
+                }
+            }
+            Ok(())
+        },
     );
 
     reg.then_template(
@@ -67,11 +99,39 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that inspected sketch hole diameter is between {low:VarNum} and {high:VarNum} mm",
-        then_inspected_sketch_hole_diameter_between,
+        |world, args| {
+            let low = args.var_num("low")?;
+            let high = args.var_num("high")?;
+            let dia = world
+                .measurement_queries
+                .last_sketch_inspection
+                .as_ref()
+                .and_then(|r| {
+                    r.entities
+                        .iter()
+                        .find_map(|e| e.hole_diameters_mm.first().copied().or(e.diameter_mm))
+                })
+                .ok_or_else(|| {
+                    StepError::Assertion("inspected sketch missing hole diameter".to_string())
+                })?;
+            assert_quant_between(world, "sketch.hole_diameter_mm", dia, low, high, "mm")
+        },
     );
     reg.then_template(
         "I expect that inspected sketch text cap height is between {low:VarNum} and {high:VarNum} mm",
-        then_inspected_sketch_text_cap_height_between,
+        |world, args| {
+let low = args.var_num("low")?;
+    let high = args.var_num("high")?;
+    let cap_h = require_step!(
+        world
+            .measurement_queries
+            .last_sketch_inspection
+            .as_ref()
+            .and_then(|r| r.entities.iter().find_map(|e| e.text_cap_height_mm)),
+        "inspected sketch missing text_cap_height_mm"
+    );
+    assert_quant_between(world, "sketch.text_cap_height_mm", cap_h, low, high, "mm")
+},
     );
     reg.then(
         "the inspected sketch reports open single-stroke typography",
@@ -83,15 +143,52 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that inspected sketch closed region count is >= {min:usize}",
-        then_inspected_sketch_closed_region_count_ge,
+        |world, args| {
+            let min = args.usize("min")?;
+            let actual = require_state!(world.measurement_queries.last_sketch_inspection.as_ref())
+                .closed_region_count;
+            assert_quant_metric(
+                world,
+                "sketch.closed_region_count",
+                actual as f64,
+                QuantCmp::Ge,
+                min as f64,
+                "",
+            )
+        },
     );
     reg.then_template(
         "I expect that inspected sketch inner island count is >= {min:usize}",
-        then_inspected_sketch_inner_island_count_ge,
+        |world, args| {
+            let min = args.usize("min")?;
+            let actual = require_state!(world.measurement_queries.last_sketch_inspection.as_ref())
+                .total_inner_island_count;
+            assert_quant_metric(
+                world,
+                "sketch.inner_island_count",
+                actual as f64,
+                QuantCmp::Ge,
+                min as f64,
+                "",
+            )
+        },
     );
     reg.then_template(
         "I expect that inspected sketch open chain count is {expected:usize}",
-        then_inspected_sketch_open_chain_count_is,
+        |world, args| {
+            let expected = args.usize("expected")?;
+            let actual = require_state!(world.measurement_queries.last_sketch_inspection.as_ref())
+                .open_chain_count;
+            world.record_observation(
+                "sketch.open_chain_count",
+                format!("{actual} (expected {expected})"),
+            );
+            ensure_step!(
+                actual == expected,
+                "inspected sketch open_chain_count = {actual}, expected {expected}"
+            );
+            Ok(())
+        },
     );
     reg.then(
         "the inspected sketch reports a resolved 3D plane anchored to the selected part face",
@@ -103,7 +200,20 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_template(
         "I expect that measured sketch entity distance is between {low:VarNum} and {high:VarNum} mm",
-        then_measured_sketch_entity_distance_between,
+        |world, args| {
+let low = args.var_num("low")?;
+    let high = args.var_num("high")?;
+    let dist = require_step!(
+        world
+            .measurement_queries
+            .last_sketch_inspection
+            .as_ref()
+            .and_then(|r| r.pair_distance.as_ref())
+            .map(|p| p.center_distance_mm),
+        "inspected sketch missing pair_distance measurement"
+    );
+    assert_quant_between(world, "sketch.pair_distance_mm", dist, low, high, "mm")
+},
     );
     reg.then(
         "the sketch inspection query is rejected with a sketch-not-found error",
@@ -188,24 +298,6 @@ fn given_pure_2d_mirrored_single_line_text_sketch(
     });
     sk.rebuild_regions(None);
     init_pure_2d_sketch_project(world, "P54 Mirrored Text Project", sk)?;
-    Ok(())
-}
-
-fn given_pure_2d_gap_healed_dxf_sketch(world: &mut BddWorld) -> Result<(), StepError> {
-    let dxf_bytes = build_synthetic_dxf_bytes(3.0, 2.0, 0.8, 0.6, 0.001);
-    let rep = import_dxf_bytes(
-        &dxf_bytes,
-        &DxfImportOptions {
-            units: VectorImportUnits::Inches,
-            join_tolerance_mm: 0.1,
-            ..DxfImportOptions::default()
-        },
-    )
-    .map_err(|e| StepError::Execution(format!("build gap-healed DXF sketch: {e}")))?;
-    let mut sk = rep.sketch;
-    sk.id = "sk_p54_dxf".to_string();
-    sk.name = "Gap-Healed DXF".to_string();
-    init_pure_2d_sketch_project(world, "P54 DXF Gap-Heal Project", sk)?;
     Ok(())
 }
 
@@ -295,12 +387,6 @@ fn given_pure_2d_two_scaled_circles_sketch(
     Ok(())
 }
 
-fn given_pure_2d_empty_sketch_layer(world: &mut BddWorld) -> Result<(), StepError> {
-    let sk = SketchLayer::new("sk_p54_empty", "Empty Sketch", "setup_1");
-    init_pure_2d_sketch_project(world, "P54 Empty Sketch Project", sk)?;
-    Ok(())
-}
-
 fn active_sketch_id(world: &BddWorld) -> Result<String, StepError> {
     world
         .project_doc()
@@ -356,23 +442,6 @@ fn when_measure_distance_between_two_sketch_circles(world: &mut BddWorld) -> Res
     Ok(())
 }
 
-fn when_submit_sketch_inspect_non_existent(world: &mut BddWorld) -> Result<(), StepError> {
-    let outcome = world.query_with_driver(|drv, env| {
-        drv.query_sketch_inspection(env, "sk_non_existent_p54_id", None, None)
-    })?;
-    match outcome {
-        Ok(rep) => {
-            world.measurement_queries.last_sketch_inspection = Some(rep);
-            world.measurement_queries.last_query_error = None;
-        }
-        Err(qerr) => {
-            world.record_observation("sketch.rejected_error_code", qerr.error_code());
-            world.measurement_queries.last_query_error = Some(qerr);
-        }
-    }
-    Ok(())
-}
-
 fn then_inspected_sketch_bolt_circle_hole_count_is(
     world: &mut BddWorld,
     args: &StepArgs,
@@ -420,44 +489,6 @@ fn then_inspected_sketch_bolt_circle_radius_between(
     )
 }
 
-fn then_inspected_sketch_hole_diameter_between(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let low = args.var_num("low")?;
-    let high = args.var_num("high")?;
-    let dia = world
-        .measurement_queries
-        .last_sketch_inspection
-        .as_ref()
-        .and_then(|r| {
-            r.entities
-                .iter()
-                .find_map(|e| e.hole_diameters_mm.first().copied().or(e.diameter_mm))
-        })
-        .ok_or_else(|| {
-            StepError::Assertion("inspected sketch missing hole diameter".to_string())
-        })?;
-    assert_quant_between(world, "sketch.hole_diameter_mm", dia, low, high, "mm")
-}
-
-fn then_inspected_sketch_text_cap_height_between(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let low = args.var_num("low")?;
-    let high = args.var_num("high")?;
-    let cap_h = require_step!(
-        world
-            .measurement_queries
-            .last_sketch_inspection
-            .as_ref()
-            .and_then(|r| r.entities.iter().find_map(|e| e.text_cap_height_mm)),
-        "inspected sketch missing text_cap_height_mm"
-    );
-    assert_quant_between(world, "sketch.text_cap_height_mm", cap_h, low, high, "mm")
-}
-
 fn then_inspected_sketch_reports_open_single_stroke_typography(
     world: &mut BddWorld,
 ) -> Result<(), StepError> {
@@ -492,58 +523,6 @@ pub(super) fn then_inspected_sketch_reports_mirrored_text_orientation(
     ensure_step!(
         mirrored,
         "inspected sketch did not report mirrored text orientation (text_mirror_x=true)"
-    );
-    Ok(())
-}
-
-fn then_inspected_sketch_closed_region_count_ge(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let min = args.usize("min")?;
-    let actual = require_state!(world.measurement_queries.last_sketch_inspection.as_ref())
-        .closed_region_count;
-    assert_quant_metric(
-        world,
-        "sketch.closed_region_count",
-        actual as f64,
-        QuantCmp::Ge,
-        min as f64,
-        "",
-    )
-}
-
-fn then_inspected_sketch_inner_island_count_ge(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let min = args.usize("min")?;
-    let actual = require_state!(world.measurement_queries.last_sketch_inspection.as_ref())
-        .total_inner_island_count;
-    assert_quant_metric(
-        world,
-        "sketch.inner_island_count",
-        actual as f64,
-        QuantCmp::Ge,
-        min as f64,
-        "",
-    )
-}
-
-fn then_inspected_sketch_open_chain_count_is(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let expected = args.usize("expected")?;
-    let actual =
-        require_state!(world.measurement_queries.last_sketch_inspection.as_ref()).open_chain_count;
-    world.record_observation(
-        "sketch.open_chain_count",
-        format!("{actual} (expected {expected})"),
-    );
-    ensure_step!(
-        actual == expected,
-        "inspected sketch open_chain_count = {actual}, expected {expected}"
     );
     Ok(())
 }
@@ -602,24 +581,6 @@ fn then_inspected_sketch_plane_z_matches_top_face(
         top_z_wcs + tol,
         "mm",
     )
-}
-
-fn then_measured_sketch_entity_distance_between(
-    world: &mut BddWorld,
-    args: &StepArgs,
-) -> Result<(), StepError> {
-    let low = args.var_num("low")?;
-    let high = args.var_num("high")?;
-    let dist = require_step!(
-        world
-            .measurement_queries
-            .last_sketch_inspection
-            .as_ref()
-            .and_then(|r| r.pair_distance.as_ref())
-            .map(|p| p.center_distance_mm),
-        "inspected sketch missing pair_distance measurement"
-    );
-    assert_quant_between(world, "sketch.pair_distance_mm", dist, low, high, "mm")
 }
 
 pub(super) fn then_sketch_inspection_rejected_not_found(

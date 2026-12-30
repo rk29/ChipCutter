@@ -144,7 +144,11 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.given(
         "an oversized 3MF archive exceeding the entry limit on disk",
-        given_3mf_oversized_archive_on_disk,
+        |world| {
+            world.cad_state.p44_m4.oversized_3mf_bytes = Some(build_oversized_3mf_archive_bytes());
+            world.cad_state.p44_m4.oversized_3mf_error = None;
+            Ok(())
+        },
     );
     reg.when(
         "I attempt to import the oversized 3MF archive",
@@ -585,12 +589,6 @@ fn then_imported_extended_mesh_preserves_bounds(
 }
 
 // ── Oversized 3MF rejection + binary STL simulated stock export round-trip ─────────
-
-fn given_3mf_oversized_archive_on_disk(world: &mut BddWorld) -> Result<(), StepError> {
-    world.cad_state.p44_m4.oversized_3mf_bytes = Some(build_oversized_3mf_archive_bytes());
-    world.cad_state.p44_m4.oversized_3mf_error = None;
-    Ok(())
-}
 
 fn when_attempt_import_oversized_3mf(world: &mut BddWorld) -> Result<(), StepError> {
     let bytes = require_state!(world.cad_state.p44_m4.oversized_3mf_bytes.clone());

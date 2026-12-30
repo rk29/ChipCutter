@@ -82,11 +82,21 @@ impl GpuScrubP44State {
 pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "GPU-accelerated volumetric 3D stock simulation matches standard remaining-stock metrology and collision diagnostics within tolerance",
-        then_gpu_volumetric_matches_cpu_parity,
+        |world| {
+let st = &world.simulation.p44_m4;
+    let cpu_vol = require_state!(st.cpu_volumetric_sim.as_ref(), "cpu_volumetric_sim");
+    let gpu_vol = require_state!(st.gpu_volumetric_sim.as_ref(), "gpu_volumetric_sim");
+    verify_gpu_cpu_sim_parity(cpu_vol, gpu_vol, "volumetric-3d")
+},
     );
     reg.then(
         "GPU-accelerated 4th-axis rotary stock simulation matches standard remaining-stock metrology and collision diagnostics within tolerance",
-        then_gpu_rotary_matches_cpu_parity,
+        |world| {
+let st = &world.simulation.p44_m4;
+    let cpu_rot = require_state!(st.cpu_rotary_sim.as_ref(), "cpu_rotary_sim");
+    let gpu_rot = require_state!(st.gpu_rotary_sim.as_ref(), "gpu_rotary_sim");
+    verify_gpu_cpu_sim_parity(cpu_rot, gpu_rot, "rotary-4-axis")
+},
     );
     reg.when_param(
         "I scrub the simulation timeline to {point:TimelineScrubPoint}",
@@ -162,20 +172,6 @@ pub fn verify_gpu_cpu_sim_parity(
         cpu.critical_error_count
     );
     Ok(())
-}
-
-fn then_gpu_volumetric_matches_cpu_parity(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.simulation.p44_m4;
-    let cpu_vol = require_state!(st.cpu_volumetric_sim.as_ref(), "cpu_volumetric_sim");
-    let gpu_vol = require_state!(st.gpu_volumetric_sim.as_ref(), "gpu_volumetric_sim");
-    verify_gpu_cpu_sim_parity(cpu_vol, gpu_vol, "volumetric-3d")
-}
-
-fn then_gpu_rotary_matches_cpu_parity(world: &mut BddWorld) -> Result<(), StepError> {
-    let st = &world.simulation.p44_m4;
-    let cpu_rot = require_state!(st.cpu_rotary_sim.as_ref(), "cpu_rotary_sim");
-    let gpu_rot = require_state!(st.gpu_rotary_sim.as_ref(), "gpu_rotary_sim");
-    verify_gpu_cpu_sim_parity(cpu_rot, gpu_rot, "rotary-4-axis")
 }
 
 // ── Multi-operation timeline scrubbing & checkpoint restore (H12) ──────────────────

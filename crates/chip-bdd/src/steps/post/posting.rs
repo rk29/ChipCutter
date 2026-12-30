@@ -19,13 +19,25 @@ pub fn register(reg: &mut StepRegistry) {
         given_setup_with_distinct_tool_operations,
     );
     reg.when("I post G-code for the setup", when_post_gcode_for_setup);
-    reg.when(
-        "I attempt to post G-code for the setup",
-        when_attempt_post_gcode_for_setup,
-    );
+    reg.when("I attempt to post G-code for the setup", |world| {
+        super::profile_guards::when_attempt_post_active_setup(world)
+    });
     reg.then(
         "the posted G-code emits a valid ATC tool-change sequence referencing each generated tool number whenever the active tool changes",
-        then_gcode_emits_valid_atc_tool_changes,
+        |world| {
+let project = require_state!(world.project_doc().cloned(), "project");
+    let setup = require_state!(project.setups.get(world.active_setup_idx), "active setup");
+    let mut expected_tools = Vec::new();
+    for op in &setup.operations {
+        if op.suppressed {
+            continue;
+        }
+        let tid = require_state!(op.tool_id.as_ref(), "tool_id on op '{}'", op.name);
+        let tool = require_state!(project.tool(tid), "embedded tool '{tid}'");
+        expected_tools.push(tool.tool_number);
+    }
+    verify_atc_tool_change_sequences(&world.posted_files, &expected_tools)
+},
     );
 }
 
@@ -107,10 +119,6 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
         )));
     }
     Ok(())
-}
-
-fn when_attempt_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
-    super::profile_guards::when_attempt_post_active_setup(world)
 }
 
 pub(crate) fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
@@ -233,19 +241,4 @@ fn strip_gcode_comments(line: &str) -> String {
         }
     }
     out
-}
-
-fn then_gcode_emits_valid_atc_tool_changes(world: &mut BddWorld) -> Result<(), StepError> {
-    let project = require_state!(world.project_doc().cloned(), "project");
-    let setup = require_state!(project.setups.get(world.active_setup_idx), "active setup");
-    let mut expected_tools = Vec::new();
-    for op in &setup.operations {
-        if op.suppressed {
-            continue;
-        }
-        let tid = require_state!(op.tool_id.as_ref(), "tool_id on op '{}'", op.name);
-        let tool = require_state!(project.tool(tid), "embedded tool '{tid}'");
-        expected_tools.push(tool.tool_number);
-    }
-    verify_atc_tool_change_sequences(&world.posted_files, &expected_tools)
 }

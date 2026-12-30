@@ -30,18 +30,13 @@ pub(super) fn register(reg: &mut StepRegistry) {
     );
     reg.then_param(
         "the {mode:ThreadMillArcMode} thread milling G-code emits valid helical passes within line-length limits",
-        then_verify_thread_mill_posting_for_mode,
-    );
-}
-
-fn then_verify_thread_mill_posting_for_mode(
-    world: &mut BddWorld,
-    mode: ThreadMillArcMode,
-) -> Result<(), StepError> {
-    match mode {
+        |world, mode: ThreadMillArcMode| {
+match mode {
         ThreadMillArcMode::NativeHelical => then_verify_thread_mill_native_helical_posting(world),
         ThreadMillArcMode::ArcSplitting => then_verify_thread_mill_arc_splitting_posting(world),
     }
+},
+    );
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════
