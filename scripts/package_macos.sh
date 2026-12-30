@@ -200,9 +200,17 @@ ditto "${APP_BUNDLE}" "${DMG_STAGE}/ChipCutter.app"
 ln -s /Applications "${DMG_STAGE}/Applications"
 cp "${REPO_ROOT}/LICENSE-MIT" "${REPO_ROOT}/LICENSE-APACHE" "${DMG_STAGE}/"
 
+STAGE_KB="$(du -sk "${DMG_STAGE}" | awk '{print $1}')"
+# Pad generously for HFS+/APFS filesystem metadata and signed Universal2 Mach-O
+# xattrs; UDZO compression strips unused blocks from the final .dmg.
+DMG_SIZE_MB=$(( (STAGE_KB / 1024) + (STAGE_KB / 4096) + 64 ))
+echo "==> Creating compressed UDZO DMG (staged ${STAGE_KB} KiB, volume size ${DMG_SIZE_MB}m)..."
+df -h "${OUT_DIR}" "${TMP_WORK}" || true
+
 rm -f "${DMG_PATH}"
 hdiutil create \
   -volname "ChipCutter ${VERSION}" \
+  -size "${DMG_SIZE_MB}m" \
   -srcfolder "${DMG_STAGE}" \
   -ov \
   -format UDZO \

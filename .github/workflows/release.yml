@@ -375,6 +375,24 @@ jobs:
           security list-keychains -d user -s "${KEYCHAIN_PATH}" login.keychain-db
           rm -f "${CERT_PATH}"
 
+      - name: Ensure host disk headroom before macOS packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h . "${RUNNER_TEMP:-/tmp}"
+          AVAIL_KB="$(df -k . | awk 'NR==2 {print $4}')"
+          if [[ "${AVAIL_KB}" -lt 4194304 ]]; then
+            echo "Host disk below 4 GiB free (${AVAIL_KB} KiB); pruning release build intermediates (keeping final binaries)..."
+            rm -rf \
+              target/aarch64-apple-darwin/release/deps \
+              target/aarch64-apple-darwin/release/build \
+              target/aarch64-apple-darwin/release/incremental \
+              target/x86_64-apple-darwin/release/deps \
+              target/x86_64-apple-darwin/release/build \
+              target/x86_64-apple-darwin/release/incremental
+            df -h . "${RUNNER_TEMP:-/tmp}"
+          fi
+
       - name: Package macOS Universal2 .app, .dmg, & CLI archive
         shell: bash
         env:
