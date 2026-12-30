@@ -479,6 +479,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+66 Rust SLOC (-996 in chip-bdd; +6 #[test] / -2 BDD -> 3,412 distinct tests: 1,761 #[test] + 1,651 Active BDD), "
         "106/106 Python tests, 0 new Rust deps, template-aware reuse 772/2,898 (26.64%, 3.06x across 8,871 inv, 709 templates), all-time low avg_fn_cx 4.11 (-0.02), max prod file 2,201 (-68), p95 1,755 (+/-0), 0 files >2.5k"
     ),
+    "v0.62.0": (
+        "Phase 62 (p62-m1\u2013p62-m5): SLOC Reduction, BDD Harness Consolidation, & Integration Test Streamlining \u2014 "
+        "delivered -43,241 net Rust SLOC (-47,822 physical LOC, 800,982 -> 753,160, -5.97% workspace-wide across 433 .rs files) with 0 tests removed, 0 scenarios removed, 0 assertions removed, 0 new external Rust crates, and 0 .rs files > 2,500 LOC (max .rs 2,438, max prod 2,201, max chip-bdd 2,109); "
+        "consolidated workspace integration test binaries from 86 down to 27 (-68.6% link targets) with shared per-crate common.rs harnesses preserving all 1,303 non-BDD workspace tests and every CI-pinned guard/oracle binary, and cleaned up crates/chip-gui/src/app/headless_api/ lifting chip-gui live LLVM line coverage from 80.01% to 80.44% (+0.43 pp, 57,199/71,105) (p62-m1), "
+        "introduced define_step_param!, ensure_step!/ensure_approx_eq!/require_state!, PureDomainStates, assert_rejects_mutations! across all 38 negative_tests/ modules (435/435 chip-bdd --lib), #[track_caller] registration/verifier tables, and shared CliDriver/McpDriver/InProcessDriver/GuiDriver boilerplate helpers while keeping 19/19 honesty_guards at 0 allowlists and 7/7 command_encapsulation_guard at 0/0/0/0 direct sites / 1,353 cmd-query routed (100.0%) (p62-m2\u2013p62-m4, 0 .feature edits), "
+        "landed isolated .feature single-use step template consolidation (013e05fb, -4,548 net Rust LOC across 21 .feature files: 709 -> 788 templates, lifting template reuse from 26.64% / 3.06x to 32.95% / 3.53x across 8,845 invocations, 2,898 -> 2,507 canonical unique steps) with 1,651 Active BDD scenarios across 166 features (4,772/4,772 per seed = 14,316/14,316 over 3 seeds; 1,314 IP, 1,096 CLI, 1,353 GUI, 1,009 MCP; 0 NYS, 0 @ignore, 0 @disabled) (p62-m5); "
+        "verified live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage stamped at tagged v0.62.0 via NON_CODE_RELEASE_BUMP single-seed 4-driver gate (Core 18: 80.38% L [+0.14 pp, 180,859/225,018] / 60.65% B [+0.03 pp, 28,896/47,640]; All 20: 80.43% L [+0.13 pp, 190,252/236,541] / 60.52% B [+0.03 pp, 29,613/48,928]; 16/20 >= 80.0% incl. chip-gui 80.44% & chip-sketch 80.07%, 5/5 proofs, 0 double-counting, 37 history); "
+        "-43,241 Rust SLOC (-38,707 in chip-bdd, -3,867 in test SLOC, -667 in prod SLOC; 0 removed tests -> 3,412 distinct tests: 1,761 #[test] + 1,651 Active BDD), "
+        "107/107 Python tests, 0 new Rust deps, all-time low avg_fn_cx 4.06 (-0.05), max prod file 2,201 (+/-0), p95 1,755 (+/-0), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -649,6 +659,15 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "9537da6": [277],  # p61-m4
     "b1c18bc": [],     # p61-m4 docs/dashboard refresh
     "acc45d6": [],     # pre-release negative-test module rename hygiene
+    "543cfbf": [],     # plan(p62)
+    "a280005": [],     # p62-m1 Track 1A (credited upon p62-m1 completion in 0ab3a8e)
+    "0ab3a8e": [278],  # p62-m1
+    "1509a98": [279],  # p62-m2
+    "ebb9132": [280],  # p62-m3
+    "1cd9016": [281],  # p62-m4
+    "013e05f": [282],  # p62-m5
+    "b2a3a9a": [],     # p62-m5 docs/dashboard refresh
+    "80a9b8f": [],     # docs(release) cargo cleanup step
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -848,6 +867,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798575056,
         "label": "Phase 61 \u00b7 v0.61.0 BDD Workflows, MCP Cleanup, & .feature Contracts",
         "detail": "p61-m1\u2013p61-m4: Split all 3 remaining integration test files > 2,500 LOC & near-ceiling chip-bdd modules (0 .rs files > 2,500 LOC workspace-wide; max .rs 2,455, max prod 2,201 [-68], max chip-bdd 2,109 [-340]), consolidated 91 duplicated BDD builders into builders/, extracted driver/json_dto_shared.rs, cleaned setup_sim.rs peeks, & retired 4 non-contextual try_* interceptors (MAX_TOTAL_TRY_FNS 6 -> 2); decomposed 20 Tier 4 BddDriver routers (512 variants) into workflows/ over Tier 2 primitives, split 92-variant OpPassModifier into domain enums, & replaced all 79 GuiDriver When ProjectCommand shortcuts with real egui widget driving (zero_gui_driver_when_project_command_shortcuts PASS; 19/19 honesty_guards at 0 allowlists); removed MCP read-only mode across 4 crates + 4 .feature files while introducing pure tool_mutates_project & preserving read_only_hint, transport/sandbox security guards, and 56 core / 65 GUI MCP tools; landed isolated .feature contract cleanup (43 -> 0 multi-invariant Then backed by atomic_step_verifiers.rs, 24 -> 0 high-density compound When, 14 -> 0 non-tolerance literals, 65 -> 0 snake_case CLI IDs); 1,651 Active BDD across 166 features (4,772/4,772 per seed = 14,316/14,316 over 3 seeds; 0 NYS, 0 @ignore, 7/7 command_encapsulation_guard at 0/0/0/0 direct / 1,400 cmd-query routed = 100.0%); live 4-backend LLVM 23.1.8 stamped at v0.61.0: Core 18 80.24% L (+0.23 pp, +1,240 cov) / 60.62% B (+0.18 pp, +94 cov), All 20 80.30% L (+0.21 pp) / 60.49% B (+0.18 pp) (16/20 >= 80.0% incl. chip-gui 80.01% & chip-sketch 80.07%, 5/5 proofs, 0 double-counting, 35 history); +66 SLOC (-996 in chip-bdd), 3,412 tests (+4) + 106 Py, reuse 772/2,898 (26.64%, 3.06x, 709 templates), all-time low Cx 4.11 (-0.02), max prod 2,201 (-68), p95 1,755, 0 >2.5k, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798607045,
+        "label": "Phase 62 \u00b7 v0.62.0 SLOC Reduction, BDD Consolidation, & Test Streamlining",
+        "detail": "p62-m1\u2013p62-m5: Delivered -43,241 net Rust SLOC (-47,822 phys LOC, 800,982 -> 753,160, -5.97%) with 0 removed tests, scenarios, or assertions and 0 .rs files > 2,500 LOC (max .rs 2,438, max prod 2,201, max chip-bdd 2,109); consolidated integration test binaries 86 -> 27 (-68.6%) with shared per-crate common.rs harnesses (1,303 non-BDD tests preserved) and cleaned chip-gui headless_api lifting chip-gui live LLVM line coverage 80.01% -> 80.44% (+0.43 pp); rolled define_step_param!, ensure_step!/ensure_approx_eq!/require_state!, PureDomainStates, assert_rejects_mutations! across 38 negative_tests/ modules (435/435 chip-bdd --lib), #[track_caller] registration/verifier tables, and driver boilerplate helpers across p62-m2\u2013p62-m4 (0 .feature edits; 19/19 honesty_guards at 0 allowlists, 7/7 command_encapsulation_guard at 0/0/0/0 direct / 1,353 cmd-query routed = 100.0%); landed isolated .feature template consolidation (013e05fb, -4,548 net LOC across 21 features: 709 -> 788 templates, reuse 26.64% -> 32.95% / 3.53x across 8,845 inv, 2,898 -> 2,507 unique); 1,651 Active BDD across 166 features (4,772/4,772 per seed = 14,316/14,316 over 3 seeds; 0 NYS, 0 @ignore); live 4-backend LLVM 23.1.8 stamped at v0.62.0: Core 18 80.38% L (+0.14 pp) / 60.65% B (+0.03 pp), All 20 80.43% L (+0.13 pp) / 60.52% B (+0.03 pp) (16/20 >= 80.0% incl. chip-gui 80.44% & chip-sketch 80.07%, 5/5 proofs, 0 double-counting, 37 history); 3,412 distinct tests (+/-0) + 107 Py, all-time low Cx 4.06 (-0.05), p95 1,755, 0 new deps",
         "kind": "milestone",
     },
 ]
@@ -2371,6 +2396,8 @@ def parse_milestones_from_subject(sha: str, subj: str, old_ms_map: dict[str, lis
         found.add(268 + int(m.group(1)))
     for m in re.finditer(r"\bp61-m([1-4])\b", subj, re.I):
         found.add(273 + int(m.group(1)))
+    for m in re.finditer(r"\bp62-m([1-5])\b", subj, re.I):
+        found.add(277 + int(m.group(1)))
     return sorted(found)
 
 
@@ -2423,6 +2450,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p60-m{m - 268}"
     if 274 <= m <= 277:
         return f"p61-m{m - 273}"
+    if 278 <= m <= 282:
+        return f"p62-m{m - 277}"
     return f"M{m}"
 
 
