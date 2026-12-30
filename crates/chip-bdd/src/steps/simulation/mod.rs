@@ -3,11 +3,16 @@
 
 pub mod backplot_dialects_and_faults;
 pub mod engine_routing_and_preconditions;
+pub mod gcode_extended_dialects;
 pub mod gpu_and_scrub;
+pub mod multipart_gouge_and_tabs;
+pub mod oriented_stock_and_caliper;
+pub mod rotary_tridexel_and_preview;
 mod setup_sim;
 pub mod standalone_backplot;
 pub mod state;
 pub mod surface_finish;
+pub mod timeline_playback_and_finish;
 mod volumetric_and_collision;
 
 use crate::registry::StepRegistry;
@@ -24,10 +29,15 @@ pub use volumetric_and_collision::{verify_diagnostics_contain, verify_diagnostic
 /// Registers all stock simulation and crash/gouge verification BDD steps on `reg`.
 pub fn register(reg: &mut StepRegistry) {
     backplot_dialects_and_faults::register(reg);
+    gcode_extended_dialects::register(reg);
     gpu_and_scrub::register(reg);
     engine_routing_and_preconditions::register(reg);
+    multipart_gouge_and_tabs::register(reg);
+    oriented_stock_and_caliper::register(reg);
+    rotary_tridexel_and_preview::register(reg);
     setup_sim::register(reg);
     standalone_backplot::register(reg);
     surface_finish::register(reg);
+    timeline_playback_and_finish::register(reg);
     volumetric_and_collision::register(reg);
 }

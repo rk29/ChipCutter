@@ -27,6 +27,7 @@ mod part_placement_ops;
 pub(crate) mod precondition_seeders;
 mod project_tools_sketch_commands_ops;
 pub(crate) mod shell_panels_coverage;
+mod sim_playback_ops;
 mod sim_post_bundle;
 mod surface_command_parity_ops;
 mod tabs_and_nesting_ui;

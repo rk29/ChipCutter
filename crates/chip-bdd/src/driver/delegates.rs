@@ -121,6 +121,9 @@ macro_rules! delegate_bdd_driver_desktop_shared {
             fn expand_cad_topology => expand_cad_topology_impl(cad_doc: &chip_cad::CadDocument, req: &crate::driver::DriverTopologyExpandRequest) -> Result<crate::driver::DriverTopologyExpandOutcome, crate::registry::StepError>;
             fn run_background_generation => run_background_generation_impl(project: &mut chip_project::ProjectDocument, cad_doc: &chip_cad::CadDocument, cad_revision: u64, cache: &mut chip_project::ToolpathCache, setup_filter: Option<usize>) -> Result<crate::driver::DriverBackgroundGenOutcome, crate::registry::StepError>;
             fn start_and_cancel_background_generation => start_and_cancel_background_generation_impl(project: &mut chip_project::ProjectDocument, cad_doc: &chip_cad::CadDocument, cad_revision: u64, cache: &mut chip_project::ToolpathCache, setup_idx: usize) -> Result<crate::driver::DriverBackgroundCancelOutcome, crate::registry::StepError>;
+            fn run_sim_playback_action => run_sim_playback_action_impl(req: crate::driver::DriverSimSetupRequest<'_>, action: crate::steps::params::SimPlaybackActionKind) -> Result<crate::driver::sim_playback_types::SimPlaybackObservation, crate::registry::StepError>;
+            fn run_cancelled_simulation => run_cancelled_simulation_impl(req: crate::driver::DriverSimSetupRequest<'_>) -> Result<crate::driver::sim_playback_types::SimCancelObservation, crate::registry::StepError>;
+            fn generate_stock_preview_mesh => generate_stock_preview_mesh_impl(req: crate::driver::DriverSimSetupRequest<'_>, shading: crate::steps::params::StockPreviewShadingKind) -> Result<crate::driver::sim_playback_types::SimPreviewShadingObservation, crate::registry::StepError>;
         }
         fn open_desktop_session(
         &mut self,

@@ -3,6 +3,7 @@
 
 mod import;
 mod mesh_and_transforms;
+pub mod mesh_codec_syntax;
 pub mod mesh_edge_cases;
 pub mod mesh_formats;
 pub mod multi_body_step;
@@ -28,6 +29,7 @@ pub(crate) use state::TempDiskFile;
 pub fn register(reg: &mut StepRegistry) {
     import::register(reg);
     mesh_and_transforms::register(reg);
+    mesh_codec_syntax::register(reg);
     mesh_edge_cases::register(reg);
     mesh_formats::register(reg);
     multi_body_step::register(reg);

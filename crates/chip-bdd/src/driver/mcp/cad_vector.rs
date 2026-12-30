@@ -186,7 +186,7 @@ impl McpDriver {
         if is_err {
             let msg = error_payload_text(&payload);
             let lower = msg.to_ascii_lowercase();
-            let err = if lower.contains("exceeds maximum")
+            let err = if (lower.contains("exceeds maximum") && !lower.contains("triangle"))
                 || lower.contains("too large")
                 || lower.contains("entry limit")
             {

@@ -228,7 +228,7 @@ impl CliDriver {
         if !imp_out.success() {
             let msg = cli_error_text(&imp_out);
             let lower = msg.to_ascii_lowercase();
-            let err = if lower.contains("exceeds maximum")
+            let err = if (lower.contains("exceeds maximum") && !lower.contains("triangle"))
                 || lower.contains("too large")
                 || lower.contains("entry limit")
             {

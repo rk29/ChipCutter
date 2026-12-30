@@ -32,6 +32,7 @@ pub mod models_persistence_commands_types;
 pub mod nesting_patterns_types;
 pub mod part_placement_types;
 pub mod project_tools_sketch_commands_types;
+pub mod sim_playback_types;
 pub mod surface_command_parity_types;
 pub mod surface_types;
 pub mod tapered_cutters_types;
@@ -948,6 +949,10 @@ pub trait BddDriver {
         fn cli_unlink_keepout_setup(&mut self, _env: &cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<cli_mcp_authoring_types::CliKeepoutFlagObs, StepError> = not_applicable("CLI-only keepout --unlink");
         fn cli_author_sketch_option(&mut self, _env: &cli_mcp_authoring_types::SurfaceProjectEnv<'_>, _option: crate::steps::params::CliSketchCreationOption) -> Result<cli_mcp_authoring_types::CliSketchOptionObs, StepError> = not_applicable("CLI-only sketch creation option");
         fn cli_configure_setup_wcs_flags(&mut self, _env: &cli_mcp_authoring_types::SurfaceProjectEnv<'_>) -> Result<cli_mcp_authoring_types::CliSetupWcsEditObs, StepError> = not_applicable("CLI-only setup set-wcs flags");
+        // Interactive simulation playback transitions, cancellation, and preview shading meshes
+        fn run_sim_playback_action(&mut self, _req: DriverSimSetupRequest<'_>, _action: crate::steps::params::SimPlaybackActionKind) -> Result<sim_playback_types::SimPlaybackObservation, StepError> = not_applicable("interactive simulation timeline playback");
+        fn run_cancelled_simulation(&mut self, _req: DriverSimSetupRequest<'_>) -> Result<sim_playback_types::SimCancelObservation, StepError> = not_applicable("interactive simulation cancellation");
+        fn generate_stock_preview_mesh(&mut self, _req: DriverSimSetupRequest<'_>, _shading: crate::steps::params::StockPreviewShadingKind) -> Result<sim_playback_types::SimPreviewShadingObservation, StepError> = not_applicable("interactive stock preview shading mesh");
     }
 
     /// Returns `true` iff this driver's state is eligible for pure-data `PrefixSnapshot` caching

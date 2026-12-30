@@ -1013,6 +1013,9 @@ pub fn verify_mesh_import_error_class(
         MeshImportErrorClass::UnsafeArchivePath => {
             matches!(err, CadError::UnsafeArchivePath { .. })
         }
+        MeshImportErrorClass::ArchiveTooLarge => {
+            matches!(err, CadError::ArchiveTooLarge { .. })
+        }
         MeshImportErrorClass::EmptyInput => matches!(err, CadError::EmptyInput),
         MeshImportErrorClass::UnsupportedMeshFormat => {
             matches!(err, CadError::UnsupportedMeshFormat { .. })

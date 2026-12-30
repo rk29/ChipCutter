@@ -550,6 +550,7 @@ define_step_param! {
     pub enum MeshImportErrorClass {
         MeshParseError => "mesh-parse-error",
         UnsafeArchivePath => "unsafe-archive-path",
+        ArchiveTooLarge => "archive-too-large",
         EmptyInput => "empty-input",
         UnsupportedMeshFormat => "unsupported-mesh-format",
     }

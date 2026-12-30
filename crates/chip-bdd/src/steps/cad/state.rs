@@ -152,6 +152,9 @@ pub struct CadState {
     // Mesh format edge cases & malformed mesh rejection (`p45-m2`)
     pub p45_m2: super::mesh_edge_cases::MeshEdgeCasesP45State,
 
+    // Mesh codec syntax variants & archive safety limits
+    pub codec_syntax: super::mesh_codec_syntax::MeshCodecSyntaxState,
+
     // STEP surfaces, filtered 3D picking, topology expansion & reload warnings (`p45-m3`)
     pub p45_m3: super::step_topology::StepTopologyP45State,
     pub p45_m3_extra: super::step_surfaces_extra::StepSurfacesExtraP45State,
@@ -192,6 +195,7 @@ impl CadState {
             multi_body: self.multi_body.clone(),
             p44_m4: self.p44_m4.clone_pure_snapshot()?,
             p45_m2: self.p45_m2.clone_pure_snapshot()?,
+            codec_syntax: self.codec_syntax.clone_pure_snapshot()?,
             p45_m3: self.p45_m3.clone(),
             p45_m3_extra: self.p45_m3_extra.clone_pure_snapshot()?,
         })

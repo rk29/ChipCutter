@@ -56,6 +56,10 @@ pub struct SimulationState {
     pub viewport_heatmap_observations: Vec<ViewportHeatmapObservation>,
     pub backplot: StandaloneBackplotBddState,
     pub p44_m4: super::gpu_and_scrub::GpuScrubP44State,
+    pub multipart: super::multipart_gouge_and_tabs::MultipartGougeAndTabsState,
+    pub playback: super::timeline_playback_and_finish::TimelinePlaybackAndFinishState,
+    pub oriented_caliper: super::oriented_stock_and_caliper::OrientedStockAndCaliperState,
+    pub rotary_preview: super::rotary_tridexel_and_preview::RotaryTridexelAndPreviewState,
 }
 
 impl SimulationState {
@@ -82,6 +86,10 @@ impl SimulationState {
             viewport_heatmap_observations: self.viewport_heatmap_observations.clone(),
             backplot: self.backplot.clone_pure_snapshot()?,
             p44_m4: self.p44_m4.clone(),
+            multipart: self.multipart.clone(),
+            playback: self.playback.clone(),
+            oriented_caliper: self.oriented_caliper.clone(),
+            rotary_preview: self.rotary_preview.clone(),
         })
     }
 }

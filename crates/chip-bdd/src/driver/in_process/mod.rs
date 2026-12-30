@@ -16,6 +16,7 @@ pub(crate) mod nesting_patterns_ops;
 mod orientation_workholding;
 pub(crate) mod part_placement_ops;
 pub(crate) mod project_tools_sketch_commands_ops;
+pub(crate) mod sim_playback_ops;
 mod sim_post_bundle;
 pub(crate) mod surface_command_parity_ops;
 pub(crate) mod tapered_cutters_ops;
