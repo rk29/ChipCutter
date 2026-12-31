@@ -5,6 +5,7 @@
 mod browser_and_undo;
 mod browser_controls;
 pub(crate) mod cross_surface_parity_ui;
+pub mod desktop_panels_expressions_tools;
 pub mod desktop_ux;
 pub mod formula_functions;
 pub(crate) mod gizmo_and_scaling;
@@ -21,6 +22,7 @@ pub(crate) mod tabs_and_nesting_ui;
 pub(crate) mod tapered_cutters_ui;
 mod viewport_and_hover;
 pub mod viewport_capture;
+pub mod viewport_picking_shortcuts_sim;
 pub mod workspace_gizmos;
 mod workspace_polish;
 
@@ -80,4 +82,6 @@ pub fn register(reg: &mut StepRegistry) {
     tabs_and_nesting_ui::register(reg);
     tapered_cutters_ui::register(reg);
     cross_surface_parity_ui::register(reg);
+    viewport_picking_shortcuts_sim::register(reg);
+    desktop_panels_expressions_tools::register(reg);
 }

@@ -9,7 +9,7 @@ mod extra_panels;
 mod settings_sim_vp;
 mod shell_picking;
 mod toolbar_panels;
-mod viewport_bridge;
+pub(crate) mod viewport_bridge;
 mod wizards_sketch;
 
 use chip_gui::app::ChipCutterApp;

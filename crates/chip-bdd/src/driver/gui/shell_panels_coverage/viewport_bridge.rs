@@ -334,7 +334,7 @@ pub(super) fn run_m8_viewport_rotary_sector_and_gpu_cylinder(
 
 // ── Live GUI-MCP Bridge Focus All Entities & Async Jobs + Sim Finish Breakdown ──────
 
-fn post_bridge_jsonrpc_pumped(
+pub(crate) fn post_bridge_jsonrpc_pumped(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
     addr: SocketAddr,

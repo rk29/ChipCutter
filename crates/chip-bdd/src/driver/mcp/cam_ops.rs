@@ -53,6 +53,9 @@ impl McpDriver {
                     entry_path: msg,
                 }));
             }
+            if (lower.contains("no") || lower.contains("missing")) && lower.contains("json") {
+                return Ok(Err(FusionImportError::MissingJsonInArchive));
+            }
             return Ok(Err(synthetic_fusion_json_error()));
         }
 

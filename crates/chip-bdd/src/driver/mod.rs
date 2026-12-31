@@ -36,6 +36,7 @@ pub mod sim_playback_types;
 pub mod surface_command_parity_types;
 pub mod surface_types;
 pub mod tapered_cutters_types;
+pub mod tier3_types;
 pub mod types;
 pub mod workholding_placement_commands_types;
 mod workspace;
@@ -953,6 +954,27 @@ pub trait BddDriver {
         fn run_sim_playback_action(&mut self, _req: DriverSimSetupRequest<'_>, _action: crate::steps::params::SimPlaybackActionKind) -> Result<sim_playback_types::SimPlaybackObservation, StepError> = not_applicable("interactive simulation timeline playback");
         fn run_cancelled_simulation(&mut self, _req: DriverSimSetupRequest<'_>) -> Result<sim_playback_types::SimCancelObservation, StepError> = not_applicable("interactive simulation cancellation");
         fn generate_stock_preview_mesh(&mut self, _req: DriverSimSetupRequest<'_>, _shading: crate::steps::params::StockPreviewShadingKind) -> Result<sim_playback_types::SimPreviewShadingObservation, StepError> = not_applicable("interactive stock preview shading mesh");
+        // Tier 3 core domain evaluations (advisor fixes, substrate physics, engineering modes, drift, tools, sketch, CAD)
+        fn tier3_apply_advisor_fix(&mut self, _project: &mut ProjectDocument, _setup_idx: usize, _op_idx: usize, _machine: &MachineDefinition, _fix: chip_cam::MachinabilityFix) -> Result<tier3_types::AdvisorFixObservation, StepError> = not_applicable("direct single-fix Machinability Advisor kernel check");
+        fn tier3_analyze_drill_or_substrates(&mut self, _project: &ProjectDocument, _setup_idx: usize, _op_idx: usize, _machine: &MachineDefinition, _compare_substrates: bool) -> Result<(Option<tier3_types::DrillMachinabilityObs>, Option<tier3_types::SubstratePhysicsComparison>), StepError> = not_applicable("direct drill/substrate cutting physics check");
+        fn tier3_run_cam_engineering(&mut self, _mode: crate::steps::params::CamFeedRotaryStockMode) -> Result<tier3_types::CamEngineeringObs, StepError> = not_applicable("direct CAM feed-opt/rotary/stock/fixture-plate kernel check");
+        fn tier3_detect_library_drift(&mut self, _project: &ProjectDocument, _global_lib: &chip_tools::ToolLibrary, _machine: Option<&MachineDefinition>) -> Result<tier3_types::LibraryDriftObs, StepError> = not_applicable("direct machine library drift kernel check");
+        fn tier3_validate_or_convert_tool(&mut self, _tool: &chip_tools::Tool, _convert_target: Option<crate::steps::params::CutterConversionTarget>) -> Result<tier3_types::ToolValidationAndConvertObs, StepError> = not_applicable("direct Tool::validate / cutter conversion kernel check");
+        fn tier3_derive_material_or_thread(&mut self, _tool: &chip_tools::Tool, _material: Option<crate::steps::params::WorkpieceMaterialFamily>, _thread_case: Option<crate::steps::params::ThreadStandardCase>) -> Result<tier3_types::MaterialAndThreadObs, StepError> = not_applicable("direct material preset / thread-table kernel check");
+        fn tier3_sketch_transform_or_import(&mut self, _layer: Option<&chip_sketch::SketchLayer>, _non_uniform_xy: Option<(f64, f64)>, _pivot: Option<crate::steps::params::SketchPivotMode>, _fault: Option<crate::steps::params::SketchTransformFault>, _dxf_fixture: Option<crate::steps::params::DxfExtendedFixtureKind>, _typo_kind: Option<crate::steps::params::SketchTypographyAndPrimitiveKind>) -> Result<tier3_types::SketchExtendedObs, StepError> = not_applicable("direct sketch transform/DXF/typography kernel check");
+        fn tier3_cad_topology_or_measure(&mut self, _rich_shape: Option<crate::steps::params::StepRichTopologyShape>, _measure_pair: Option<crate::steps::params::CadExtendedMeasurePair>, _measure_fault: Option<crate::steps::params::CadMeasureFaultKind>, _transform_mode: Option<crate::steps::params::CadModelTransformMode>) -> Result<tier3_types::CadExtendedObs, StepError> = not_applicable("direct CAD topology/measurement/transform kernel check");
+        // Tier 3 strictly GUI-only real-widget desktop picking, shortcuts, Escape cascade, and simulation controls
+        fn tier3_gui_viewport_pick(&mut self, _scenario: crate::steps::params::GuiViewportPickScenario) -> Result<tier3_types::GuiInteractiveObs, StepError> = not_applicable("GUI-only interactive viewport picking");
+        fn tier3_gui_global_shortcut(&mut self, _action: crate::steps::params::GuiGlobalShortcutAction) -> Result<tier3_types::GuiInteractiveObs, StepError> = not_applicable("GUI-only global keyboard shortcut");
+        fn tier3_gui_viewport_hotkey(&mut self, _hotkey: crate::steps::params::GuiViewportHotkeyAction) -> Result<tier3_types::GuiInteractiveObs, StepError> = not_applicable("GUI-only viewport hotkey");
+        fn tier3_gui_escape_cascade(&mut self, _layer: crate::steps::params::GuiEscapeCascadeLayer) -> Result<tier3_types::GuiInteractiveObs, StepError> = not_applicable("GUI-only Escape cascade");
+        fn tier3_gui_redo_ctrl_shift_z(&mut self) -> Result<tier3_types::GuiInteractiveObs, StepError> = not_applicable("GUI-only Ctrl+Shift+Z redo");
+        fn tier3_gui_sim_display_toggle(&mut self, _toggle: crate::steps::params::GuiSimDisplayToggle) -> Result<tier3_types::GuiInteractiveObs, StepError> = not_applicable("GUI-only simulation display toggle");
+        fn tier3_gui_sim_speed_and_collision_jump(&mut self) -> Result<tier3_types::GuiInteractiveObs, StepError> = not_applicable("GUI-only simulation speed and collision jump");
+        // Tier 3 reach/avoidance/patterns, CLI/MCP surface edit, and GUI panel/viewport workflows
+        fn tier3_run_cam_kernel_workflow(&mut self, _req: tier3_types::CamKernelWorkflowRequest) -> Result<tier3_types::CamEngineeringObs, StepError> = not_applicable("direct CAM/project/library/CAD/BVH kernel workflow");
+        fn tier3_run_surface_edit(&mut self, _req: tier3_types::SurfaceEditRequest) -> Result<tier3_types::CamEngineeringObs, StepError> = not_applicable("CLI/MCP surface tool, WCS, sketch, and workholding edit");
+        fn tier3_gui_desktop_workflow(&mut self, _req: tier3_types::GuiDesktopWorkflowRequest) -> Result<tier3_types::GuiInteractiveObs, StepError> = not_applicable("GUI-only desktop panel, expression, and viewport tool workflow");
     }
 
     /// Returns `true` iff this driver's state is eligible for pure-data `PrefixSnapshot` caching

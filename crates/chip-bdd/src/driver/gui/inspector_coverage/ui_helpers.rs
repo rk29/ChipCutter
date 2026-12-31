@@ -19,7 +19,7 @@ static TMP_SEQ_R3: AtomicU64 = AtomicU64::new(1);
 
 /// Renders either a single tiled [`WorkspacePane`] or open primary/overlay modals inside a
 /// headless `egui` session while checking every frame for exotic Unicode glyph regressions.
-pub(super) struct UiDriver<'a> {
+pub(crate) struct UiDriver<'a> {
     pub app: &'a mut ChipCutterApp,
     pub ctx: &'a egui::Context,
     pub screen_size: egui::Vec2,

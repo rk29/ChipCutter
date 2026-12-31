@@ -70,6 +70,9 @@ mod gui_mcp;
 mod gui_workspace_panels;
 mod nesting_parity_and_queries;
 mod setups_sim;
+mod tier3_cam_project_tools;
+mod tier3_sketch_cad_gui;
+mod tier3_wave2;
 mod workholding_catalog;
 
 use crate::registry::StepRegistry;
@@ -85,6 +88,9 @@ pub use gui_mcp::*;
 pub use gui_workspace_panels::*;
 pub use nesting_parity_and_queries::*;
 pub use setups_sim::*;
+pub use tier3_cam_project_tools::*;
+pub use tier3_sketch_cad_gui::*;
+pub use tier3_wave2::*;
 pub use workholding_catalog::*;
 
 /// Registers every closed-set [`StepParam`] domain enum on `reg`.
@@ -100,5 +106,8 @@ pub fn register_all(reg: &mut StepRegistry) {
     gui_workspace_panels::register(reg);
     nesting_parity_and_queries::register(reg);
     setups_sim::register(reg);
+    tier3_cam_project_tools::register(reg);
+    tier3_sketch_cad_gui::register(reg);
+    tier3_wave2::register(reg);
     workholding_catalog::register(reg);
 }

@@ -32,6 +32,8 @@ mod sim_post_bundle;
 mod surface_command_parity_ops;
 mod tabs_and_nesting_ui;
 mod tapered_cutters_ops;
+mod tier3_gui_ops;
+mod tier3_wave2_gui_ops;
 pub(crate) mod ui_driver;
 mod workholding;
 mod workholding_placement_commands_ops;
@@ -510,6 +512,13 @@ impl BddDriver for GuiDriver {
         fn models_persistence_command_execute => p58_execute_impl(project: &mut ProjectDocument, model_files: &BTreeMap<String, Vec<u8>>, cad_doc: Option<&CadDocument>, cad_revision: u64, cache: &mut ToolpathCache, req: crate::driver::models_persistence_commands_types::ModelsPersistenceCommandRequest) -> Result<crate::driver::models_persistence_commands_types::ModelsPersistenceCommandOutcome, StepError>;
         fn gui_desktop_safety_drift_execute => gui_desktop_safety_drift_execute_impl(project: &mut ProjectDocument, model_files: &BTreeMap<String, Vec<u8>>, cad_doc: Option<&CadDocument>, cad_revision: u64, cache: &mut ToolpathCache, req: crate::driver::surface_command_parity_types::DesktopSafetyDriftRequest) -> Result<crate::driver::surface_command_parity_types::SurfaceCommandParityOutcome, StepError>;
         fn surface_command_parity_execute => p60_execute_impl(project: &mut ProjectDocument, model_files: &BTreeMap<String, Vec<u8>>, cad_doc: Option<&CadDocument>, cad_revision: u64, cache: &mut ToolpathCache, req: crate::driver::surface_command_parity_types::SurfaceCommandParityRequest) -> Result<crate::driver::surface_command_parity_types::SurfaceCommandParityOutcome, StepError>;
+        fn tier3_gui_viewport_pick => tier3_gui_viewport_pick_impl(scenario: crate::steps::params::GuiViewportPickScenario) -> Result<crate::driver::tier3_types::GuiInteractiveObs, StepError>;
+        fn tier3_gui_global_shortcut => tier3_gui_global_shortcut_impl(action: crate::steps::params::GuiGlobalShortcutAction) -> Result<crate::driver::tier3_types::GuiInteractiveObs, StepError>;
+        fn tier3_gui_viewport_hotkey => tier3_gui_viewport_hotkey_impl(hotkey: crate::steps::params::GuiViewportHotkeyAction) -> Result<crate::driver::tier3_types::GuiInteractiveObs, StepError>;
+        fn tier3_gui_escape_cascade => tier3_gui_escape_cascade_impl(layer: crate::steps::params::GuiEscapeCascadeLayer) -> Result<crate::driver::tier3_types::GuiInteractiveObs, StepError>;
+        fn tier3_gui_redo_ctrl_shift_z => tier3_gui_redo_ctrl_shift_z_impl() -> Result<crate::driver::tier3_types::GuiInteractiveObs, StepError>;
+        fn tier3_gui_sim_display_toggle => tier3_gui_sim_display_toggle_impl(toggle: crate::steps::params::GuiSimDisplayToggle) -> Result<crate::driver::tier3_types::GuiInteractiveObs, StepError>;
+        fn tier3_gui_sim_speed_and_collision_jump => tier3_gui_sim_speed_and_collision_jump_impl() -> Result<crate::driver::tier3_types::GuiInteractiveObs, StepError>;
     }
 
     fn is_prefix_snapshot_eligible(&self) -> bool {
@@ -582,5 +591,12 @@ impl BddDriver for GuiDriver {
                 msg,
             )
         }))
+    }
+
+    fn tier3_gui_desktop_workflow(
+        &mut self,
+        req: crate::driver::tier3_types::GuiDesktopWorkflowRequest,
+    ) -> Result<crate::driver::tier3_types::GuiInteractiveObs, StepError> {
+        self.tier3_gui_desktop_workflow_impl(req)
     }
 }

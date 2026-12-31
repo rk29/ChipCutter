@@ -710,3 +710,29 @@ fn tools_manage_protects_vcarve_clearing_tools_enforces_unique_sorted_ids_and_di
     );
     assert!(synced2["updated_count"].as_u64().unwrap() >= 1);
 }
+
+#[test]
+fn tool_validate_unknown_project_machine_emits_fallback_warning_when_arg_omitted() {
+    let mut doc = ProjectDocument::new("Unknown Machine Validate");
+    doc.machine_id = Some("nonexistent-mill-9000".to_string());
+    let mut session = ProjectSession::new(doc);
+    let mut assets = LoadedCadAssets::default();
+    let mut ctx = McpSessionContext::default();
+
+    let (res, is_err) = exec_tool(&mut session, &mut assets, &mut ctx, "validate", json!({}));
+    assert!(
+        !is_err,
+        "validate should succeed with fallback warning: {res}"
+    );
+    let diagnostics = res["diagnostics"]
+        .as_array()
+        .expect("validate result must include diagnostics array");
+    assert!(
+        diagnostics.iter().any(|d| {
+            d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("unknown machine_id 'nonexistent-mill-9000'"))
+        }),
+        "expected unknown machine_id fallback warning when machine arg is omitted, got: {res}"
+    );
+}

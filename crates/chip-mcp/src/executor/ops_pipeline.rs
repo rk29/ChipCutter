@@ -116,12 +116,13 @@ pub(crate) fn tool_validate(
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    let machine = resolve_machine_for_session(session.doc(), ctx, arg_str(args, "machine"))?;
+    let explicit_machine_arg = arg_str(args, "machine");
+    let machine = resolve_machine_for_session(session.doc(), ctx, explicit_machine_arg)?;
     let report = validate_project_with_machine_and_parts(
         session.doc(),
         ctx.project_dir.as_deref(),
         Some(&assets.part_cads),
-        Some(&machine),
+        explicit_machine_arg.map(|_| &machine),
     );
     let mut passed = report.is_valid();
 

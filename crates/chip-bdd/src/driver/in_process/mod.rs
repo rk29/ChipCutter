@@ -20,6 +20,9 @@ pub(crate) mod sim_playback_ops;
 mod sim_post_bundle;
 pub(crate) mod surface_command_parity_ops;
 pub(crate) mod tapered_cutters_ops;
+pub(crate) mod tier3_cam_project_tools;
+pub(crate) mod tier3_sketch_cad;
+pub(crate) mod tier3_wave2_cam_project;
 mod workholding;
 pub(crate) mod workholding_placement_commands_ops;
 
@@ -349,6 +352,14 @@ impl BddDriver for InProcessDriver {
         fn remove_fixture_plate_hardware => remove_fixture_plate_hardware_impl(project: &mut ProjectDocument, setup_idx: usize, fixture_idx: usize, remove_hardware_id: &str) -> Result<bool, StepError>;
         fn models_persistence_command_execute => p58_execute_impl(project: &mut ProjectDocument, model_files: &std::collections::BTreeMap<String, Vec<u8>>, cad_doc: Option<&CadDocument>, cad_revision: u64, cache: &mut ToolpathCache, req: crate::driver::models_persistence_commands_types::ModelsPersistenceCommandRequest) -> Result<crate::driver::models_persistence_commands_types::ModelsPersistenceCommandOutcome, StepError>;
         fn surface_command_parity_execute => p60_execute_impl(project: &mut ProjectDocument, model_files: &std::collections::BTreeMap<String, Vec<u8>>, cad_doc: Option<&CadDocument>, cad_revision: u64, cache: &mut ToolpathCache, req: crate::driver::surface_command_parity_types::SurfaceCommandParityRequest) -> Result<crate::driver::surface_command_parity_types::SurfaceCommandParityOutcome, StepError>;
+        fn tier3_apply_advisor_fix => tier3_apply_advisor_fix_impl(project: &mut ProjectDocument, setup_idx: usize, op_idx: usize, machine: &chip_machines::MachineDefinition, fix: chip_cam::MachinabilityFix) -> Result<crate::driver::tier3_types::AdvisorFixObservation, StepError>;
+        fn tier3_analyze_drill_or_substrates => tier3_analyze_drill_or_substrates_impl(project: &ProjectDocument, setup_idx: usize, op_idx: usize, machine: &chip_machines::MachineDefinition, compare_substrates: bool) -> Result<(Option<crate::driver::tier3_types::DrillMachinabilityObs>, Option<crate::driver::tier3_types::SubstratePhysicsComparison>), StepError>;
+        fn tier3_run_cam_engineering => tier3_run_cam_engineering_impl(mode: crate::steps::params::CamFeedRotaryStockMode) -> Result<crate::driver::tier3_types::CamEngineeringObs, StepError>;
+        fn tier3_detect_library_drift => tier3_detect_library_drift_impl(project: &ProjectDocument, global_lib: &chip_tools::ToolLibrary, machine: Option<&chip_machines::MachineDefinition>) -> Result<crate::driver::tier3_types::LibraryDriftObs, StepError>;
+        fn tier3_validate_or_convert_tool => tier3_validate_or_convert_tool_impl(tool: &chip_tools::Tool, convert_target: Option<crate::steps::params::CutterConversionTarget>) -> Result<crate::driver::tier3_types::ToolValidationAndConvertObs, StepError>;
+        fn tier3_derive_material_or_thread => tier3_derive_material_or_thread_impl(tool: &chip_tools::Tool, material: Option<crate::steps::params::WorkpieceMaterialFamily>, thread_case: Option<crate::steps::params::ThreadStandardCase>) -> Result<crate::driver::tier3_types::MaterialAndThreadObs, StepError>;
+        fn tier3_sketch_transform_or_import => tier3_sketch_transform_or_import_impl(layer: Option<&chip_sketch::SketchLayer>, non_uniform_xy: Option<(f64, f64)>, pivot: Option<crate::steps::params::SketchPivotMode>, fault: Option<crate::steps::params::SketchTransformFault>, dxf_fixture: Option<crate::steps::params::DxfExtendedFixtureKind>, typo_kind: Option<crate::steps::params::SketchTypographyAndPrimitiveKind>) -> Result<crate::driver::tier3_types::SketchExtendedObs, StepError>;
+        fn tier3_cad_topology_or_measure => tier3_cad_topology_or_measure_impl(rich_shape: Option<crate::steps::params::StepRichTopologyShape>, measure_pair: Option<crate::steps::params::CadExtendedMeasurePair>, measure_fault: Option<crate::steps::params::CadMeasureFaultKind>, transform_mode: Option<crate::steps::params::CadModelTransformMode>) -> Result<crate::driver::tier3_types::CadExtendedObs, StepError>;
     }
 
     fn lifecycle_command_execute(
@@ -442,6 +453,13 @@ impl BddDriver for InProcessDriver {
                 msg,
             )
         }))
+    }
+
+    fn tier3_run_cam_kernel_workflow(
+        &mut self,
+        req: crate::driver::tier3_types::CamKernelWorkflowRequest,
+    ) -> Result<crate::driver::tier3_types::CamEngineeringObs, StepError> {
+        self.tier3_run_cam_kernel_workflow_impl(req)
     }
 
     fn snapshot_driver_state(&self) -> Option<crate::prefix_cache::DriverPrefixState> {

@@ -10,6 +10,7 @@ pub mod multi_body_step;
 mod state;
 pub mod step_surfaces_extra;
 pub mod step_topology;
+pub mod step_units_bores_measure_faults;
 mod units_measure;
 
 use crate::registry::StepRegistry;
@@ -35,5 +36,6 @@ pub fn register(reg: &mut StepRegistry) {
     multi_body_step::register(reg);
     step_surfaces_extra::register(reg);
     step_topology::register(reg);
+    step_units_bores_measure_faults::register(reg);
     units_measure::register(reg);
 }

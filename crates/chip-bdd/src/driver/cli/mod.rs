@@ -47,6 +47,7 @@ mod reports_and_options;
 mod sim_post_bundle;
 mod surface_command_parity_ops;
 mod tapered_cutters_ops;
+mod tier3_surface_edits;
 mod workholding;
 mod workholding_placement_commands_ops;
 
@@ -737,6 +738,13 @@ impl BddDriver for CliDriver {
                 &msg,
             );
         Ok(Err((code, msg)))
+    }
+
+    fn tier3_run_surface_edit(
+        &mut self,
+        req: crate::driver::tier3_types::SurfaceEditRequest,
+    ) -> Result<crate::driver::tier3_types::CamEngineeringObs, StepError> {
+        self.tier3_run_surface_edit_impl(req)
     }
 
     fn is_prefix_snapshot_eligible(&self) -> bool {

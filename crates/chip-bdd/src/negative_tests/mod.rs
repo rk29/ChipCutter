@@ -744,7 +744,9 @@ pub(crate) fn sample_project(name: &str) -> ProjectDocument {
     proj
 }
 
+mod advisor_and_tools_faults;
 mod atomic_step_verifiers;
+mod backplot_cad_sketch_gui;
 mod bundle_sketch_mesh;
 mod cad_sim_clarity;
 mod cad_topology_picking;

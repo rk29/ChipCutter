@@ -82,6 +82,7 @@ use crate::{
         setups::SetupsState,
         simulation::SimulationState,
         sketches::SketchesState,
+        tier3_state::Tier3State,
     },
     trace::ExecutionValueLog,
     vars::ScenarioVars,
@@ -234,6 +235,7 @@ define_pure_domain_states! {
         cam_config_commands: CamConfigCommandsState,
         workholding_placement_commands: WorkholdingPlacementCommandsState,
         project_tools_sketch_commands: ProjectToolsSketchCommandsState,
+        tier3: Tier3State,
     },
     fallible: {
         cad_state: CadState,

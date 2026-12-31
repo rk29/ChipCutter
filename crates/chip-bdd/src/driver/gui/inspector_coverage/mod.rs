@@ -10,7 +10,7 @@
 mod operation_inspector;
 mod setup_inspector;
 mod tool_library_browser;
-mod ui_helpers;
+pub(crate) mod ui_helpers;
 
 use chip_gui::app::ChipCutterApp;
 
