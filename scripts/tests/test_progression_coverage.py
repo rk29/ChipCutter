@@ -1419,7 +1419,11 @@ class TestDynamicRecommendationsAndBacklog(unittest.TestCase):
             tampered = json.loads(m.group(1))
             tampered["recommendations"]["latest_release"]["tag"] = "v0.47.0"
             tampered["recommendations"]["latest_release"]["next_phase"] = 48
-            tampered["recommendations"]["watchlists"]["coverage_below_floor"] = []
+            tampered["recommendations"]["watchlists"]["coverage_below_floor"] = (
+                []
+                if tampered["recommendations"]["watchlists"]["coverage_below_floor"]
+                else [{"crate": "chip-stale", "lines_pct": 75.0, "gap_pp": 5.0}]
+            )
             tampered["recommendations"]["watchlists"]["modularity_prod"] = (
                 []
                 if tampered["recommendations"]["watchlists"]["modularity_prod"]
