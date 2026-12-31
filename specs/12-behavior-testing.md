@@ -16,7 +16,7 @@ The system is governed by seven crisp, orthogonal behavior testing rules in [beh
 
 ## Directory Layout
 
-The behavioral catalog comprises **2,276 Active scenarios** (**1,237** active expanded `Scenario Outline:` rows), **0 `@ignore`**, and **0 `@disabled`** across **194 `.feature` files** (`2,276` total catalog scenarios) organized into 10 stable domain directories (plus formal personas and authoring rules):
+The behavioral catalog comprises **2,375 Active scenarios** (**1,308** active expanded `Scenario Outline:` rows), **0 `@ignore`**, and **0 `@disabled`** across **198 `.feature` files** (`2,375` total catalog scenarios) organized into 10 stable domain directories (plus formal personas and authoring rules):
 
 ```text
 behavior/
@@ -153,6 +153,18 @@ To verify the **exact same `behavior/**/*.feature` scenarios** across every user
 
 #### Decomposed Atomic `BddDriver` Trait Surface
 `BddDriver` (`crates/chip-bdd/src/driver/mod.rs`) exposes atomic domain primitives across CAD/mesh/vector/measurement, setups/workholding/wizards/orientation, sketches/keep-outs, CAM/reach/advisor/tools/profiles, validation/simulation/timeline-scrub/posting/bundles, standalone G-code backplot, built-in samples, and MCP automation across all four drivers (`in-process`, `cli`, `gui`, `mcp`).
+
+#### Multi-Driver Parity Scoreboard (Phase 64 — Completed)
+Every applicable scenario across the **2,375-scenario** catalog (`198` `.feature` files, `1,308` expanded `Scenario Outline:` rows, strictly `9` user-approved modal-to-editor-tab prose updates across `2` pre-existing `.feature` files and `0` edits to all other `192` pre-existing `.feature` files) runs and passes across all four drivers (**6,380 / 6,380** total executions per seed; **19,140 / 19,140** across 3 seeds via memory-safe 2-wave seed-0 LLVM coverage + `--driver all --jobs 2 --seed-offset 1 --seeds 2`) with **0 failed**, **0 `@ignore`**, **0 `@disabled`**, and **0 `Not Yet Supported`** (`bdd-report --driver all --fail-on-unsupported --fail-on-ignored`), backed by **`19 / 19`** static `honesty_guards` passing with **`0` allowlist entries** (`MAX_TOTAL_TRY_FNS == 2`, `zero_gui_driver_when_project_command_shortcuts` PASS, `0` unused bindings, `0` unused enum variants, `1,095` templates matching `1,184 / 3,085` canonical steps at **`38.38%` / `3.76×`** template-aware reuse across `11,606` invocations):
+
+| Driver | Total | Applicable | Supported | Passed | Failed | Ignored | Disabled | Not Yet Supported | Not Applicable |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `in-process` | 2375 | 1805 | 1805 | 1805 | 0 | **0** | 0 | **0** | 570 |
+| `cli` | 2375 | 1450 | 1450 | 1450 | 0 | **0** | 0 | **0** | 925 |
+| `gui` | 2375 | 1773 | 1773 | 1773 | 0 | **0** | 0 | **0** | 602 |
+| `mcp` | 2375 | 1352 | 1352 | 1352 | 0 | **0** | 0 | **0** | 1023 |
+
+- **Phase 64 Friendly Operation Inspector, Dedicated Backplot Tabs, & Portable Tabbed Machine/Post Definitions (`p64-m1`–`p64-m5`):** Promoted `+99` new scenarios (`+71` expanded `Scenario Outline:` rows) across `4` new domain `.feature` files (`behavior/post/machine_preamble_and_portable_profile_refs.feature`, `behavior/gui/machine_and_post_editor_tabs.feature`, `behavior/gui/dedicated_backplot_tabs_and_workspace.feature`, `behavior/gui/friendly_operation_inspector_visuals.feature`), backed by `479/479` `chip-bdd --lib` unit/negative-assertion tests (`+15`), **`0 / 0 / 0 / 0`** command encapsulation (`1,373` cmd/query = `100.0%`), **`5/5` `ui_hygiene_guards`**, and live 4-backend LLVM `23.1.8` coverage maintaining **`20 / 20` crates `>= 80.0%` lines** (`Core 18: 83.26%` L / `63.91%` B; `All 20: 83.80%` L / `63.85%` B; `4/20 >= 80.0%` B; `5/5` exact deduplication proofs).
 
 #### Multi-Driver Parity Scoreboard (Phase 63 — Completed)
 Every applicable scenario across the **2,276-scenario** catalog (`194` `.feature` files, `1,237` expanded `Scenario Outline:` rows, `0` edits to all `166` pre-existing `.feature` files) runs and passes across all four drivers (**6,136 / 6,136** total executions per seed; **18,408 / 18,408** across 3 seeds via single-pass seed-0 LLVM coverage + `--driver all --jobs 2 --seed-offset 1 --seeds 2`) with **0 failed**, **0 `@ignore`**, **0 `@disabled`**, and **0 `Not Yet Supported`** (`bdd-report --driver all --fail-on-unsupported --fail-on-ignored`), backed by **`19 / 19`** static `honesty_guards` passing with **`0` allowlist entries** (`MAX_TOTAL_TRY_FNS == 2`, `zero_gui_driver_when_project_command_shortcuts` PASS, `0` unused bindings, `0` unused enum variants, `1,042` templates matching `1,101 / 2,923` canonical steps at **`37.67%` / `3.83×`** template-aware reuse across `11,182` invocations):

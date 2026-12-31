@@ -1220,7 +1220,7 @@ class TestDynamicRecommendationsAndBacklog(unittest.TestCase):
         parsed = up.parse_backlog_priorities(real_backlog)
         self.assertGreaterEqual(len(parsed), 5)
         cat_names = [c["category"] for c in parsed]
-        self.assertTrue(cat_names[0].startswith("Desktop UX Polish"))
+        self.assertEqual(cat_names[0], "Live CAD Reload & Diff Preview")
         self.assertIn("4-Axis Simultaneous Milling Speed & Reachability", cat_names)
         self.assertIn("Test Improvements", cat_names)
 

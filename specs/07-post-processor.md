@@ -191,3 +191,16 @@ When `setup_in.fixture_datum: Option<PostFixtureDatumSummary>` is populated (fro
    - Tightens `emit_polyline_2d_z_interp` pre-arc gap to `1e-7 mm` with explicit full-circle promotion guards, guards `ArcSegment2D::signed_sweep_rad` against spurious `TAU` promotion, clamps huge-radius (`> 5,000 mm` offset / `> 2,000 mm` biarc) and micro-chord/micro-sagitta arcs to `Line`, and re-fits arc centers in `heal_chain::snap_segment_end`.
 3. **Strict Standalone Backplot Arc Diagnostics (`crates/chip-gcode/src/arcs.rs`):**
    - Tightens `RADIUS_WARN_TOL_MM` from `0.05 mm` to `0.005 mm` and emits structured `ParseSeverity::Warning` (`ParseDiagnosticKind::MalformedArc`) diagnostics tagged `arc-radius-mismatch`, `arc-wraparound-risk`, and `implicit-full-circle-arc`, verified by a faithful GRBL 1.1 + Smoothieware `f32` firmware oracle (`crates/chip-post/tests/arc_firmware_oracle.rs`) and curved V-Carve torture matrix across `carvera`, `grbl`, `grblhal_atc`, and `linuxcnc` in both `G21` and `G20`.
+
+---
+
+## Phase 64 (Completed — p64-m1–p64-m2) — Zero-Ambiguity `PostProfileRef`, Machine Preamble/Postamble Overrides, & Divergence Guard
+
+1. **Strongly Typed `PostProfileRef` & `ProjectOrBundle > UserConfig` Precedence (`chip-tools/src/profile_ref.rs`, `chip-tools/src/preset_store.rs`, `chip-post`):**
+   - Separates internal preset identifiers (`PostProfileRef::PresetId(String)`) from explicit external `.post.toml` paths (`PostProfileRef::File(String)`) across Rust domain types, TOML serialization, CLI flags (`--post` vs. `--post-file`), MCP schemas (`post_profile` vs. `post_profile_file`), and GUI controls—with zero heuristic filesystem probing and strict `AmbiguousPostReference` rejection whenever both appear together.
+   - Updates `PresetStore` source precedence to **`Explicit File > ProjectOrBundle > UserConfig > BuiltIn`** so portable `.chipz` or project-bundled custom profiles override same-named user-config profiles while compiled-in built-in IDs remain strictly unshadowable and read-only (`PostError::BuiltInReadOnly`).
+   - Adds `PostProfileCommand::SavePostProfileToFile` for explicit standalone `.post.toml` saves alongside user-config persistence, keeping `chip-post` completely decoupled from `chip-machines`.
+2. **Machine Preamble/Postamble G-Code Overrides & Post-Switch Divergence Policy (`chip-machines`, `chip-project`, `chip-cli`, `chip-mcp`, `chip-gui`):**
+   - `MachineDefinition` carries optional `program_header_override: Option<Vec<String>>` and `program_footer_override: Option<Vec<String>>` (`None` inherits verbatim from the linked post-processor).
+   - `chip-project::resolve_setup_post_profile` applies active machine preamble/postamble overrides cleanly across both 3-axis and 4-axis setups unless an explicit CLI `--post` / `--post-file` (or MCP `post` / `post_profile_file`) override bypasses the machine default.
+   - Switching a machine's default post-processor while custom preamble/postamble overrides exist runs `detect_machine_post_preamble_divergence`: GUI surfaces a bounded confirmation modal (`Overwrite with New Post G-Code` / `Keep Custom G-Code` / `Cancel`), CLI requires explicit `--gcode-conflict-policy keep|overwrite`, and MCP returns a structured `confirmation_required` divergence payload unless `gcode_conflict_policy` (`"keep"` | `"overwrite"`) is supplied.

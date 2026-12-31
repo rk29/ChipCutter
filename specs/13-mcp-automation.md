@@ -1,6 +1,6 @@
 # 13 — CLI Reference Parity, Agent Skills, & MCP Automation (`chip-mcp`)
 
-> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144**, **Phase 38 — Milestones p38-m1–p38-m3**, **Phase 42 — Milestones p42-m3, p42-m5–p42-m6**, **Phase 44 — Milestone p44-m1**, **Phase 46 — Milestones p46-m1–p46-m2**, **Phase 47 — Milestones p47-m1, p47-m3–p47-m4**, **Phase 49 — Milestone p49-m4**, **Phase 50 — Milestones p50-m4, p50-m6**, **Phase 54 — Milestone p54-m4**, **Phase 60 — Milestones p60-m1–p60-m5**, and **Phase 61 — Milestone p61-m3**). Ships `56` core CAM tools (`65` total with `9` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts, verified end-to-end as `chip-bdd`'s fourth behavioral driver (`DriverKind::Mcp`).
+> **Status:** Implemented (**Phase 36 — Milestones 136–140**; extended in **Phase 37 — Milestones 142–144**, **Phase 38 — Milestones p38-m1–p38-m3**, **Phase 42 — Milestones p42-m3, p42-m5–p42-m6**, **Phase 44 — Milestone p44-m1**, **Phase 46 — Milestones p46-m1–p46-m2**, **Phase 47 — Milestones p47-m1, p47-m3–p47-m4**, **Phase 49 — Milestone p49-m4**, **Phase 50 — Milestones p50-m4, p50-m6**, **Phase 54 — Milestone p54-m4**, **Phase 60 — Milestones p60-m1–p60-m5**, **Phase 61 — Milestone p61-m3**, and **Phase 64 — Milestones p64-m1–p64-m3**). Ships `56` core CAM tools (`65` total with `9` live desktop GUI tools), `7` core + `1` GUI = `8` static resources, `2` resource templates, and `4` guided machinist prompts, verified end-to-end as `chip-bdd`'s fourth behavioral driver (`DriverKind::Mcp`).
 
 ---
 
@@ -360,3 +360,16 @@ sequenceDiagram
 - **Pure Mutation Classification (`chip_mcp::tool_mutates_project`) & Preserved Security Boundaries:**
   - Replaced `mcp_bridge/dispatch.rs`'s `tool_requires_write` check with pure `chip_mcp::tool_mutates_project(tool_name, args)` so read-only actions of mixed tools (`project_models(list)`, `project_swap_machine(dry_run=true)`, `tools_manage(list|inspect)`, `verify_gcode` without file exports) never trigger spurious dirty-propagation, viewport re-sync, or Undo snapshots.
   - Preserved standard MCP protocol `ToolAnnotations::read_only_hint`, built-in read-only machine/post/tool presets, read-only `ProjectQuery`, and every transport/sandbox security guard (loopback default, mandatory Bearer token for non-loopback binds, `Host`/`Origin` validation, DoS/session caps, workspace path-traversal/zip-slip confinement, and GUI server stopped-by-default on launch).
+
+---
+
+## 25. Phase 64 Portable Profile Schemas, Preamble Divergence Contract, & Dedicated Backplot Tab State (`56` Core / `65` GUI Tools, `p64-m1`–`p64-m3`)
+
+- **Mutually Exclusive MCP Profile Reference Schemas (`crates/chip-mcp/src/{catalog/, executor/}`):**
+  - Preserves exact **`56` Core / `65` GUI MCP tools** while extending `project_new`, `project_set_properties`, `project_swap_machine`, `setup_manage`, `build_gcode`, `validate`, `advisor_check`, `verify_gcode`, `machines_manage`, and `posts_manage` with explicit mutually exclusive preset-ID vs. external-file properties (`machine` / `machine_id` vs. `machine_file`; `post` / `post_profile` vs. `post_profile_file`; `default_post_profile` vs. `default_post_profile_file`; `default_post_profile_4axis` vs. `default_post_profile_4axis_file`; and `id` vs. `file`, plus optional `save_file` for standalone `.machine.toml` / `.post.toml` persistence).
+  - Passing both paired keys in the same tool call fails immediately with a structured invalid-argument error (zero heuristic path-vs-ID probing), and all external file references enforce workspace path-traversal confinement.
+- **Machine Preamble/Postamble Overrides & Divergence Confirmation Contract (`machines_manage`):**
+  - Supports `program_header_override`, `program_footer_override`, `clear_preamble`, `clear_postamble`, and `gcode_conflict_policy: "keep" | "overwrite"` on `machines_manage(action="edit")`.
+  - Switching a machine's linked default post-processor while customized preamble/postamble overrides exist without specifying `gcode_conflict_policy` returns a non-mutating structured `confirmation_required` divergence payload listing the conflicting preamble/postamble lines so callers can confirm `"keep"` or `"overwrite"` explicitly.
+- **4-Kind `WorkspaceTab` & Dedicated `[NC]` Backplot Tab Handling (`gui_open_gcode_backplot`, `gui_get_session_state`):**
+  - `gui_open_gcode_backplot` opens or focuses a dedicated `TabContent::GCodeBackplot` (`[NC]`) tab inside the unified 4-kind `WorkspaceTab` shell without hijacking or mutating any open `CamProject`, `MachineDefinition`, or `PostProfile` tab, and `gui_get_session_state` (`chipcutter://gui/state`) reflects active tab kind and dedicated backplot session state cleanly.
