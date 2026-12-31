@@ -4,7 +4,6 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
   I want to open built-in and portable machine definitions and post-processors directly in workspace document tabs with copy-on-write built-in auto-forking, standard save and close prompts, preamble and postamble editing with post-switch divergence confirmation, and unambiguous preset-versus-file linking
   So that I can edit, share, and manage machine and post-processor files alongside my CAM projects without modal dialog lock-in or accidental changes to built-in presets
 
-  @ignore
   Scenario Outline: Opening a built-in <profile_kind> preset opens a read-only document tab with a collapsible library sidebar
     Given an open desktop workspace
     When I open a built-in <profile_kind> preset into a workspace document tab
@@ -17,7 +16,6 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
       | machine-definition |
       | post-processor     |
 
-  @ignore
   Scenario Outline: First edit on a built-in <profile_kind> document tab forks an unsaved custom copy without altering the built-in preset
     Given an open desktop workspace
     And a built-in <profile_kind> preset is open in a workspace document tab
@@ -30,7 +28,6 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
       | machine-definition |
       | post-processor     |
 
-  @ignore
   Scenario Outline: Saving a forked <profile_kind> document tab to a portable file clears the dirty marker and records the file path
     Given an open desktop workspace
     And an unsaved forked <profile_kind> document tab is active
@@ -43,7 +40,6 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
       | machine-definition |
       | post-processor     |
 
-  @ignore
   Scenario Outline: Opening a saved portable <profile_kind> file loads it directly into a clean document tab
     Given an open desktop workspace
     And a saved portable <profile_kind> file exists on disk
@@ -56,7 +52,6 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
       | machine-definition |
       | post-processor     |
 
-  @ignore
   Scenario Outline: Closing an unsaved <profile_kind> document tab with <choice> action follows the unified dirty prompt
     Given an open desktop workspace
     And an unsaved forked <profile_kind> document tab is active
@@ -70,14 +65,12 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
       | post-processor     | cancel  |
       | post-processor     | discard |
 
-  @ignore
   Scenario: Undoing an edit inside a machine definition document tab reverts the modified parameter
     Given an open desktop workspace
     And a custom machine definition document tab has an uncommitted parameter edit
     When I invoke undo
     Then the active machine definition document tab reverts the parameter to its prior value
 
-  @ignore
   Scenario: Editing preamble and postamble inside a machine definition document tab marks the tab dirty and updates the custom badge
     Given an open desktop workspace
     And a custom machine definition document tab is active
@@ -85,7 +78,6 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
     Then the machine definition tab displays the custom-override preamble badge
     And the active machine definition document tab is marked dirty
 
-  @ignore
   Scenario: Resetting customized preamble and postamble inside a machine definition document tab restores the inherited post-processor lines
     Given an open desktop workspace
     And a custom machine definition document tab with customized preamble and postamble lines is active
@@ -93,7 +85,6 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
     Then the machine definition tab displays the inherited-from-post preamble badge
     And the preamble and postamble editor shows the default post-processor lines
 
-  @ignore
   Scenario Outline: Switching post-processor on a machine tab with customized preamble and choosing <modal_action> resolves the divergence modal
     Given an open desktop workspace
     And a custom machine definition document tab with customized preamble and postamble lines is active
@@ -106,7 +97,6 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
       | keep-custom-gcode       |
       | cancel                  |
 
-  @ignore
   Scenario Outline: Selecting <source_mode> post-processor reference source in a machine definition tab updates the source badge and clears the opposite variant
     Given an open desktop workspace
     And a custom machine definition document tab is active
@@ -119,7 +109,6 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
       | library-preset |
       | external-file  |
 
-  @ignore
   Scenario Outline: Machine and post-processor document tabs render tab badges within 1 px drift and zero exotic glyphs in <theme> theme
     Given an open desktop workspace
     And open machine definition and post-processor document tabs beside a CAM project tab

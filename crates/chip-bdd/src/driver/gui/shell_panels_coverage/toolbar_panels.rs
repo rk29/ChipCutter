@@ -32,8 +32,8 @@ use crate::{
 };
 
 use super::{
-    HEADLESS_GUI_TIMEOUT, WORKSPACE_SCREEN, check_modal_stability, click_modal_label,
-    click_pane_label, click_rendered_label, make_temp_dir, pump_checked_frame, pump_pane_checked,
+    HEADLESS_GUI_TIMEOUT, WORKSPACE_SCREEN, check_modal_stability, click_pane_label,
+    click_rendered_label, make_temp_dir, pump_checked_frame, pump_pane_checked,
 };
 
 // ── Quick Toolbar, Revision Reload Banner & Built-In Sample Loaders ─────────────────
@@ -563,52 +563,58 @@ pub(super) fn run_m8_post_profile_clone_and_tabs(
 ) -> Result<GuiShellPanelsOutcome, StepError> {
     let mut cap = GuiM8SettingsPropsPostCapture::default();
     let mut ft = 1.0_f64;
+    let screen = egui::vec2(1280.0, 1400.0);
 
-    app.open_post_profile_inspector_modal(Some("linuxcnc_4axis"));
-    let post_stab = check_modal_stability(
-        app,
+    let tab_id = app.open_post_editor_tab(Some("linuxcnc_4axis"));
+    let post_stab = crate::builders::gui_harness::assert_workspace_tab_stability_and_ascii_glyphs(
         ctx,
-        "Post Profile Inspector",
-        "chipcutter_post_profile_inspector_modal",
+        "Post Profile Editor Tab",
+        "central_panel",
+        screen,
         &mut ft,
+        10,
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
     cap.post_stability = Some(post_stab);
 
-    let _ = click_modal_label(
-        app,
+    let _ = click_rendered_label(
         ctx,
+        screen,
         &mut ft,
         "Clone to Custom .post.toml",
+        |ui| app.render_headless_workspace_frame(ui),
         &mut cap.exotic_glyph_violations,
     );
-    let _ = click_modal_label(
-        app,
+    let _ = click_rendered_label(
         ctx,
+        screen,
         &mut ft,
         "Create Clone",
+        |ui| app.render_headless_workspace_frame(ui),
         &mut cap.exotic_glyph_violations,
     );
     cap.post_profile_cloned = true;
 
-    for tab in [
+    for sub in [
         PostProfileTab::GeneralFormat,
         PostProfileTab::ArcsCyclesComp,
         PostProfileTab::TemplatesBlocks,
         PostProfileTab::Rotary,
     ] {
-        app.post_profile_inspector_modal_mut().tab = tab;
-        let (_, tab_texts, v_tab) =
-            pump_checked_frame(ctx, egui::vec2(1280.0, 1400.0), &mut ft, Vec::new(), |ui| {
-                app.render_headless_modals_frame(ui.ctx());
-            });
+        if let Some(pt) = app.active_post_tab_mut() {
+            pt.active_sub_tab = sub;
+        }
+        let (_, tab_texts, v_tab) = pump_checked_frame(ctx, screen, &mut ft, Vec::new(), |ui| {
+            app.render_headless_workspace_frame(ui);
+        });
         cap.exotic_glyph_violations.extend(v_tab);
-        if tab == PostProfileTab::Rotary {
+        if sub == PostProfileTab::Rotary {
             let _ = click_rendered_label(
                 ctx,
-                egui::vec2(1280.0, 1400.0),
+                screen,
                 &mut ft,
                 "None (Native 4th Axis)",
-                |ui| app.render_headless_modals_frame(ui.ctx()),
+                |ui| app.render_headless_workspace_frame(ui),
                 &mut cap.exotic_glyph_violations,
             );
         }
@@ -616,6 +622,12 @@ pub(super) fn run_m8_post_profile_clone_and_tabs(
             cap.post_tabs_visited += 1;
         }
     }
+    if let Some(active_id) = app.active_tab_id()
+        && app.active_post_tab().is_some()
+    {
+        app.request_close_tab(active_id);
+    }
+    app.request_close_tab(tab_id);
     app.close_all_modals();
 
     Ok(GuiShellPanelsOutcome::M8SettingsMcpPropsPostTabs(cap))

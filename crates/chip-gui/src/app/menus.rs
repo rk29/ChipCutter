@@ -64,6 +64,10 @@ impl ChipCutterApp {
                                     tab.project().sketches.len()
                                 ));
                             }
+                        } else if let Some(mt) = self.tab_manager.active_machine_tab() {
+                            ui.weak(format!("Machine Definition | {}", mt.machine.id));
+                        } else if let Some(pt) = self.tab_manager.active_post_tab() {
+                            ui.weak(format!("Post-Processor | {}", pt.profile.id));
                         } else {
                             ui.weak("Welcome");
                         }
@@ -74,6 +78,7 @@ impl ChipCutterApp {
 
     fn draw_file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let has_tab = !self.tab_manager.is_welcome_view();
+        let has_cam_tab = self.tab_manager.active_tab().is_some();
         let has_model = self
             .tab_manager
             .active_tab()
@@ -92,8 +97,24 @@ impl ChipCutterApp {
                 ui.close();
             }
             if ui
-                .button("Open Project / Bundle (.chip.toml, .chipz)... (Ctrl+O)")
-                .on_hover_text("Open an existing ChipCutter project file or self-contained .chipz archive in a new tab")
+                .button("New Machine Definition")
+                .on_hover_text("Create a new custom CNC machine definition (.machine.toml) in its own document tab")
+                .clicked()
+            {
+                self.open_new_machine_editor_tab();
+                ui.close();
+            }
+            if ui
+                .button("New Post-Processor")
+                .on_hover_text("Create a new custom post-processor profile (.post.toml) in its own document tab")
+                .clicked()
+            {
+                self.open_new_post_editor_tab();
+                ui.close();
+            }
+            if ui
+                .button("Open Project / Profile (.chip.toml, .chipz, .machine.toml, .post.toml)... (Ctrl+O)")
+                .on_hover_text("Open an existing ChipCutter project, .chipz archive, .machine.toml, or .post.toml in a new tab")
                 .clicked()
             {
                 ui.close();
@@ -161,31 +182,26 @@ impl ChipCutterApp {
             }
             ui.separator();
             if ui
-                .add_enabled(has_tab, egui::Button::new("Save Project (Ctrl+S)"))
-                .on_hover_text("Save the current project to disk (opens Save As if untitled)")
-                .on_disabled_hover_text("Open or create a project first")
+                .add_enabled(has_tab, egui::Button::new("Save (Ctrl+S)"))
+                .on_hover_text("Save the active document tab to disk (opens Save As if untitled)")
+                .on_disabled_hover_text("Open or create a document tab first")
                 .clicked()
             {
                 ui.close();
-                let _ = self.save_project_dialog();
+                let _ = self.save_active_document_dialog();
             }
             if ui
-                .add_enabled(has_tab, egui::Button::new("Save Project As..."))
-                .on_hover_text("Save the current project to a new .chip.toml file path")
-                .on_disabled_hover_text("Open or create a project first")
+                .add_enabled(has_tab, egui::Button::new("Save As... (Ctrl+Shift+S)"))
+                .on_hover_text("Save the active document tab to a new file path")
+                .on_disabled_hover_text("Open or create a document tab first")
                 .clicked()
             {
                 ui.close();
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("job.chip.toml")
-                    .save_file()
-                {
-                    self.save_project_to_disk(&path);
-                }
+                let _ = self.save_active_document_as_dialog();
             }
             if ui
                 .add_enabled(
-                    has_tab,
+                    has_cam_tab,
                     egui::Button::new("Export Portable Bundle (.chipz)..."),
                 )
                 .on_hover_text(
@@ -301,9 +317,45 @@ impl ChipCutterApp {
     }
 
     fn draw_edit_menu(&mut self, ui: &mut egui::Ui) {
-        let has_tab = !self.tab_manager.is_welcome_view();
+        let has_tab = self.tab_manager.active_tab().is_some();
         let (undo_lbl, can_undo, redo_lbl, can_redo, focused_op, can_delete, can_move_down) =
-            if let Some(tab) = self.tab_manager.active_tab() {
+            if let Some(mt) = self.tab_manager.active_machine_tab() {
+                let undo_lbl = match mt.peek_undo_label() {
+                    Some(l) => format!("Undo {l} (Ctrl+Z)"),
+                    None => "Undo (Ctrl+Z)".to_string(),
+                };
+                let redo_lbl = match mt.peek_redo_label() {
+                    Some(l) => format!("Redo {l} (Ctrl+Y)"),
+                    None => "Redo (Ctrl+Y)".to_string(),
+                };
+                (
+                    undo_lbl,
+                    mt.can_undo(),
+                    redo_lbl,
+                    mt.can_redo(),
+                    None,
+                    false,
+                    false,
+                )
+            } else if let Some(pt) = self.tab_manager.active_post_tab() {
+                let undo_lbl = match pt.peek_undo_label() {
+                    Some(l) => format!("Undo {l} (Ctrl+Z)"),
+                    None => "Undo (Ctrl+Z)".to_string(),
+                };
+                let redo_lbl = match pt.peek_redo_label() {
+                    Some(l) => format!("Redo {l} (Ctrl+Y)"),
+                    None => "Redo (Ctrl+Y)".to_string(),
+                };
+                (
+                    undo_lbl,
+                    pt.can_undo(),
+                    redo_lbl,
+                    pt.can_redo(),
+                    None,
+                    false,
+                    false,
+                )
+            } else if let Some(tab) = self.tab_manager.active_tab() {
                 let undo_lbl = match tab.doc_session.peek_undo_label() {
                     Some(l) => format!("Undo {l} (Ctrl+Z)"),
                     None => "Undo (Ctrl+Z)".to_string(),
@@ -566,14 +618,12 @@ impl ChipCutterApp {
             if ui
                 .button("Machine Manager...")
                 .on_hover_text(
-                    "Configure CNC machine travels, spindle limits, 4th-axis rotary kinematics, and default tool libraries",
+                    "Open a Machine Definition document tab to configure CNC machine travels, spindle limits, 4th-axis rotary kinematics, preamble/postamble G-code, and tool sets",
                 )
                 .clicked()
             {
                 let active_mid = self.active_machine_id_string();
-                self.modals
-                    .machine_manager
-                    .open_selecting(&self.machines, &active_mid);
+                let _ = self.open_machine_editor_tab(Some(&active_mid));
                 ui.close();
             }
             if ui
@@ -855,14 +905,10 @@ impl ChipCutterApp {
                 self.trigger_export_all_setups_from_menu();
             }
             if ui
-                .add_enabled(
-                    has_tab,
-                    egui::Button::new("Post Profile Inspector / Customizer..."),
-                )
+                .button("Post Profile Inspector / Customizer...")
                 .on_hover_text(
-                    "Inspect read-only built-in .post.toml profiles or clone & customize profiles in user config space",
+                    "Open a Post-Processor document tab to inspect read-only built-in .post.toml profiles or edit & save custom profiles",
                 )
-                .on_disabled_hover_text("Open or create a project first")
                 .clicked()
             {
                 ui.close();

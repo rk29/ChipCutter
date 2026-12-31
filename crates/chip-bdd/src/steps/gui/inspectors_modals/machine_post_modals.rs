@@ -6,12 +6,11 @@ use chip_gui::panels::machine_manager::MachineEditorTab;
 use chip_project::{TempExtractGuard, create_private_temp_extract_dir};
 
 use super::{
-    MODAL_STABILITY_FRAMES, MachinePostModalsCapture, TMP_SEQ, WIN_MACHINE_MANAGER,
-    WIN_POST_PROFILE_INSPECTOR, next_frame_time, require_app_and_ctx,
+    MODAL_STABILITY_FRAMES, MachinePostModalsCapture, TMP_SEQ, next_frame_time, require_app_and_ctx,
 };
 use crate::{
     builders::gui_harness::{
-        assert_modal_stability_and_ascii_glyphs, click_primary, find_text_rect,
+        assert_workspace_tab_stability_and_ascii_glyphs, click_primary, find_text_rect,
         pump_panel_and_assert_ascii_glyphs, pump_ui_frame, verify_modal_stability_report,
     },
     registry::StepError,
@@ -60,17 +59,19 @@ pub(super) fn given_machine_manager_open_on_builtin(world: &mut BddWorld) -> Res
 
     let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
-    app.machine_manager_modal_mut().custom_save_dir = Some(tmp_dir.clone());
-    app.open_machine_manager_modal(Some(&builtin_id));
+    let _ = app.open_machine_editor_tab(Some(&builtin_id));
+    if let Some(mt) = app.active_machine_tab_mut() {
+        mt.custom_save_dir = Some(tmp_dir.clone());
+    }
 
-    let stability = assert_modal_stability_and_ascii_glyphs(
+    let stability = assert_workspace_tab_stability_and_ascii_glyphs(
         &ctx,
         "machine-manager",
-        WIN_MACHINE_MANAGER,
+        "central_panel",
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
 
     for tab in [
@@ -78,14 +79,16 @@ pub(super) fn given_machine_manager_open_on_builtin(world: &mut BddWorld) -> Res
         MachineEditorTab::Rotary,
         MachineEditorTab::Tools,
     ] {
-        app.machine_manager_modal_mut().tab = tab;
+        if let Some(mt) = app.active_machine_tab_mut() {
+            mt.active_sub_tab = tab;
+        }
         let _ = pump_panel_and_assert_ascii_glyphs(
             &ctx,
             &format!("machine_manager_tab_{tab:?}"),
             egui::vec2(1280.0, 900.0),
             &mut ft,
             2,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
+            |ui| app.render_headless_workspace_frame(ui),
         )?;
     }
 
@@ -154,14 +157,17 @@ pub(super) fn when_clone_custom_machine_in_dialog(world: &mut BddWorld) -> Resul
     let _cloned = app
         .clone_machine_headless(&builtin_id, &custom_id, "Custom Shop Mill", &tmp_dir)
         .map_err(|e| StepError::Execution(format!("clone machine: {e}")))?;
-    app.open_machine_manager_modal(Some(&custom_id));
+    let _ = app.open_machine_editor_tab(Some(&custom_id));
+    if let Some(mt) = app.active_machine_tab_mut() {
+        mt.custom_save_dir = Some(tmp_dir);
+    }
     let _ = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "machine_manager_custom_clone",
         egui::vec2(1280.0, 900.0),
         &mut ft,
         2,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
 
     world.gui_state.inspectors_modals.frame_time = ft;
@@ -209,14 +215,18 @@ pub(super) fn when_edit_custom_machine_in_dialog(world: &mut BddWorld) -> Result
     cloned.spindle.max_rpm = 24_000.0;
     app.save_machine_headless(&cloned, &tmp_dir)
         .map_err(|e| StepError::Execution(format!("save machine: {e}")))?;
-    app.open_machine_manager_modal(Some(&custom_id));
+    let _ = app.open_machine_editor_tab(Some(&custom_id));
+    if let Some(mt) = app.active_machine_tab_mut() {
+        mt.machine = cloned;
+        mt.custom_save_dir = Some(tmp_dir);
+    }
     let _ = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "machine_manager_custom_edit",
         egui::vec2(1280.0, 900.0),
         &mut ft,
         2,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
     world.gui_state.inspectors_modals.frame_time = ft;
     Ok(())
@@ -228,11 +238,11 @@ pub(super) fn when_delete_custom_machine_in_dialog(world: &mut BddWorld) -> Resu
     let app = require_state!(world.gui_state.app.as_mut(), "app");
     ft += 0.05;
     let shapes = pump_ui_frame(&ctx, egui::vec2(1280.0, 900.0), ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     let del_rect = require_step!(
         find_text_rect(&shapes, "Delete Custom"),
-        "Machine Manager did not render 'Delete Custom'"
+        "Machine editor tab did not render 'Delete Custom'"
     );
     ft += 0.05;
     let _ = pump_ui_frame(
@@ -240,7 +250,7 @@ pub(super) fn when_delete_custom_machine_in_dialog(world: &mut BddWorld) -> Resu
         egui::vec2(1280.0, 900.0),
         ft,
         click_primary(del_rect.center()),
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     );
     app.close_all_modals();
     world.gui_state.inspectors_modals.frame_time = ft;
@@ -268,17 +278,19 @@ pub(super) fn given_post_profile_dialog_open_on_builtin(
 
     let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
-    app.post_profile_inspector_modal_mut().custom_save_dir = Some(tmp_dir.clone());
-    app.open_post_profile_inspector_modal(Some(&builtin_id));
+    let _ = app.open_post_editor_tab(Some(&builtin_id));
+    if let Some(pt) = app.active_post_tab_mut() {
+        pt.custom_save_dir = Some(tmp_dir.clone());
+    }
 
-    let stability = assert_modal_stability_and_ascii_glyphs(
+    let stability = assert_workspace_tab_stability_and_ascii_glyphs(
         &ctx,
         "post-profile-inspector",
-        WIN_POST_PROFILE_INSPECTOR,
+        "central_panel",
         egui::vec2(1280.0, 900.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
 
     world.gui_state.inspectors_modals.frame_time = ft;
@@ -347,13 +359,17 @@ pub(super) fn when_clone_custom_post_profile_in_dialog(
     let cloned = app
         .clone_post_profile_headless(&builtin_id, &custom_id, "Custom GRBL Shop", &tmp_dir)
         .map_err(|e| StepError::Execution(format!("clone post profile: {e}")))?;
+    let _ = app.open_post_editor_tab(Some(&cloned.id));
+    if let Some(pt) = app.active_post_tab_mut() {
+        pt.custom_save_dir = Some(tmp_dir);
+    }
     let _ = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "post_profile_inspector_custom_clone",
         egui::vec2(1280.0, 900.0),
         &mut ft,
         2,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
     world.gui_state.inspectors_modals.frame_time = ft;
     if let Some(cap) = world
@@ -398,23 +414,26 @@ pub(super) fn when_edit_custom_post_profile_in_dialog(
     };
     let app = require_state!(world.gui_state.app.as_mut(), "app");
     let mut cloned = require_state!(
-        app.gcode_panel()
-            .available_profiles()
-            .iter()
-            .find(|p| p.id == custom_id)
-            .cloned(),
+        app.post_profiles_snapshot()
+            .into_iter()
+            .find(|p| p.id == custom_id),
         "custom post profile '{custom_id}'"
     );
     cloned.coord_decimals = 4;
     app.save_post_profile_headless(&cloned, &tmp_dir)
         .map_err(|e| StepError::Execution(format!("save post profile: {e}")))?;
+    let _ = app.open_post_editor_tab(Some(&custom_id));
+    if let Some(pt) = app.active_post_tab_mut() {
+        pt.profile = cloned;
+        pt.custom_save_dir = Some(tmp_dir);
+    }
     let _ = pump_panel_and_assert_ascii_glyphs(
         &ctx,
         "post_profile_inspector_custom_edit",
         egui::vec2(1280.0, 900.0),
         &mut ft,
         2,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
     world.gui_state.inspectors_modals.frame_time = ft;
     Ok(())
@@ -428,11 +447,11 @@ pub(super) fn when_delete_custom_post_profile_in_dialog(
     let app = require_state!(world.gui_state.app.as_mut(), "app");
     ft += 0.05;
     let shapes = pump_ui_frame(&ctx, egui::vec2(1280.0, 900.0), ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     let del_rect = require_step!(
         find_text_rect(&shapes, "Delete Custom"),
-        "Post Profile dialog did not render 'Delete Custom'"
+        "Post Profile editor tab did not render 'Delete Custom'"
     );
     ft += 0.05;
     let _ = pump_ui_frame(
@@ -440,7 +459,7 @@ pub(super) fn when_delete_custom_post_profile_in_dialog(
         egui::vec2(1280.0, 900.0),
         ft,
         click_primary(del_rect.center()),
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     );
     app.close_all_modals();
     world.gui_state.inspectors_modals.frame_time = ft;
@@ -604,18 +623,14 @@ pub(super) fn then_verify_profile_modal_action(
         (K::PostProcessor, A::CloneCustom) => {
             let cid = require_state!(cap.custom_post_id.as_deref(), "custom_post_id");
             ensure_step!(
-                app.gcode_panel()
-                    .available_profiles()
-                    .iter()
-                    .any(|p| p.id == cid),
+                app.post_profiles_snapshot().iter().any(|p| p.id == cid),
                 "cloned custom post profile '{cid}' not found in available profiles"
             );
         }
         (K::PostProcessor, A::EditCustom) => {
             let cid = require_state!(cap.custom_post_id.as_deref(), "custom_post_id");
             ensure_step!(
-                app.gcode_panel()
-                    .available_profiles()
+                app.post_profiles_snapshot()
                     .iter()
                     .any(|p| p.id == cid && p.coord_decimals == 4),
                 "custom post profile '{cid}' did not persist coord_decimals=4"
@@ -624,18 +639,13 @@ pub(super) fn then_verify_profile_modal_action(
         (K::PostProcessor, A::DeleteCustom) => {
             let cid = require_state!(cap.custom_post_id.as_deref(), "custom_post_id");
             let bid = cap.builtin_post_id.as_str();
+            let snaps = app.post_profiles_snapshot();
             ensure_step!(
-                !app.gcode_panel()
-                    .available_profiles()
-                    .iter()
-                    .any(|p| p.id == cid),
+                !snaps.iter().any(|p| p.id == cid),
                 "deleted custom post profile '{cid}' is still present in available profiles"
             );
             ensure_step!(
-                app.gcode_panel()
-                    .available_profiles()
-                    .iter()
-                    .any(|p| p.id == bid),
+                snaps.iter().any(|p| p.id == bid),
                 "built-in post profile '{bid}' missing from available profiles"
             );
         }

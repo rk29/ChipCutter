@@ -189,6 +189,26 @@ impl ChipCutterApp {
                     active_job,
                     active_job_label,
                 )
+            } else if let Some(mt) = self.tab_manager.active_machine_tab() {
+                (
+                    mt.is_dirty(),
+                    format!("Machine: {}", mt.machine.name),
+                    "[M]".to_string(),
+                    "mm",
+                    mt.machine.id.clone(),
+                    None,
+                    None,
+                )
+            } else if let Some(pt) = self.tab_manager.active_post_tab() {
+                (
+                    pt.is_dirty(),
+                    format!("Post: {}", pt.profile.name),
+                    "[P]".to_string(),
+                    pt.profile.units.unit_suffix(),
+                    pt.profile.id.clone(),
+                    None,
+                    None,
+                )
             } else {
                 let units_label = match self.session.prefs.default_units {
                     DisplayUnit::Millimeter => "mm",

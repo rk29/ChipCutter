@@ -771,6 +771,7 @@ mod gui_shell_panels_coverage;
 mod gui_toolbar_and_panels;
 mod gui_workflows;
 mod lifecycle_commands;
+mod machine_post_editor_tabs;
 mod mcp_authoring_and_resources;
 mod mcp_surface;
 mod measurement_queries;

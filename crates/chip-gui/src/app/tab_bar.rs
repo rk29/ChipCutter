@@ -1,17 +1,19 @@
-//! Fixed-height top project tab bar rendered directly below `chip_toolbar` whenever at least one
-//! [`crate::app::tabs::ProjectTab`] is open.
+//! Fixed-height top workspace tab bar rendered directly below `chip_toolbar` whenever at least one
+//! [`crate::app::tabs::WorkspaceTab`] is open.
 //!
 //! Guardrails:
-//! - Exact fixed height [`PROJECT_TAB_BAR_HEIGHT`] (`28.0 px`) across 1..N tabs and both Dark and
+//! - Exact fixed height [`PROJECT_TAB_BAR_HEIGHT`] (`28.0 px`) across 1..N tabs of all 4 document
+//!   kinds (`CamProject`, `GCodeBackplot`, `MachineDefinition`, `PostProfile`) and both Dark and
 //!   Light themes (`<= 1.0 px` drift over 10+ frames).
 //! - Hidden automatically when `tabs.is_empty()` so the embedded Welcome View occupies
 //!   `egui::CentralPanel` without an empty tab strip.
-//! - Strictly zero exotic Unicode glyphs: uses plain ASCII (`*`, `x`, `+`) and vector painting.
+//! - Strictly zero exotic Unicode glyphs: uses plain ASCII (`[M]`, `[P]`, `[NC]`, `*`, `x`, `+`)
+//!   and vector painting.
 
 use egui::{CornerRadius, FontId, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
 use crate::{
-    app::{ChipCutterApp, tabs::TabId},
+    app::{ChipCutterApp, machine_post_tabs::TabKind, tabs::TabId},
     theme::ThemeTokens,
     widgets::truncate_ellipsis,
 };
@@ -35,7 +37,7 @@ enum TabBarAction {
 }
 
 impl ChipCutterApp {
-    /// Renders the top project tab bar directly below `chip_toolbar` whenever at least one tab is
+    /// Renders the top workspace tab bar directly below `chip_toolbar` whenever at least one tab is
     /// open. Returns without allocating a panel when `tabs.is_empty()` (Welcome View active).
     pub(crate) fn draw_project_tab_bar(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context) {
         if self.tab_manager.is_welcome_view() {
@@ -46,7 +48,7 @@ impl ChipCutterApp {
         let tab_count = self.tab_manager.tabs.len();
         let active_idx = self.tab_manager.active_tab_idx;
 
-        let tab_items: Vec<(TabId, String, String, bool, bool)> = self
+        let tab_items: Vec<(TabId, TabKind, String, String, bool, bool)> = self
             .tab_manager
             .tabs
             .iter()
@@ -54,6 +56,7 @@ impl ChipCutterApp {
             .map(|(idx, tab)| {
                 (
                     tab.id,
+                    tab.kind(),
                     truncate_ellipsis(&tab.display_title(), MAX_TAB_TITLE_CHARS),
                     tab.tooltip_text(),
                     tab.is_dirty(),
@@ -88,9 +91,9 @@ impl ChipCutterApp {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
-                                for (id, title, tooltip, dirty, is_active) in &tab_items {
+                                for (id, kind, title, tooltip, dirty, is_active) in &tab_items {
                                     if let Some(act) = draw_tab_pill(
-                                        ui, &tok, *id, title, tooltip, *dirty, *is_active,
+                                        ui, &tok, *id, *kind, title, tooltip, *dirty, *is_active,
                                         tab_count,
                                     ) {
                                         action = Some(act);
@@ -147,6 +150,7 @@ fn draw_tab_pill(
     ui: &mut egui::Ui,
     tok: &ThemeTokens,
     id: TabId,
+    kind: TabKind,
     title: &str,
     tooltip: &str,
     dirty: bool,
@@ -173,11 +177,26 @@ fn draw_tab_pill(
         ui.painter()
             .layout_no_wrap("x".to_string(), FontId::proportional(10.5), tok.text_muted);
 
-    let pad_l = 8.0_f32;
+    let badge_galley = kind.badge_label().map(|badge| {
+        let badge_fg = match kind {
+            TabKind::MachineDefinition => tok.info_fg,
+            TabKind::PostProfile => tok.clean_fg,
+            TabKind::GCodeBackplot => tok.warn_fg,
+            TabKind::CamProject => tok.text_secondary,
+        };
+        (
+            ui.painter()
+                .layout_no_wrap(badge.to_string(), FontId::monospace(10.0), badge_fg),
+            badge_fg,
+        )
+    });
+
+    let pad_l = 7.0_f32;
     let pad_r = 5.0_f32;
     let gap = 6.0_f32;
     let close_box = 15.0_f32;
-    let total_w = (pad_l + galley.size().x + gap + close_box + pad_r).clamp(76.0, 230.0);
+    let badge_w = badge_galley.as_ref().map_or(0.0, |(g, _)| g.size().x + 5.0);
+    let total_w = (pad_l + badge_w + galley.size().x + gap + close_box + pad_r).clamp(80.0, 260.0);
 
     let (pill_rect, pill_resp) =
         ui.allocate_exact_size(Vec2::new(total_w, TAB_PILL_HEIGHT), Sense::click());
@@ -221,10 +240,15 @@ fn draw_tab_pill(
         painter.rect_filled(accent_bar, CornerRadius::same(1), tok.accent);
     }
 
-    let text_pos = Pos2::new(
-        pill_rect.left() + pad_l,
-        pill_rect.center().y - galley.size().y * 0.5,
-    );
+    let mut cursor_x = pill_rect.left() + pad_l;
+    if let Some((bg_galley, badge_fg)) = badge_galley {
+        let badge_pos = Pos2::new(cursor_x, pill_rect.center().y - bg_galley.size().y * 0.5);
+        let bw = bg_galley.size().x;
+        painter.galley(badge_pos, bg_galley, badge_fg);
+        cursor_x += bw + 5.0;
+    }
+
+    let text_pos = Pos2::new(cursor_x, pill_rect.center().y - galley.size().y * 0.5);
     painter.galley(text_pos, galley, text_color);
 
     if close_resp.hovered() {

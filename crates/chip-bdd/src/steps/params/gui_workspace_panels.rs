@@ -40,6 +40,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<ToolLibraryModalAction>();
     reg.register_param::<ProfileModalKind>();
     reg.register_param::<ProfileModalAction>();
+    reg.register_param::<ProfileDocTabKind>();
+    reg.register_param::<DirtyTabCloseChoice>();
+    reg.register_param::<PostDivergenceModalAction>();
+    reg.register_param::<PostRefSourceModeParam>();
 }
 
 define_step_param! {
@@ -358,5 +362,30 @@ define_step_param! {
         CloneCustom => "clone-custom",
         EditCustom => "edit-custom",
         DeleteCustom => "delete-custom",
+    }
+
+    /// First-class profile document tab kind (`machine-definition` vs `post-processor`).
+    pub enum ProfileDocTabKind {
+        MachineDefinition => "machine-definition",
+        PostProcessor => "post-processor",
+    }
+
+    /// Unsaved dirty document tab close prompt choice (`cancel` vs `discard`).
+    pub enum DirtyTabCloseChoice {
+        Cancel => "cancel",
+        Discard => "discard",
+    }
+
+    /// Post-switch preamble/postamble divergence modal resolution choice.
+    pub enum PostDivergenceModalAction {
+        OverwriteWithNewPost => "overwrite-with-new-post",
+        KeepCustomGcode => "keep-custom-gcode",
+        Cancel => "cancel",
+    }
+
+    /// Explicit post-processor reference source mode in Machine Definition tabs.
+    pub enum PostRefSourceModeParam {
+        LibraryPreset => "library-preset",
+        ExternalFile => "external-file",
     }
 }

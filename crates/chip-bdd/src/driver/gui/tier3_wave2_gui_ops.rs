@@ -601,29 +601,29 @@ fn run_desktop_panel(panel: GuiDesktopPanelInteraction) -> Result<GuiInteractive
             ))
         }
         GuiDesktopPanelInteraction::MachineManagerCloneEdit => {
-            app.open_machine_manager_modal(Some("carvera-air"));
+            let _ = app.open_machine_editor_tab(Some("carvera-air"));
             let (_, _, v1) =
                 pump_checked_frame(&ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-                    app.render_headless_modals_frame(ui.ctx());
+                    app.render_headless_workspace_frame(ui);
                 });
             violations.extend(v1);
             let _ = click_rendered_label(
                 &ctx,
                 WORKSPACE_SCREEN,
                 &mut ft,
-                "Clone",
-                |ui| app.render_headless_modals_frame(ui.ctx()),
+                "Clone to Customize...",
+                |ui| app.render_headless_workspace_frame(ui),
                 &mut violations,
             );
             let (_, _, v2) =
                 pump_checked_frame(&ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-                    app.render_headless_modals_frame(ui.ctx());
+                    app.render_headless_workspace_frame(ui);
                 });
             violations.extend(v2);
             Ok(obs(
                 &violations,
                 true,
-                "Machine Manager modal rendered & cloned".into(),
+                "Machine Definition editor tab rendered & cloned".into(),
             ))
         }
         GuiDesktopPanelInteraction::SettingsMcpSection => {

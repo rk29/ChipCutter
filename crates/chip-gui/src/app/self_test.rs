@@ -24,10 +24,10 @@ impl ChipCutterApp {
         let has_geo = self.has_geometry();
         let ready = has_geo
             || self.tab_manager.is_welcome_view()
+            || self.tab_manager.active_machine_tab().is_some()
+            || self.tab_manager.active_post_tab().is_some()
             || self.modals.sample_gallery.open
             || self.modals.tool_library.open
-            || self.modals.machine_manager.open
-            || self.modals.post_profile_inspector.open
             || self.modals.command_palette.open
             || self.modals.shortcut_cheatsheet.open;
         let Some(st) = &mut self.self_test else {
@@ -163,7 +163,6 @@ impl ChipCutterApp {
             self.invalidate_viewport_for_tab_change();
             self.modals.sample_gallery.open = false;
             self.modals.tool_library.open = false;
-            self.modals.machine_manager.open = false;
             self.modals.flip_jig_wizard.open = false;
             self.modals.soft_jaw_wizard.open = false;
             self.modals.shortcut_cheatsheet.open = false;
@@ -435,11 +434,7 @@ impl ChipCutterApp {
             }
             if modal == CaptureModal::Machines {
                 let mid = self.active_machine_id_string();
-                self.modals
-                    .machine_manager
-                    .open_selecting(&self.machines, &mid);
-            } else {
-                self.modals.machine_manager.open = false;
+                let _ = self.open_machine_editor_tab(Some(&mid));
             }
             let active_setup_idx = self
                 .tab_manager

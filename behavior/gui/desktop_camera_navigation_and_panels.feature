@@ -130,7 +130,7 @@ Feature: Desktop 3D Camera Navigation, Interactive Placement, Sketch Drawing, Pr
     Given an open desktop workspace
     And the workspace contains an imported 3D model and a setup
     When I browse every Post-Processor profile tab
-    Then every Post-Processor profile tab renders content with modal layout drift within 1 px and zero exotic glyphs
+    Then every Post-Processor profile tab renders content with editor tab layout drift within 1 px and zero exotic glyphs
 
   Scenario: Opening the About dialog displays application version, build, and license details with stable layout
     Given an open desktop workspace

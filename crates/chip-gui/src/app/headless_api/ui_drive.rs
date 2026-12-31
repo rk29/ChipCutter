@@ -18,7 +18,12 @@ use chip_tools::ToolLibrary;
 
 use crate::{
     app::{
-        ChipCutterApp, WorkspaceMode, pane_behavior::PaneBehavior,
+        ChipCutterApp, WorkspaceMode,
+        machine_post_tabs::{
+            MachineEditorTab as MachineEditorDocTab, PendingPostSwitchDivergence, PostEditorTab,
+            TabKind,
+        },
+        pane_behavior::PaneBehavior,
         viewport_controller::SketchAuthorInteractionInput,
     },
     camera::MousePreset,
@@ -29,8 +34,6 @@ use crate::{
     panels::{
         InspectorFocus, OperationTab, SetupTab, SketchAuthorTool, ViewportPickMode,
         command_palette::CommandPaletteState, gcode_preview::GCodePreviewPanelState,
-        machine_manager::MachineManagerModalState,
-        post_profile_inspector::PostProfileInspectorModalState,
         project_properties::ProjectPropertiesModalState, settings::SettingsSection,
         setup_inspector::SetupNestingFormState, tool_library::ToolLibraryModalState,
         vector_import_modal::VectorImportModalState, welcome_gallery::WelcomeGalleryAction,
@@ -446,7 +449,7 @@ impl ChipCutterApp {
         {
             if let Some(gpu_ctx) = chip_sim::GpuSimContext::shared_headless() {
                 self.shared_gpu_ctx = Some(Arc::clone(&gpu_ctx));
-                for tab in &mut self.tab_manager.tabs {
+                for tab in self.tab_manager.iter_project_tabs_mut() {
                     tab.sim_panel.set_gpu_context(Some(Arc::clone(&gpu_ctx)));
                 }
                 return true;
@@ -481,7 +484,7 @@ impl ChipCutterApp {
         }
     }
 
-    // ── Modal Openers & Mutators ─────────────────────────────────────────────────────────────────
+    // ── Document Tab & Modal Openers & Mutators ──────────────────────────────────────────────────
 
     pub fn open_tool_library_modal(&mut self) {
         self.modals.tool_library.open = true;
@@ -491,28 +494,54 @@ impl ChipCutterApp {
         &mut self.modals.tool_library
     }
 
-    pub fn open_machine_manager_modal(&mut self, select_id: Option<&str>) {
-        let target = select_id.map(str::to_string).unwrap_or_else(|| {
-            self.tab_manager.active_tab().map_or_else(
-                || self.session.prefs.default_machine_id.clone(),
-                |t| t.project().effective_machine_id().to_string(),
-            )
-        });
-        self.modals
-            .machine_manager
-            .open_selecting(&self.machines, &target);
+    /// Returns the active workspace tab's [`TabKind`], or `None` in the zero-tab Welcome View.
+    #[must_use]
+    pub fn active_tab_kind(&self) -> Option<TabKind> {
+        self.tab_manager.active_tab_kind()
     }
 
-    pub fn machine_manager_modal_mut(&mut self) -> &mut MachineManagerModalState {
-        &mut self.modals.machine_manager
+    /// Read-only access to the active Machine Definition document tab, if one is active.
+    #[must_use]
+    pub fn active_machine_tab(&self) -> Option<&MachineEditorDocTab> {
+        self.tab_manager.active_machine_tab()
     }
 
-    pub fn open_post_profile_inspector_modal(&mut self, select_id: Option<&str>) {
-        self.open_post_profile_inspector(select_id);
+    /// Mutable access to the active Machine Definition document tab, if one is active.
+    pub fn active_machine_tab_mut(&mut self) -> Option<&mut MachineEditorDocTab> {
+        self.tab_manager.active_machine_tab_mut()
     }
 
-    pub fn post_profile_inspector_modal_mut(&mut self) -> &mut PostProfileInspectorModalState {
-        &mut self.modals.post_profile_inspector
+    /// Read-only access to the active Post-Processor document tab, if one is active.
+    #[must_use]
+    pub fn active_post_tab(&self) -> Option<&PostEditorTab> {
+        self.tab_manager.active_post_tab()
+    }
+
+    /// Mutable access to the active Post-Processor document tab, if one is active.
+    pub fn active_post_tab_mut(&mut self) -> Option<&mut PostEditorTab> {
+        self.tab_manager.active_post_tab_mut()
+    }
+
+    /// Read-only access to the active Post-Switch Divergence modal payload, if open.
+    #[must_use]
+    pub fn pending_post_switch_divergence(&self) -> Option<&PendingPostSwitchDivergence> {
+        self.modals.pending_post_switch.as_ref()
+    }
+
+    /// Read-only access to the loaded post-processor library session profiles.
+    #[must_use]
+    pub fn post_profiles_snapshot(&self) -> Vec<chip_post::PostProfile> {
+        self.available_post_profiles_snapshot()
+    }
+
+    /// Invokes undo on the active workspace tab (CAM project, Machine Definition, or Post Profile).
+    pub fn invoke_undo_headless(&mut self) {
+        self.perform_undo();
+    }
+
+    /// Invokes redo on the active workspace tab (CAM project, Machine Definition, or Post Profile).
+    pub fn invoke_redo_headless(&mut self) {
+        self.perform_redo();
     }
 
     pub fn open_settings_modal(&mut self, section: SettingsSection) {
@@ -603,8 +632,7 @@ impl ChipCutterApp {
 
     pub fn close_all_modals(&mut self) {
         self.modals.tool_library.open = false;
-        self.modals.machine_manager.open = false;
-        self.modals.post_profile_inspector.open = false;
+        self.modals.pending_post_switch = None;
         self.modals.machine_tool_swap.open = false;
         self.modals.project_properties.open = false;
         self.modals.settings.open = false;
@@ -745,7 +773,7 @@ impl ChipCutterApp {
 
     /// Switches the active 3D viewport mouse navigation preset and mirrors it into session prefs.
     pub fn set_mouse_preset_headless(&mut self, preset: MousePreset) {
-        for tab in &mut self.tab_manager.tabs {
+        for tab in self.tab_manager.iter_project_tabs_mut() {
             tab.camera.mouse_preset = preset;
         }
         self.session.prefs.mouse_preset = preset;

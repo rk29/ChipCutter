@@ -8,6 +8,7 @@ use chip_tools::ToolLibraryCommand;
 use crate::{
     app::{
         ChipCutterApp,
+        machine_post_tabs::PendingPostSwitchDivergence,
         tabs::{PendingCloseKind, TabId},
     },
     panels::{
@@ -17,10 +18,8 @@ use crate::{
             CommandPaletteState, ShortcutCheatsheetState, show_command_palette,
             show_shortcut_cheatsheet_modal,
         },
-        machine_manager::MachineManagerModalState,
         machine_tool_swap::MachineToolSwapModalState,
         mesh_import_modal::MeshImportModalState,
-        post_profile_inspector::PostProfileInspectorModalState,
         project_properties::{
             ProjectPropertiesCtx, ProjectPropertiesModalState, show_project_properties_modal,
         },
@@ -50,8 +49,7 @@ pub struct MachineLibraryDriftPrompt {
 /// Grouped modal and overlay dialog states owned by [`ChipCutterApp`].
 pub struct ModalStates {
     pub(crate) tool_library: ToolLibraryModalState,
-    pub(crate) machine_manager: MachineManagerModalState,
-    pub(crate) post_profile_inspector: PostProfileInspectorModalState,
+    pub(crate) pending_post_switch: Option<PendingPostSwitchDivergence>,
     pub(crate) machine_tool_swap: MachineToolSwapModalState,
     pub(crate) machine_library_drift_prompt: Option<MachineLibraryDriftPrompt>,
     pub(crate) project_properties: ProjectPropertiesModalState,
@@ -78,8 +76,7 @@ impl ModalStates {
     pub fn new() -> Self {
         Self {
             tool_library: ToolLibraryModalState::new(),
-            machine_manager: MachineManagerModalState::new(),
-            post_profile_inspector: PostProfileInspectorModalState::new(),
+            pending_post_switch: None,
             machine_tool_swap: MachineToolSwapModalState::default(),
             machine_library_drift_prompt: None,
             project_properties: ProjectPropertiesModalState::default(),
@@ -214,11 +211,27 @@ impl ChipCutterApp {
         if let Some(new_mid) = pp_actions.switch_machine_id {
             self.request_machine_switch(new_mid, false);
         }
+        if let Some(new_file) = pp_actions.link_machine_file
+            && let Some(tab) = self.tab_manager.active_tab_mut()
+        {
+            if let Err(err) = tab.execute_command_with_context(
+                ProjectCommand::update_project_properties()
+                    .with_machine_file(new_file.clone())
+                    .with_undo_label("Link External Machine File")
+                    .build(),
+                Some(&self.global_tools),
+            ) {
+                tab.logs
+                    .push(format!("[MACHINES] Failed to link '{new_file}': {err}"));
+            } else {
+                tab.logs.push(format!(
+                    "[MACHINES] Linked external machine file '{new_file}'."
+                ));
+            }
+        }
         if pp_actions.open_machine_manager {
             let cur_id = self.active_machine_id_string();
-            self.modals
-                .machine_manager
-                .open_selecting(&self.machines, &cur_id);
+            let _ = self.open_machine_editor_tab(Some(&cur_id));
         }
     }
 
@@ -497,96 +510,10 @@ impl ChipCutterApp {
         }
         if tl_actions.open_machine_manager {
             let cur_id = self.active_machine_id_string();
-            self.modals
-                .machine_manager
-                .open_selecting(&self.machines, &cur_id);
+            let _ = self.open_machine_editor_tab(Some(&cur_id));
         }
 
-        let active_mid_now = self.active_machine_id_string();
-        let default_pref_mid = self.session.prefs.default_machine_id.clone();
-        let mm_actions = if let Some(tab) = self.tab_manager.active_tab_mut() {
-            self.modals.machine_manager.show(
-                ctx,
-                &mut self.machines,
-                &active_mid_now,
-                &default_pref_mid,
-                &mut tab.logs,
-            )
-        } else {
-            self.modals.machine_manager.show(
-                ctx,
-                &mut self.machines,
-                &active_mid_now,
-                &default_pref_mid,
-                &mut self.global_logs,
-            )
-        };
-        if let Some((mid, sync_setups)) = mm_actions.select_project_machine {
-            self.request_machine_switch(mid, sync_setups);
-        }
-        if let Some(def_mid) = mm_actions.set_default_machine_id {
-            self.session.prefs.default_machine_id = def_mid;
-        }
-        if let Some(tl_mid) = mm_actions.open_tool_library_for_machine {
-            let target_def = self
-                .machines
-                .iter()
-                .find(|m| m.id.eq_ignore_ascii_case(&tl_mid))
-                .cloned();
-            if let Some(tab) = self.tab_manager.active_tab_mut() {
-                let mut builder = ProjectCommand::update_project_properties()
-                    .with_machine_id(tl_mid)
-                    .with_undo_label("Change Target Machine");
-                if let Some(def) = target_def {
-                    builder = builder.with_machine_definition(def);
-                }
-                let _ = tab.execute_command_with_context(builder.build(), Some(&self.global_tools));
-            } else {
-                self.session.prefs.default_machine_id = tl_mid;
-            }
-            self.sync_active_machine_tools();
-            self.modals.tool_library.open = true;
-        }
-        if mm_actions.machines_modified {
-            self.sync_active_machine_tools();
-        }
-
-        if self.modals.post_profile_inspector.open
-            && let Some(tab) = self.tab_manager.active_tab_mut()
-        {
-            let proj_dir = tab.active_project_dir().map(std::path::Path::to_path_buf);
-            tab.gcode_panel.ensure_profiles_loaded(proj_dir.as_deref());
-            let active_post_id = tab
-                .project()
-                .setups
-                .get(tab.selection.active_setup_idx)
-                .map_or_else(|| "grbl".to_string(), |s| s.post_profile.clone());
-            let post_actions = self.modals.post_profile_inspector.show(
-                ctx,
-                tab.gcode_panel.available_profiles_mut(),
-                &active_post_id,
-                &mut tab.logs,
-            );
-            if let Some(new_pid) = post_actions.select_setup_post_id
-                && tab.selection.active_setup_idx < tab.project().setups.len()
-            {
-                let s_idx = tab.selection.active_setup_idx;
-                if tab
-                    .execute_command(ProjectCommand::SetSetupPostProfile {
-                        setup_idx: s_idx,
-                        post_profile: new_pid,
-                        post_profile_file: None,
-                    })
-                    .is_ok()
-                {
-                    tab.gcode_panel.invalidate_preview();
-                }
-            }
-            if post_actions.profiles_modified {
-                tab.gcode_panel.refresh_profiles(proj_dir.as_deref());
-                tab.gcode_panel.invalidate_preview();
-            }
-        }
+        self.show_post_switch_divergence_modal(ctx);
 
         self.show_machine_library_drift_modal(ctx);
 
@@ -771,9 +698,7 @@ impl ChipCutterApp {
         }
         if settings_actions.open_machine_manager {
             let cur_id = self.active_machine_id_string();
-            self.modals
-                .machine_manager
-                .open_selecting(&self.machines, &cur_id);
+            let _ = self.open_machine_editor_tab(Some(&cur_id));
         }
         if let Some(mcp_action) = settings_actions.mcp_action {
             match mcp_action {
@@ -964,7 +889,7 @@ impl ChipCutterApp {
             self.modals.show_unsaved_close = false;
             return;
         };
-        let Some(target_tab) = self.tab_manager.tab_by_id(pending.current_tab_id) else {
+        let Some(target_tab) = self.tab_manager.workspace_tab_by_id(pending.current_tab_id) else {
             self.tab_manager.pending_close = None;
             self.modals.show_unsaved_close = false;
             return;
@@ -977,8 +902,9 @@ impl ChipCutterApp {
         let mut discard_all_and_close = false;
         let mut cancel_clicked = false;
 
-        let project_name = target_tab.display_title();
-        let target_path = target_tab.session.project_file_path.clone();
+        let doc_title = target_tab.display_title();
+        let doc_noun = target_tab.kind().document_noun();
+        let target_path = target_tab.file_path().map(std::path::Path::to_path_buf);
         let dirty_count = pending.dirty_count(&self.tab_manager);
         let is_quit = pending.kind == PendingCloseKind::QuitApp;
 
@@ -991,7 +917,7 @@ impl ChipCutterApp {
                 |ui| {
                     ui.label(
                         egui::RichText::new(format!(
-                            "Save changes to '{project_name}' before closing?",
+                            "Save changes to '{doc_title}' before closing?",
                         ))
                         .strong()
                         .size(14.0),
@@ -1015,9 +941,9 @@ impl ChipCutterApp {
                         );
                     } else {
                         ui.label(
-                            egui::RichText::new(
-                                "This project has not been saved to disk yet. Choosing Save & Close opens the Save Project dialog.",
-                            )
+                            egui::RichText::new(format!(
+                                "This {doc_noun} has not been saved to disk yet. Choosing Save & Close saves it before closing.",
+                            ))
                             .small()
                             .color(tok.text_muted),
                         );

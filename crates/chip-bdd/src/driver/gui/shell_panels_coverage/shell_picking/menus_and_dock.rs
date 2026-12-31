@@ -280,6 +280,7 @@ pub(crate) fn run_operation_commands_and_properties(
             rename_project: Some("Machined Bracket Job".to_string()),
             display_units_changed: None,
             switch_machine_id: None,
+            link_machine_file: None,
             open_machine_manager: false,
             workpiece_material_changed: Some(chip_tools::ProjectMaterialSelection::builtin(
                 "aluminum_6061",

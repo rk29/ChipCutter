@@ -397,13 +397,24 @@ impl ChipCutterApp {
         &mut self,
         probe: StockCaliperProbe,
     ) -> Result<chip_sim::StockCaliperReport, String> {
-        let Some(tab_idx) = self.tab_manager.active_tab_idx else {
+        let Some(tab_idx) = self.tab_manager.active_project_tab_idx() else {
             return Err("no active project tab".to_string());
         };
-        let setup_idx = self.tab_manager.tabs[tab_idx].selection.active_setup_idx;
-        let query = ProjectQuery::ProbeSimulatedStock { setup_idx, probe };
-        let res = self.tab_manager.tabs[tab_idx].query_project(query, Some(&self.global_tools));
-        let tab = &mut self.tab_manager.tabs[tab_idx];
+        let (setup_idx, res) = {
+            let Some(tab) = self.tab_manager.project_tab_at(tab_idx) else {
+                return Err("no active project tab".to_string());
+            };
+            let s_idx = tab.selection.active_setup_idx;
+            let query = ProjectQuery::ProbeSimulatedStock {
+                setup_idx: s_idx,
+                probe,
+            };
+            (s_idx, tab.query_project(query, Some(&self.global_tools)))
+        };
+        let _ = setup_idx;
+        let Some(tab) = self.tab_manager.project_tab_at_mut(tab_idx) else {
+            return Err("no active project tab".to_string());
+        };
         match res {
             Ok(QueryOutcome::StockCaliper(report)) => {
                 tab.selection.measure_state.stock_caliper.last_report = Some(report.clone());

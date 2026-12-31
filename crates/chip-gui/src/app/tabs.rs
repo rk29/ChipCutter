@@ -43,6 +43,7 @@ use crate::{
         BackgroundWorkers, BackplotSessionState, CachedFocusedOpMachinability, CachedFrameGeo,
         CachedSetupMachinability, CadAssetsState, ChipCutterApp, MachinabilityCache,
         SelectionAndPickState, ViewportOverlayPrefs, WorkbenchEvalInputs, WorkspaceMode,
+        machine_post_tabs::{BackplotTab, MachineEditorTab, PostEditorTab, TabKind},
         viewport_controller,
     },
     camera::CadCamera,
@@ -1088,10 +1089,145 @@ impl ProjectTab {
     }
 }
 
+/// Document payload hosted inside a unified [`WorkspaceTab`].
+pub enum TabContent {
+    CamProject(Box<ProjectTab>),
+    GCodeBackplot(Box<BackplotTab>),
+    MachineDefinition(Box<MachineEditorTab>),
+    PostProfile(Box<PostEditorTab>),
+}
+
+/// Unified first-class workspace tab hosting any of the four desktop document kinds
+/// (`CamProject`, `GCodeBackplot`, `MachineDefinition`, `PostProfile`).
+pub struct WorkspaceTab {
+    pub id: TabId,
+    pub content: TabContent,
+}
+
+impl WorkspaceTab {
+    #[must_use]
+    pub const fn id(&self) -> TabId {
+        self.id
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> TabKind {
+        match &self.content {
+            TabContent::CamProject(_) => TabKind::CamProject,
+            TabContent::GCodeBackplot(_) => TabKind::GCodeBackplot,
+            TabContent::MachineDefinition(_) => TabKind::MachineDefinition,
+            TabContent::PostProfile(_) => TabKind::PostProfile,
+        }
+    }
+
+    #[must_use]
+    pub fn as_project(&self) -> Option<&ProjectTab> {
+        match &self.content {
+            TabContent::CamProject(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn as_project_mut(&mut self) -> Option<&mut ProjectTab> {
+        match &mut self.content {
+            TabContent::CamProject(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn as_machine(&self) -> Option<&MachineEditorTab> {
+        match &self.content {
+            TabContent::MachineDefinition(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn as_machine_mut(&mut self) -> Option<&mut MachineEditorTab> {
+        match &mut self.content {
+            TabContent::MachineDefinition(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn as_post(&self) -> Option<&PostEditorTab> {
+        match &self.content {
+            TabContent::PostProfile(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn as_post_mut(&mut self) -> Option<&mut PostEditorTab> {
+        match &mut self.content {
+            TabContent::PostProfile(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn display_title(&self) -> String {
+        match &self.content {
+            TabContent::CamProject(p) => p.display_title(),
+            TabContent::GCodeBackplot(b) => b.display_title(),
+            TabContent::MachineDefinition(m) => m.display_title(),
+            TabContent::PostProfile(p) => p.display_title(),
+        }
+    }
+
+    #[must_use]
+    pub fn tooltip_text(&self) -> String {
+        match &self.content {
+            TabContent::CamProject(p) => p.tooltip_text(),
+            TabContent::GCodeBackplot(b) => b.tooltip_text(),
+            TabContent::MachineDefinition(m) => m.tooltip_text(),
+            TabContent::PostProfile(p) => p.tooltip_text(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        match &self.content {
+            TabContent::CamProject(p) => p.is_dirty(),
+            TabContent::GCodeBackplot(_) => false,
+            TabContent::MachineDefinition(m) => m.is_dirty(),
+            TabContent::PostProfile(p) => p.is_dirty(),
+        }
+    }
+
+    #[must_use]
+    pub fn file_path(&self) -> Option<&Path> {
+        match &self.content {
+            TabContent::CamProject(p) => p
+                .session
+                .project_file_path
+                .as_deref()
+                .or(p.session.canonical_source_path.as_deref()),
+            TabContent::GCodeBackplot(b) => b
+                .file_path
+                .as_deref()
+                .or(b.canonical_source_path.as_deref()),
+            TabContent::MachineDefinition(m) => m.file_path.as_deref(),
+            TabContent::PostProfile(p) => p.file_path.as_deref(),
+        }
+    }
+
+    #[must_use]
+    pub fn matches_canonical_path(&self, canonical: &Path) -> bool {
+        match &self.content {
+            TabContent::CamProject(p) => p.matches_canonical_path(canonical),
+            TabContent::GCodeBackplot(b) => b.matches_canonical_path(canonical),
+            TabContent::MachineDefinition(m) => m.matches_canonical_path(canonical),
+            TabContent::PostProfile(p) => p.matches_canonical_path(canonical),
+        }
+    }
+}
+
 /// Read-only structured metadata describing one open workspace tab (for MCP, tests, and UI).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabSummary {
     pub tab_id: u64,
+    pub kind: TabKind,
     pub title: String,
     pub path: Option<String>,
     pub dirty: bool,
@@ -1121,22 +1257,50 @@ impl PendingCloseAction {
     pub fn dirty_count(&self, manager: &TabManager) -> usize {
         let cur = usize::from(
             manager
-                .tab_by_id(self.current_tab_id)
-                .is_some_and(ProjectTab::is_dirty),
+                .workspace_tab_by_id(self.current_tab_id)
+                .is_some_and(WorkspaceTab::is_dirty),
         );
         let rest = self
             .remaining_tab_ids
             .iter()
-            .filter(|&&id| manager.tab_by_id(id).is_some_and(ProjectTab::is_dirty))
+            .filter(|&&id| {
+                manager
+                    .workspace_tab_by_id(id)
+                    .is_some_and(WorkspaceTab::is_dirty)
+            })
             .count();
         cur + rest
     }
 }
 
-/// Manages zero or more open [`ProjectTab`]s, active tab focus, global monotonic CAD revision
+/// Validated index into [`TabManager::tabs`] known to refer to a [`TabContent::CamProject`] tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProjectTabIdx(pub(crate) usize);
+
+impl std::ops::Index<ProjectTabIdx> for TabManager {
+    type Output = ProjectTab;
+
+    fn index(&self, index: ProjectTabIdx) -> &Self::Output {
+        match &self.tabs[index.0].content {
+            TabContent::CamProject(p) => p,
+            _ => unreachable!("ProjectTabIdx always points to a CamProject tab"),
+        }
+    }
+}
+
+impl std::ops::IndexMut<ProjectTabIdx> for TabManager {
+    fn index_mut(&mut self, index: ProjectTabIdx) -> &mut Self::Output {
+        match &mut self.tabs[index.0].content {
+            TabContent::CamProject(p) => p,
+            _ => unreachable!("ProjectTabIdx always points to a CamProject tab"),
+        }
+    }
+}
+
+/// Manages zero or more open [`WorkspaceTab`]s, active tab focus, global monotonic CAD revision
 /// allocation, and the unsaved-changes close queue.
 pub struct TabManager {
-    pub tabs: Vec<ProjectTab>,
+    pub tabs: Vec<WorkspaceTab>,
     pub active_tab_idx: Option<usize>,
     pub next_tab_id: u64,
     pub global_cad_revision: Arc<AtomicU64>,
@@ -1174,7 +1338,7 @@ impl TabManager {
         self.global_cad_revision.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Returns `true` when zero project tabs are open and the main window shows the Welcome View.
+    /// Returns `true` when zero workspace tabs are open and the main window shows the Welcome View.
     #[must_use]
     pub fn is_welcome_view(&self) -> bool {
         self.tabs.is_empty()
@@ -1186,26 +1350,107 @@ impl TabManager {
     }
 
     #[must_use]
-    pub fn active_tab(&self) -> Option<&ProjectTab> {
+    pub fn active_workspace_tab(&self) -> Option<&WorkspaceTab> {
         self.active_tab_idx.and_then(|idx| self.tabs.get(idx))
     }
 
-    pub fn active_tab_mut(&mut self) -> Option<&mut ProjectTab> {
+    pub fn active_workspace_tab_mut(&mut self) -> Option<&mut WorkspaceTab> {
         self.active_tab_idx.and_then(|idx| self.tabs.get_mut(idx))
     }
 
     #[must_use]
+    pub fn active_tab_kind(&self) -> Option<TabKind> {
+        self.active_workspace_tab().map(WorkspaceTab::kind)
+    }
+
+    #[must_use]
+    pub fn active_tab(&self) -> Option<&ProjectTab> {
+        self.active_workspace_tab()
+            .and_then(WorkspaceTab::as_project)
+    }
+
+    pub fn active_tab_mut(&mut self) -> Option<&mut ProjectTab> {
+        self.active_workspace_tab_mut()
+            .and_then(WorkspaceTab::as_project_mut)
+    }
+
+    #[must_use]
+    pub fn active_project_tab_idx(&self) -> Option<usize> {
+        let idx = self.active_tab_idx?;
+        self.tabs.get(idx)?.as_project()?;
+        Some(idx)
+    }
+
+    #[must_use]
+    pub(crate) fn active_project_tab_handle(&self) -> Option<ProjectTabIdx> {
+        self.active_project_tab_idx().map(ProjectTabIdx)
+    }
+
+    #[must_use]
+    pub fn active_machine_tab(&self) -> Option<&MachineEditorTab> {
+        self.active_workspace_tab()
+            .and_then(WorkspaceTab::as_machine)
+    }
+
+    pub fn active_machine_tab_mut(&mut self) -> Option<&mut MachineEditorTab> {
+        self.active_workspace_tab_mut()
+            .and_then(WorkspaceTab::as_machine_mut)
+    }
+
+    #[must_use]
+    pub fn active_post_tab(&self) -> Option<&PostEditorTab> {
+        self.active_workspace_tab().and_then(WorkspaceTab::as_post)
+    }
+
+    pub fn active_post_tab_mut(&mut self) -> Option<&mut PostEditorTab> {
+        self.active_workspace_tab_mut()
+            .and_then(WorkspaceTab::as_post_mut)
+    }
+
+    #[must_use]
     pub fn active_tab_id(&self) -> Option<TabId> {
-        self.active_tab().map(ProjectTab::id)
+        self.active_workspace_tab().map(WorkspaceTab::id)
+    }
+
+    #[must_use]
+    pub fn workspace_tab_by_id(&self, id: TabId) -> Option<&WorkspaceTab> {
+        self.tabs.iter().find(|t| t.id == id)
+    }
+
+    pub fn workspace_tab_by_id_mut(&mut self, id: TabId) -> Option<&mut WorkspaceTab> {
+        self.tabs.iter_mut().find(|t| t.id == id)
     }
 
     #[must_use]
     pub fn tab_by_id(&self, id: TabId) -> Option<&ProjectTab> {
-        self.tabs.iter().find(|t| t.id == id)
+        self.workspace_tab_by_id(id)
+            .and_then(WorkspaceTab::as_project)
     }
 
     pub fn tab_by_id_mut(&mut self, id: TabId) -> Option<&mut ProjectTab> {
-        self.tabs.iter_mut().find(|t| t.id == id)
+        self.workspace_tab_by_id_mut(id)
+            .and_then(WorkspaceTab::as_project_mut)
+    }
+
+    #[must_use]
+    pub fn project_tab_at(&self, idx: usize) -> Option<&ProjectTab> {
+        self.tabs.get(idx).and_then(WorkspaceTab::as_project)
+    }
+
+    pub fn project_tab_at_mut(&mut self, idx: usize) -> Option<&mut ProjectTab> {
+        self.tabs
+            .get_mut(idx)
+            .and_then(WorkspaceTab::as_project_mut)
+    }
+
+    pub fn iter_project_tabs(&self) -> impl Iterator<Item = &ProjectTab> {
+        self.tabs.iter().filter_map(WorkspaceTab::as_project)
+    }
+
+    pub fn iter_project_tabs_mut(&mut self) -> impl Iterator<Item = &mut ProjectTab> {
+        self.tabs
+            .iter_mut()
+            .filter_map(WorkspaceTab::as_project_mut)
     }
 
     #[must_use]
@@ -1224,10 +1469,37 @@ impl TabManager {
         self.tabs
             .iter()
             .find(|t| t.matches_canonical_path(&canonical))
-            .map(ProjectTab::id)
+            .map(WorkspaceTab::id)
+    }
+
+    #[must_use]
+    pub fn find_machine_tab_by_id(&self, machine_id: &str) -> Option<TabId> {
+        self.tabs
+            .iter()
+            .find(|t| {
+                t.as_machine()
+                    .is_some_and(|m| m.matches_library_id(machine_id))
+            })
+            .map(WorkspaceTab::id)
+    }
+
+    #[must_use]
+    pub fn find_post_tab_by_id(&self, post_id: &str) -> Option<TabId> {
+        self.tabs
+            .iter()
+            .find(|t| t.as_post().is_some_and(|p| p.matches_library_id(post_id)))
+            .map(WorkspaceTab::id)
     }
 
     pub fn push_and_activate(&mut self, tab: ProjectTab) -> TabId {
+        let id = tab.id;
+        self.push_workspace_tab_and_activate(WorkspaceTab {
+            id,
+            content: TabContent::CamProject(Box::new(tab)),
+        })
+    }
+
+    pub fn push_workspace_tab_and_activate(&mut self, tab: WorkspaceTab) -> TabId {
         let id = tab.id;
         self.tabs.push(tab);
         self.active_tab_idx = Some(self.tabs.len() - 1);
@@ -1258,12 +1530,12 @@ impl TabManager {
         let cur = self.active_tab_idx.unwrap_or(0) as isize;
         let next = (cur + delta).rem_euclid(len as isize) as usize;
         self.active_tab_idx = Some(next);
-        self.tabs.get(next).map(ProjectTab::id)
+        self.tabs.get(next).map(WorkspaceTab::id)
     }
 
     /// Removes the tab with `id`, adjusting `active_tab_idx` to the nearest remaining tab or `None`
     /// if the last tab was closed.
-    pub fn remove_tab_by_id(&mut self, id: TabId) -> Option<ProjectTab> {
+    pub fn remove_tab_by_id(&mut self, id: TabId) -> Option<WorkspaceTab> {
         let idx = self.index_of(id)?;
         let removed = self.tabs.remove(idx);
         if self.tabs.is_empty() {
@@ -1282,7 +1554,7 @@ impl TabManager {
 
     #[must_use]
     pub fn any_dirty(&self) -> bool {
-        self.tabs.iter().any(ProjectTab::is_dirty)
+        self.tabs.iter().any(WorkspaceTab::is_dirty)
     }
 
     #[must_use]
@@ -1293,13 +1565,9 @@ impl TabManager {
             .enumerate()
             .map(|(idx, tab)| TabSummary {
                 tab_id: tab.id.0,
+                kind: tab.kind(),
                 title: tab.display_title(),
-                path: tab
-                    .session
-                    .project_file_path
-                    .as_ref()
-                    .or(tab.session.canonical_source_path.as_ref())
-                    .map(|p| p.display().to_string()),
+                path: tab.file_path().map(|p| p.display().to_string()),
                 dirty: tab.is_dirty(),
                 active: active_idx == Some(idx),
             })
@@ -1517,22 +1785,35 @@ impl ChipCutterApp {
         id
     }
 
-    /// Ensures at least one project tab is active, creating `"Untitled Job"` if currently in the
-    /// zero-tab Welcome View.
+    /// Ensures a `CamProject` tab is active, activating an existing `CamProject` tab if one is
+    /// open or creating `"Untitled Job"` if none exists.
     pub(crate) fn ensure_active_tab(&mut self) -> TabId {
-        if let Some(id) = self.tab_manager.active_tab_id() {
-            id
-        } else {
-            self.open_new_blank_tab("Untitled Job")
+        if let Some(tab) = self.tab_manager.active_tab() {
+            return tab.id;
         }
+        if let Some(existing_id) = self
+            .tab_manager
+            .tabs
+            .iter()
+            .rev()
+            .find(|t| t.kind() == TabKind::CamProject)
+            .map(WorkspaceTab::id)
+        {
+            let _ = self.switch_to_tab(existing_id);
+            return existing_id;
+        }
+        self.open_new_blank_tab("Untitled Job")
     }
 
-    /// Returns a mutable reference to the active [`ProjectTab`], creating a blank tab first if
-    /// `tabs` is currently empty.
+    /// Returns a mutable reference to the active [`ProjectTab`], focusing an existing CAM project
+    /// tab or creating a blank tab first if none is active.
     pub(crate) fn ensure_active_tab_mut(&mut self) -> &mut ProjectTab {
         let id = self.ensure_active_tab();
         let idx = self.tab_manager.index_of(id).unwrap_or(0);
-        &mut self.tab_manager.tabs[idx]
+        match &mut self.tab_manager.tabs[idx].content {
+            TabContent::CamProject(p) => p.as_mut(),
+            _ => unreachable!("ensure_active_tab always activates a CamProject tab"),
+        }
     }
 
     /// Focuses the open tab with `target_id`, invalidating GPU scene caches, clearing transient
@@ -1591,7 +1872,7 @@ impl ChipCutterApp {
             .tab_manager
             .tabs
             .iter()
-            .map(ProjectTab::id)
+            .map(WorkspaceTab::id)
             .filter(|&id| id != keep_id)
             .collect();
         let ctx = self.egui_ctx.clone();
@@ -1600,7 +1881,7 @@ impl ChipCutterApp {
 
     /// Initiates closing all open tabs, returning to the embedded Welcome View once complete.
     pub fn request_close_all_tabs(&mut self) {
-        let targets: Vec<TabId> = self.tab_manager.tabs.iter().map(ProjectTab::id).collect();
+        let targets: Vec<TabId> = self.tab_manager.tabs.iter().map(WorkspaceTab::id).collect();
         let ctx = self.egui_ctx.clone();
         self.begin_close_queue(PendingCloseKind::CloseAllTabs, targets, &ctx);
     }
@@ -1611,7 +1892,7 @@ impl ChipCutterApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        let targets: Vec<TabId> = self.tab_manager.tabs.iter().map(ProjectTab::id).collect();
+        let targets: Vec<TabId> = self.tab_manager.tabs.iter().map(WorkspaceTab::id).collect();
         self.begin_close_queue(PendingCloseKind::QuitApp, targets, ctx);
     }
 
@@ -1633,7 +1914,7 @@ impl ChipCutterApp {
         let mut closed_any = false;
         while !queue.is_empty() {
             let next_id = queue.remove(0);
-            let Some(tab) = self.tab_manager.tab_by_id(next_id) else {
+            let Some(tab) = self.tab_manager.workspace_tab_by_id(next_id) else {
                 continue;
             };
             let needs_prompt = tab.is_dirty()
@@ -1679,7 +1960,7 @@ impl ChipCutterApp {
             return false;
         };
         self.switch_to_tab(pending.current_tab_id);
-        if !self.save_project_dialog() {
+        if !self.save_active_document_dialog() {
             return false;
         }
         self.finish_current_pending_close_tab(pending, ctx);
@@ -1697,19 +1978,38 @@ impl ChipCutterApp {
             return false;
         };
         self.switch_to_tab(pending.current_tab_id);
-        let target_path = path.map(Path::to_path_buf).or_else(|| {
-            self.tab_manager
-                .tab_by_id(pending.current_tab_id)
-                .and_then(|t| t.session.project_file_path.clone())
-        });
-        let Some(save_path) = target_path else {
-            return false;
-        };
-        self.save_project_to_disk(&save_path);
+        let kind = self
+            .tab_manager
+            .workspace_tab_by_id(pending.current_tab_id)
+            .map(WorkspaceTab::kind);
+        match kind {
+            Some(TabKind::CamProject) => {
+                let target_path = path.map(Path::to_path_buf).or_else(|| {
+                    self.tab_manager
+                        .tab_by_id(pending.current_tab_id)
+                        .and_then(|t| t.session.project_file_path.clone())
+                });
+                let Some(save_path) = target_path else {
+                    return false;
+                };
+                self.save_project_to_disk(&save_path);
+            }
+            Some(TabKind::MachineDefinition) => {
+                if self.save_active_machine_tab(path).is_err() {
+                    return false;
+                }
+            }
+            Some(TabKind::PostProfile) => {
+                if self.save_active_post_tab(path).is_err() {
+                    return false;
+                }
+            }
+            Some(TabKind::GCodeBackplot) | None => return false,
+        }
         if self
             .tab_manager
-            .tab_by_id(pending.current_tab_id)
-            .is_some_and(ProjectTab::is_dirty)
+            .workspace_tab_by_id(pending.current_tab_id)
+            .is_some_and(WorkspaceTab::is_dirty)
         {
             return false;
         }

@@ -433,16 +433,25 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                                 );
                             });
                             if let Some(m) = current_machine {
+                                let source_badge = if let Some(ref mf) = project.machine_file {
+                                    format!("[External File: {mf}]")
+                                } else if m.is_builtin {
+                                    "[Built-in Preset]".to_string()
+                                } else {
+                                    "[Library Preset]".to_string()
+                                };
                                 ui.small(format!(
-                                "Travel {:.0}×{:.0}×{:.0} mm | {:.0}–{:.0} RPM | {} tools | Post: {}",
-                                m.travel_mm.x_mm,
-                                m.travel_mm.y_mm,
-                                m.travel_mm.z_mm,
-                                m.spindle.min_rpm,
-                                m.spindle.max_rpm,
-                                m.tools.len(),
-                                m.default_post_profile
-                            ));
+                            "{source_badge} | Travel {:.0}x{:.0}x{:.0} mm | {:.0}-{:.0} RPM | {} tools | Post: {}",
+                            m.travel_mm.x_mm,
+                            m.travel_mm.y_mm,
+                            m.travel_mm.z_mm,
+                            m.spindle.min_rpm,
+                            m.spindle.max_rpm,
+                            m.tools.len(),
+                            m.default_post_profile_file
+                                .as_deref()
+                                .unwrap_or(m.default_post_profile.as_str())
+                        ));
                             }
                             ui.add_space(2.0);
                             ui.horizontal_wrapped(|ui| {
@@ -887,7 +896,8 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
         let heights_changed = draft_setup.heights != orig.heights;
         let emit_probe_changed = draft_setup.emit_probe_datum_macro != orig.emit_probe_datum_macro;
         let rotary_changed = draft_setup.rotary != orig.rotary;
-        let post_changed = draft_setup.post_profile != orig.post_profile;
+        let post_changed = draft_setup.post_profile != orig.post_profile
+            || draft_setup.post_profile_file != orig.post_profile_file;
         let target_bodies_changed = draft_setup.target_bodies != orig.target_bodies;
         let carryover_changed = draft_setup.carryover_from_setup_id != orig.carryover_from_setup_id;
         let auto_avoid_changed =
@@ -1117,11 +1127,36 @@ pub(super) fn render_post_body(
     let active_prof = available_posts
         .iter()
         .find(|p| p.id.eq_ignore_ascii_case(&setup.post_profile));
-    let selected_lbl = match active_prof {
-        Some(p) if p.is_builtin => p.name.clone(),
-        Some(p) => format!("{} [Custom]", p.name),
-        None => post_profile_short_label(&setup.post_profile).to_string(),
+    let selected_lbl = if let Some(ref rel) = setup.post_profile_file {
+        format!("[External File: {rel}]")
+    } else {
+        match active_prof {
+            Some(p) if p.is_builtin => p.name.clone(),
+            Some(p) => format!("{} [Custom]", p.name),
+            None => post_profile_short_label(&setup.post_profile).to_string(),
+        }
     };
+    let source_badge = if let Some(ref rel) = setup.post_profile_file {
+        (
+            format!("[External File: {rel}]"),
+            crate::widgets::BadgeTone::Info,
+        )
+    } else if active_prof.is_none_or(|p| p.is_builtin) {
+        (
+            "[Built-in Preset]".to_string(),
+            crate::widgets::BadgeTone::Neutral,
+        )
+    } else {
+        (
+            "[Library Preset]".to_string(),
+            crate::widgets::BadgeTone::Accent,
+        )
+    };
+
+    ui.horizontal_wrapped(|ui| {
+        crate::widgets::badge_pill(ui, &source_badge.0, source_badge.1);
+    });
+    ui.add_space(2.0);
 
     inspector_grid(ui, ("setup_post_grid", setup_idx), |ui| {
         grid_row(
@@ -1154,33 +1189,63 @@ pub(super) fn render_post_body(
                                     "Select this custom post-processor profile loaded from disk"
                                 }
                             };
+                            let is_sel = setup.post_profile_file.is_none()
+                                && setup.post_profile.eq_ignore_ascii_case(&prof.id);
                             if ui
-                                .selectable_value(&mut setup.post_profile, prof.id.clone(), lbl)
+                                .selectable_label(is_sel, lbl)
                                 .on_hover_text(tip)
-                                .changed()
+                                .clicked()
+                                && !is_sel
                             {
+                                setup.post_profile = prof.id.clone();
+                                setup.post_profile_file = None;
                                 *mutated_label = Some("Change Post Profile");
                             }
                         }
                     })
                     .response
                     .on_hover_text(
-                        "Choose the CNC controller G-code post-processor profile for this Setup (built-in or custom .post.toml)",
+                        "Choose the CNC controller G-code post-processor profile for this Setup (clears any external .post.toml link)",
                     );
             },
         );
     });
 
     ui.add_space(3.0);
-    if ui
-        .small_button("Inspect / Customize Post...")
-        .on_hover_text(
-            "Open the Post Profile Inspector / Customizer to view built-in dialect settings or clone to a custom .post.toml",
-        )
-        .clicked()
-    {
-        *open_post_inspector = Some(setup.post_profile.clone());
-    }
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .small_button("Link .post.toml File...")
+            .on_hover_text(
+                "Link an explicit relative .post.toml file for this Setup (clears preset ID)",
+            )
+            .clicked()
+            && let Some(picked) = rfd::FileDialog::new()
+                .add_filter("ChipCutter Post Profile", &["toml"])
+                .pick_file()
+        {
+            let rel = project_dir
+                .and_then(|dir| picked.strip_prefix(dir).ok())
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|| {
+                    picked
+                        .file_name()
+                        .map(|n| format!("posts/{}", n.to_string_lossy()))
+                        .unwrap_or_else(|| picked.to_string_lossy().replace('\\', "/"))
+                });
+            setup.post_profile.clear();
+            setup.post_profile_file = Some(rel);
+            *mutated_label = Some("Link External Post File");
+        }
+        if ui
+            .small_button("Inspect / Customize Post...")
+            .on_hover_text(
+                "Open a Post-Processor document tab to view built-in dialect settings or edit & save a custom .post.toml",
+            )
+            .clicked()
+        {
+            *open_post_inspector = Some(setup.post_profile.clone());
+        }
+    });
 
     ui.add_space(4.0);
     let active_prof = available_posts

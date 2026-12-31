@@ -290,6 +290,7 @@ pub struct GuiState {
     pub desktop_ux: super::desktop_ux::DesktopUxP45State,
     pub inspector_coverage: super::inspector_coverage::InspectorsR3P45State,
     pub shell_panels_r4: super::shell_panels_coverage::ShellPanelsR4State,
+    pub machine_post_tabs: super::machine_post_editor_tabs::MachinePostTabsCapture,
 }
 
 impl GuiState {

@@ -41,8 +41,8 @@ use crate::{
 
 use super::{
     HEADLESS_GUI_TIMEOUT, STABILITY_FRAMES, WORKSPACE_SCREEN, check_modal_stability,
-    click_modal_label, click_pane_label, make_temp_dir, pump_checked_frame, pump_modals_checked,
-    pump_pane_checked,
+    click_modal_label, click_pane_label, click_rendered_label, make_temp_dir, pump_checked_frame,
+    pump_modals_checked, pump_pane_checked,
 };
 
 const OFFSCREEN_W: u32 = 320;
@@ -190,37 +190,61 @@ pub(super) fn run_machine_manager_clone(
     let mut cap = GuiR4MachineManagerCapture::default();
     let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
     let mut violations = Vec::new();
+    let screen = egui::vec2(1280.0, 960.0);
 
     let dir = make_temp_dir("machine_mgr")?;
     cap.machine_count_before = app.machines().len();
 
-    app.open_machine_manager_modal(None);
-    app.machine_manager_modal_mut().custom_save_dir = Some(dir);
+    let _ = app.open_machine_editor_tab(None);
+    if let Some(mt) = app.active_machine_tab_mut() {
+        mt.custom_save_dir = Some(dir);
+    }
 
-    let stability = check_modal_stability(
-        app,
+    let stability = crate::builders::gui_harness::assert_workspace_tab_stability_and_ascii_glyphs(
         ctx,
-        "Machine Manager",
-        "chipcutter_machine_manager_modal",
+        "Machine Definition Editor Tab",
+        "central_panel",
+        screen,
         &mut ft,
+        10,
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
     cap.modal_stability = Some(stability);
 
-    app.machine_manager_modal_mut().search_query = "Carvera".to_string();
-    let (_, search_texts, _) = pump_modals_checked(app, ctx, &mut ft);
+    if let Some(mt) = app.active_machine_tab_mut() {
+        mt.search_query = "Carvera".to_string();
+    }
+    let (_, search_texts, _) = pump_checked_frame(ctx, screen, &mut ft, Vec::new(), |ui| {
+        app.render_headless_workspace_frame(ui);
+    });
     cap.search_filtered_machines = search_texts.iter().any(|t| t.contains("Carvera"));
-    app.machine_manager_modal_mut().search_query.clear();
+    if let Some(mt) = app.active_machine_tab_mut() {
+        mt.search_query.clear();
+    }
 
-    let _ = click_modal_label(app, ctx, &mut ft, "Clone to Customize...", &mut violations);
-    let _ = click_modal_label(app, ctx, &mut ft, "Create Clone", &mut violations);
+    let _ = click_rendered_label(
+        ctx,
+        screen,
+        &mut ft,
+        "Clone to Customize...",
+        |ui| app.render_headless_workspace_frame(ui),
+        &mut violations,
+    );
+    let _ = click_rendered_label(
+        ctx,
+        screen,
+        &mut ft,
+        "Create Clone",
+        |ui| app.render_headless_workspace_frame(ui),
+        &mut violations,
+    );
 
     cap.machine_count_after = app.machines().len();
-    if cap.machine_count_after == cap.machine_count_before + 1 {
-        let idx = app.machine_manager_modal_mut().selected_idx;
-        if let Some(cloned) = app.machines().get(idx) {
-            cap.cloned_custom_machine_id = Some(cloned.id.clone());
-            cap.cloned_machine_still_present = true;
-        }
+    if cap.machine_count_after == cap.machine_count_before + 1
+        && let Some(mt) = app.active_machine_tab()
+    {
+        cap.cloned_custom_machine_id = Some(mt.machine.id.clone());
+        cap.cloned_machine_still_present = true;
     }
     Ok(GuiShellPanelsOutcome::MachineManagerCrud(cap))
 }
@@ -232,30 +256,32 @@ pub(super) fn run_machine_manager_edit_and_apply(
     let mut cap = GuiR4MachineManagerCapture::default();
     let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
     let mut violations = Vec::new();
-    let idx = app.machine_manager_modal_mut().selected_idx;
-    cap.cloned_custom_machine_id = app.machines().get(idx).map(|m| m.id.clone());
+    let screen = egui::vec2(1280.0, 960.0);
+    cap.cloned_custom_machine_id = app.active_machine_tab().map(|t| t.machine.id.clone());
 
     let tabs = [
         MachineEditorTab::SpecsKinematics,
         MachineEditorTab::Rotary,
         MachineEditorTab::Tools,
     ];
-    for tab in tabs {
-        app.machine_manager_modal_mut().tab = tab;
-        let (_, texts, v) = pump_modals_checked(app, ctx, &mut ft);
+    for sub in tabs {
+        if let Some(mt) = app.active_machine_tab_mut() {
+            mt.active_sub_tab = sub;
+        }
+        let (_, texts, v) = pump_checked_frame(ctx, screen, &mut ft, Vec::new(), |ui| {
+            app.render_headless_workspace_frame(ui);
+        });
         violations.extend(v);
         if !texts.is_empty() {
             cap.tabs_visited += 1;
         }
     }
 
-    if let Some(cid) = cap.cloned_custom_machine_id.clone()
-        && let Some(m) = app.machines_mut().iter_mut().find(|m| m.id == cid)
-    {
-        m.travel_mm.x_mm = 420.0;
-        m.travel_mm.y_mm = 310.0;
-        m.spindle.max_rpm = 24_000.0;
-        m.rotary = Some(MachineRotaryDefaults {
+    if let Some(mt) = app.active_machine_tab_mut() {
+        mt.machine.travel_mm.x_mm = 420.0;
+        mt.machine.travel_mm.y_mm = 310.0;
+        mt.machine.spindle.max_rpm = 24_000.0;
+        mt.machine.rotary = Some(MachineRotaryDefaults {
             axis: "A".to_string(),
             max_stock_diameter_mm: 80.0,
             max_stock_length_mm: 200.0,
@@ -264,21 +290,52 @@ pub(super) fn run_machine_manager_edit_and_apply(
             default_post_profile_4axis: Some("grbl_4axis".to_string()),
             default_post_profile_4axis_file: None,
         });
+        mt.dirty = true;
+        mt.active_sub_tab = MachineEditorTab::Rotary;
         cap.edited_travel_and_spindle = true;
     }
-    app.machine_manager_modal_mut().tab = MachineEditorTab::Rotary;
-    let (_, rot_texts, _) = pump_modals_checked(app, ctx, &mut ft);
+    let _ = app.save_active_machine_tab(None);
+    let (_, rot_texts, _) = pump_checked_frame(ctx, screen, &mut ft, Vec::new(), |ui| {
+        app.render_headless_workspace_frame(ui);
+    });
     cap.edited_rotary_and_tools_tab = rot_texts.iter().any(|t| t.contains("Rotary"));
 
-    let _ = click_modal_label(app, ctx, &mut ft, "Use in Current Project", &mut violations);
-    let _ = click_modal_label(app, ctx, &mut ft, "Set as Default", &mut violations);
+    let _ = click_rendered_label(
+        ctx,
+        screen,
+        &mut ft,
+        "Use in Current Project",
+        |ui| app.render_headless_workspace_frame(ui),
+        &mut violations,
+    );
+    let _ = click_rendered_label(
+        ctx,
+        screen,
+        &mut ft,
+        "Set as Default",
+        |ui| app.render_headless_workspace_frame(ui),
+        &mut violations,
+    );
+    let custom_dir = app
+        .active_machine_tab_mut()
+        .and_then(|mt| mt.custom_save_dir.take());
+    // Close all open Machine Definition editor tabs so the CAM Project tab is focused again.
+    let machine_tab_ids: Vec<_> = app
+        .tab_summaries()
+        .into_iter()
+        .filter(|s| s.kind == chip_gui::app::TabKind::MachineDefinition)
+        .map(|s| chip_gui::app::TabId(s.tab_id))
+        .collect();
+    for tid in machine_tab_ids {
+        app.request_close_tab(tid);
+    }
     cap.applied_as_project_and_default =
         cap.cloned_custom_machine_id.as_deref().is_some_and(|cid| {
             app.project()
                 .effective_machine_id()
                 .eq_ignore_ascii_case(cid)
         });
-    if let Some(dir) = app.machine_manager_modal_mut().custom_save_dir.take() {
+    if let Some(dir) = custom_dir {
         let _ = std::fs::remove_dir_all(&dir);
     }
     app.close_all_modals();
@@ -292,11 +349,21 @@ pub(super) fn run_machine_manager_delete_custom(
     let mut cap = GuiR4MachineManagerCapture::default();
     let mut ft = ctx.input(|i| i.time).max(1.0) + 0.05;
     let mut violations = Vec::new();
+    let screen = egui::vec2(1280.0, 960.0);
     cap.machine_count_before = app.machines().len();
-    let idx = app.machine_manager_modal_mut().selected_idx;
-    cap.cloned_custom_machine_id = app.machines().get(idx).map(|m| m.id.clone());
+    cap.cloned_custom_machine_id = app.active_machine_tab().map(|t| t.machine.id.clone());
+    let custom_dir = app
+        .active_machine_tab()
+        .and_then(|mt| mt.custom_save_dir.clone());
 
-    let _ = click_modal_label(app, ctx, &mut ft, "Delete Custom", &mut violations);
+    let _ = click_rendered_label(
+        ctx,
+        screen,
+        &mut ft,
+        "Delete Custom",
+        |ui| app.render_headless_workspace_frame(ui),
+        &mut violations,
+    );
     cap.machine_count_after = app.machines().len();
     cap.cloned_machine_still_present = cap
         .cloned_custom_machine_id
@@ -306,7 +373,7 @@ pub(super) fn run_machine_manager_delete_custom(
         && !cap.cloned_machine_still_present;
     cap.machine_count_restored = cap.deleted_custom_machine;
 
-    if let Some(dir) = app.machine_manager_modal_mut().custom_save_dir.take() {
+    if let Some(dir) = custom_dir {
         let _ = std::fs::remove_dir_all(&dir);
     }
     app.close_all_modals();
@@ -392,7 +459,12 @@ pub(super) fn run_gcode_preview_tabs_and_profile(
         "Inspect / Customize Post…",
         &mut cap.exotic_glyph_violations,
     );
-    cap.post_inspector_action_emitted = app.post_profile_inspector_modal_mut().open;
+    cap.post_inspector_action_emitted = app.active_post_tab().is_some();
+    if let Some(tid) = app.active_tab_id()
+        && app.active_post_tab().is_some()
+    {
+        app.request_close_tab(tid);
+    }
     app.close_all_modals();
 
     crate::driver::gui::precondition_seeders::seed_setup_post_profile(app, 0, "linuxcnc");

@@ -35,7 +35,8 @@ use crate::{
 
 use super::{
     HEADLESS_GUI_TIMEOUT, WORKSPACE_SCREEN, check_modal_stability, click_modal_label,
-    click_pane_label, make_temp_dir, pump_checked_frame, pump_modals_checked, pump_pane_checked,
+    click_pane_label, click_rendered_label, make_temp_dir, pump_checked_frame, pump_modals_checked,
+    pump_pane_checked,
 };
 
 // ── Single-Part & Multi-Part Viewport Lay Flat & Align Edge Picks ─────────────────
@@ -462,21 +463,36 @@ fn run_m8_machine_manager_rotary_tabs(
     ft: &mut f64,
     cap: &mut GuiM8WizardsVectorCapture,
 ) {
-    app.open_machine_manager_modal(Some("makera_carvera_air"));
-    for lbl in ["Clone", "Create Clone"] {
-        let _ = click_modal_label(app, ctx, ft, lbl, &mut cap.exotic_glyph_violations);
+    let screen = egui::vec2(1280.0, 1400.0);
+    let tab_id = app.open_machine_editor_tab(Some("makera_carvera_air"));
+    for lbl in ["Clone to Customize...", "Create Clone"] {
+        let _ = click_rendered_label(
+            ctx,
+            screen,
+            ft,
+            lbl,
+            |ui| app.render_headless_workspace_frame(ui),
+            &mut cap.exotic_glyph_violations,
+        );
     }
-    for tab in [
+    for sub in [
         MachineEditorTab::SpecsKinematics,
         MachineEditorTab::Rotary,
         MachineEditorTab::Tools,
     ] {
-        app.machine_manager_modal_mut().tab = tab;
-        let (_, _, v_mm) =
-            pump_checked_frame(ctx, egui::vec2(1280.0, 1400.0), ft, Vec::new(), |ui| {
-                app.render_headless_modals_frame(ui.ctx());
-            });
+        if let Some(mt) = app.active_machine_tab_mut() {
+            mt.active_sub_tab = sub;
+        }
+        let (_, _, v_mm) = pump_checked_frame(ctx, screen, ft, Vec::new(), |ui| {
+            app.render_headless_workspace_frame(ui);
+        });
         cap.exotic_glyph_violations.extend(v_mm);
     }
+    if let Some(active_id) = app.active_tab_id()
+        && app.active_machine_tab().is_some()
+    {
+        app.request_close_tab(active_id);
+    }
+    app.request_close_tab(tab_id);
     app.close_all_modals();
 }

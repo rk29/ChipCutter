@@ -2,6 +2,7 @@ pub mod backplot;
 pub mod commands;
 pub mod headless_api;
 pub mod loader;
+pub mod machine_post_tabs;
 pub mod mcp_bridge;
 pub mod menus;
 pub mod modals;
@@ -17,13 +18,20 @@ pub mod toolbar;
 pub mod viewport_controller;
 
 pub use backplot::{BackplotSessionState, WorkspaceMode, is_gcode_backplot_path};
+pub use machine_post_tabs::{
+    BackplotTab, MachineEditorTab, PendingPostSwitchDivergence, PostEditorTab, PostRefSourceMode,
+    TabKind, is_machine_file_path, is_post_file_path,
+};
 pub use mcp_bridge::{
     GuiMcpActivityEntry, GuiMcpBackend, GuiMcpStatus, GuiMcpTelemetry, McpLaunchOverride,
     URI_GUI_STATE, format_mcp_client_config_json, gui_state_resource_definition,
     gui_tool_definitions, parse_mcp_launch_override,
 };
 pub use tab_bar::{PROJECT_TAB_BAR_HEIGHT, PROJECT_TAB_BAR_PANEL_ID};
-pub use tabs::{PendingCloseAction, PendingCloseKind, ProjectTab, TabId, TabManager, TabSummary};
+pub use tabs::{
+    PendingCloseAction, PendingCloseKind, ProjectTab, TabContent, TabId, TabManager, TabSummary,
+    WorkspaceTab,
+};
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -719,6 +727,21 @@ impl ChipCutterApp {
             }
             return;
         }
+        if is_machine_file_path(path) {
+            if let Err(err) = self.open_machine_file_tab(path) {
+                self.push_log(format!(
+                    "[MACHINES] Error opening '{}': {err}",
+                    path.display()
+                ));
+            }
+            return;
+        }
+        if is_post_file_path(path) {
+            if let Err(err) = self.open_post_file_tab(path) {
+                self.push_log(format!("[POST] Error opening '{}': {err}", path.display()));
+            }
+            return;
+        }
         if is_chipz_path(path) {
             self.load_chipz_from_disk(path, egui_ctx);
         } else if path
@@ -1283,7 +1306,7 @@ impl ChipCutterApp {
     pub fn set_theme(&mut self, ctx: &egui::Context, theme: AppTheme) {
         self.theme = theme;
         self.session.prefs.theme = theme;
-        for tab in &mut self.tab_manager.tabs {
+        for tab in self.tab_manager.iter_project_tabs_mut() {
             tab.highlight.theme = theme;
         }
         apply_theme(ctx, theme);
@@ -1858,8 +1881,8 @@ impl ChipCutterApp {
 
     pub fn is_project_dirty(&self) -> bool {
         self.tab_manager
-            .active_tab()
-            .is_some_and(ProjectTab::is_dirty)
+            .active_workspace_tab()
+            .is_some_and(WorkspaceTab::is_dirty)
     }
 
     pub(crate) fn should_intercept_close(&self) -> bool {
@@ -1880,6 +1903,18 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn perform_undo(&mut self) {
+        if let Some(mt) = self.tab_manager.active_machine_tab_mut() {
+            if let Some(lbl) = mt.undo() {
+                mt.status_banner = Some((false, format!("Undo: {lbl}")));
+            }
+            return;
+        }
+        if let Some(pt) = self.tab_manager.active_post_tab_mut() {
+            if let Some(lbl) = pt.undo() {
+                pt.status_banner = Some((false, format!("Undo: {lbl}")));
+            }
+            return;
+        }
         let undone_label = if let Some(tab) = self.tab_manager.active_tab_mut() {
             tab.doc_session.undo()
         } else {
@@ -1912,6 +1947,18 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn perform_redo(&mut self) {
+        if let Some(mt) = self.tab_manager.active_machine_tab_mut() {
+            if let Some(lbl) = mt.redo() {
+                mt.status_banner = Some((false, format!("Redo: {lbl}")));
+            }
+            return;
+        }
+        if let Some(pt) = self.tab_manager.active_post_tab_mut() {
+            if let Some(lbl) = pt.redo() {
+                pt.status_banner = Some((false, format!("Redo: {lbl}")));
+            }
+            return;
+        }
         let redone_label = if let Some(tab) = self.tab_manager.active_tab_mut() {
             tab.doc_session.redo()
         } else {
@@ -1943,32 +1990,41 @@ impl ChipCutterApp {
         }
     }
 
-    /// Renders either the embedded zero-tab Welcome View or the tiled CAM workspace inside
-    /// `egui::CentralPanel`.
+    /// Renders either the embedded zero-tab Welcome View, a first-class Machine/Post document
+    /// editor tab, or the tiled CAM workspace inside `egui::CentralPanel`.
     pub(crate) fn draw_central_workspace(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let tok = ThemeTokens::for_theme(self.theme);
-        if self.tab_manager.is_welcome_view() {
-            let mut welcome_action = None;
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(tok.app_bg))
-                .show(ui, |ui| {
-                    welcome_action = show_welcome_view(ui, &mut self.session.prefs);
-                });
-            if let Some(act) = welcome_action {
-                self.handle_welcome_action(act, ctx);
+        match self.tab_manager.active_tab_kind() {
+            None => {
+                let mut welcome_action = None;
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE.fill(tok.app_bg))
+                    .show(ui, |ui| {
+                        welcome_action = show_welcome_view(ui, &mut self.session.prefs);
+                    });
+                if let Some(act) = welcome_action {
+                    self.handle_welcome_action(act, ctx);
+                }
             }
-        } else {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(tok.app_bg))
-                .show(ui, |ui| {
-                    let mut tree = std::mem::replace(
-                        &mut self.tree,
-                        egui_tiles::Tree::empty(egui::Id::unique("placeholder")),
-                    );
-                    let mut behavior = PaneBehavior { app: self };
-                    tree.ui(&mut behavior, ui);
-                    self.tree = tree;
-                });
+            Some(TabKind::MachineDefinition) => {
+                self.draw_machine_editor_central_panel(ui, ctx);
+            }
+            Some(TabKind::PostProfile) => {
+                self.draw_post_editor_central_panel(ui, ctx);
+            }
+            Some(TabKind::CamProject | TabKind::GCodeBackplot) => {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE.fill(tok.app_bg))
+                    .show(ui, |ui| {
+                        let mut tree = std::mem::replace(
+                            &mut self.tree,
+                            egui_tiles::Tree::empty(egui::Id::unique("placeholder")),
+                        );
+                        let mut behavior = PaneBehavior { app: self };
+                        tree.ui(&mut behavior, ui);
+                        self.tree = tree;
+                    });
+            }
         }
     }
 }

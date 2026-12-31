@@ -135,25 +135,36 @@ impl ChipCutterApp {
         setup_idx: usize,
         probe: StockCaliperProbe,
     ) -> Result<StockCaliperReport, QueryError> {
-        let Some(tab_idx) = self.tab_manager.active_tab_idx else {
+        let Some(tab_idx) = self.tab_manager.active_project_tab_idx() else {
             return Err(QueryError::SetupOutOfRange {
                 setup_idx,
                 setup_count: 0,
             });
         };
-        {
-            let tab = &mut self.tab_manager.tabs[tab_idx];
+        if let Some(tab) = self.tab_manager.project_tab_at_mut(tab_idx) {
             tab.selection.pick_mode = ViewportPickMode::Measure;
             tab.selection.measure_state.stock_caliper.source_mode =
                 MeasureSourceMode::SimulatedStock;
         }
-        let outcome = self.tab_manager.tabs[tab_idx]
+        let outcome = self
+            .tab_manager
+            .project_tab_at(tab_idx)
+            .ok_or(QueryError::SetupOutOfRange {
+                setup_idx,
+                setup_count: 0,
+            })?
             .query_project(
                 ProjectQuery::ProbeSimulatedStock { setup_idx, probe },
                 Some(&self.global_tools),
             )
             .and_then(|o| extract_query_outcome!(o, QueryOutcome::StockCaliper(rep) => rep));
-        let tab = &mut self.tab_manager.tabs[tab_idx];
+        let tab =
+            self.tab_manager
+                .project_tab_at_mut(tab_idx)
+                .ok_or(QueryError::SetupOutOfRange {
+                    setup_idx,
+                    setup_count: 0,
+                })?;
         match outcome {
             Ok(rep) => {
                 tab.selection.measure_state.stock_caliper.last_report = Some(rep.clone());

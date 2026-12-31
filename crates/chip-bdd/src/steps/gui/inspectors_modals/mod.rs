@@ -71,8 +71,6 @@ pub const MODAL_STABILITY_FRAMES: usize = 10;
 
 /// Canonical `egui::Id::unique(...)` modal window IDs audited for 10-frame layout stability.
 pub(super) const WIN_TOOL_LIBRARY: &str = "chipcutter_tool_library_modal";
-pub(super) const WIN_MACHINE_MANAGER: &str = "chipcutter_machine_manager_modal";
-pub(super) const WIN_POST_PROFILE_INSPECTOR: &str = "chipcutter_post_profile_inspector_modal";
 pub(super) const WIN_SETTINGS: &str = "chipcutter_application_settings_modal";
 pub(super) const WIN_PROJECT_PROPERTIES: &str = "chipcutter_project_properties_modal";
 pub(super) const WIN_FLIP_JIG_WIZARD: &str = "chipcutter_flip_jig_wizard_modal";
@@ -346,25 +344,25 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_undo_restores_tool_library_embed,
     );
 
-    // Machine Manager & Post Profile Inspector
+    // Machine Manager & Post Profile Editor Tabs
     reg.given_param(
-        "the {kind:ProfileModalKind} profile dialog is open on the built-in profile",
+        "the {kind:ProfileModalKind} profile editor tab is open on the built-in profile",
         given_profile_modal_open_on_builtin,
     );
     reg.given_param(
-        "a custom {kind:ProfileModalKind} profile has been cloned in the profile dialog",
+        "a custom {kind:ProfileModalKind} profile has been cloned in the profile editor tab",
         given_custom_profile_cloned_in_dialog,
     );
     reg.when_template(
-        "I perform the {action:ProfileModalAction} action in the {kind:ProfileModalKind} profile dialog",
+        "I perform the {action:ProfileModalAction} action in the {kind:ProfileModalKind} profile editor tab",
         when_profile_modal_action,
     );
     reg.then_param(
-        "the {kind:ProfileModalKind} profile dialog stays within 1 px drift across 10 frames",
+        "the {kind:ProfileModalKind} profile editor tab stays within 1 px drift across 10 frames",
         then_verify_profile_modal_stability,
     );
     reg.then_template(
-        "the {kind:ProfileModalKind} profile dialog confirms the {action:ProfileModalAction} result",
+        "the {kind:ProfileModalKind} profile editor tab confirms the {action:ProfileModalAction} result",
         then_verify_profile_modal_action,
     );
 

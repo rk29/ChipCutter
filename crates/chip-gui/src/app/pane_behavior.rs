@@ -74,12 +74,12 @@ impl egui_tiles::Behavior<WorkspacePane> for PaneBehavior<'_> {
 
 impl PaneBehavior<'_> {
     fn ui_cam_browser(&mut self, ui: &mut egui::Ui) {
-        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+        let Some(tab_idx) = self.app.tab_manager.active_project_tab_handle() else {
             return;
         };
         let ctx = ui.ctx().clone();
         let active_machine = self.app.active_machine().cloned();
-        let resolved_active_setup = self.app.tab_manager.tabs[tab_idx]
+        let resolved_active_setup = self.app.tab_manager[tab_idx]
             .workers
             .cached_frame_geo
             .as_ref()
@@ -87,13 +87,13 @@ impl PaneBehavior<'_> {
             .and_then(|r| r.as_ref().ok())
             .cloned();
         egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
-            let eff_cad = self.app.tab_manager.tabs[tab_idx].effective_cad_arc();
+            let eff_cad = self.app.tab_manager[tab_idx].effective_cad_arc();
             let cad_rev = eff_cad.as_ref().map_or(0, |(_, r)| *r);
-            let setup_count = self.app.tab_manager.tabs[tab_idx].project().setups.len();
+            let setup_count = self.app.tab_manager[tab_idx].project().setups.len();
             let cached_setup_machinability: Vec<
                 Option<std::sync::Arc<chip_cam::SetupMachinabilityReport>>,
             > = {
-                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                let tab = &mut self.app.tab_manager[tab_idx];
                 (0..setup_count)
                     .map(|s_idx| {
                         tab.ensure_setup_machinability_cached(
@@ -106,7 +106,7 @@ impl PaneBehavior<'_> {
                     .collect()
             };
             let action = {
-                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                let tab = &mut self.app.tab_manager[tab_idx];
                 let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
                 let part_cad_arcs: std::collections::BTreeMap<
                     String,
@@ -146,10 +146,8 @@ impl PaneBehavior<'_> {
             if let Some(act) = action {
                 match act {
                     BrowserAction::OpenProjectProperties => {
-                        let project_name = self.app.tab_manager.tabs[tab_idx]
-                            .project()
-                            .project_name
-                            .clone();
+                        let project_name =
+                            self.app.tab_manager[tab_idx].project().project_name.clone();
                         self.app
                             .modals
                             .project_properties
@@ -234,7 +232,7 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_viewport_3d(&mut self, ui: &mut egui::Ui) {
-        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+        let Some(tab_idx) = self.app.tab_manager.active_project_tab_handle() else {
             return;
         };
         let avail = ui.available_rect_before_wrap();
@@ -246,7 +244,7 @@ impl PaneBehavior<'_> {
         let camera_navigating = if gizmo_owned {
             false
         } else {
-            self.app.tab_manager.tabs[tab_idx]
+            self.app.tab_manager[tab_idx]
                 .camera
                 .handle_viewport_input(ui, &response)
         };
@@ -255,19 +253,19 @@ impl PaneBehavior<'_> {
                 && !response.clicked_by(egui::PointerButton::Primary)
                 && !response.clicked_by(egui::PointerButton::Secondary));
         {
-            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            let tab = &mut self.app.tab_manager[tab_idx];
             tab.highlight.preview_tab_marker_wcs = None;
             tab.highlight.sketch_preview_polys.clear();
             tab.highlight.sketch_snap_marker = None;
         }
 
-        let pick_mode = self.app.tab_manager.tabs[tab_idx].selection.pick_mode;
+        let pick_mode = self.app.tab_manager[tab_idx].selection.pick_mode;
         if skip_hover_pick {
             // Skip CPU hover raycasting and sketch hit-testing during active orbit, pan, or zoom
             // so camera motion stays fluid and GPU highlight buffers remain cached.
         } else if let ViewportPickMode::Measure = pick_mode {
             let ray_info = response.hover_pos().and_then(|cursor_pos| {
-                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                let cam = &self.app.tab_manager[tab_idx].camera;
                 cam.screen_ray(cursor_pos, avail)
                     .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
             });
@@ -281,13 +279,13 @@ impl PaneBehavior<'_> {
                     right_click,
                 );
             } else {
-                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                let tab = &mut self.app.tab_manager[tab_idx];
                 tab.selection.measure_state.hovered_snap = None;
                 tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
             }
         } else if let ViewportPickMode::PlaceContourTab { setup_idx, op_idx } = pick_mode {
             let ray_info = response.hover_pos().and_then(|cursor_pos| {
-                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                let cam = &self.app.tab_manager[tab_idx].camera;
                 cam.screen_ray(cursor_pos, avail)
                     .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
             });
@@ -305,7 +303,7 @@ impl PaneBehavior<'_> {
             }
         } else if let ViewportPickMode::SketchAuthor { sketch_idx, tool } = pick_mode {
             let ray_info = response.hover_pos().and_then(|cursor_pos| {
-                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                let cam = &self.app.tab_manager[tab_idx].camera;
                 cam.screen_ray(cursor_pos, avail)
                     .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
             });
@@ -327,7 +325,7 @@ impl PaneBehavior<'_> {
             }
         } else if let ViewportPickMode::PlaceFixtureClamp { setup_idx, kind } = pick_mode {
             let ray_opt = response.hover_pos().and_then(|cursor_pos| {
-                self.app.tab_manager.tabs[tab_idx]
+                self.app.tab_manager[tab_idx]
                     .camera
                     .screen_ray(cursor_pos, avail)
             });
@@ -347,13 +345,13 @@ impl PaneBehavior<'_> {
             }
         } else if let ViewportPickMode::PickSetupLayFlatFace { setup_idx } = pick_mode {
             let ray_info = response.hover_pos().and_then(|cursor_pos| {
-                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                let cam = &self.app.tab_manager[tab_idx].camera;
                 cam.screen_ray(cursor_pos, avail)
                     .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
             });
             if let Some((ray, mm_per_px)) = ray_info {
                 let clicked_normal = {
-                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                    let tab = &mut self.app.tab_manager[tab_idx];
                     if let Some(m) = &tab.assets.model {
                         let pick_ray = tab.highlight.world_ray_to_cad_model_space(&ray);
                         let hit =
@@ -378,13 +376,13 @@ impl PaneBehavior<'_> {
             }
         } else if let ViewportPickMode::PickStockAlignFace { setup_idx } = pick_mode {
             let ray_info = response.hover_pos().and_then(|cursor_pos| {
-                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                let cam = &self.app.tab_manager[tab_idx].camera;
                 cam.screen_ray(cursor_pos, avail)
                     .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
             });
             if let Some((ray, mm_per_px)) = ray_info {
                 let clicked_normal = {
-                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                    let tab = &mut self.app.tab_manager[tab_idx];
                     if let Some(m) = &tab.assets.model {
                         let pick_ray = tab.highlight.world_ray_to_cad_model_space(&ray);
                         let hit =
@@ -419,7 +417,7 @@ impl PaneBehavior<'_> {
             let mut was_primary_click = false;
 
             let ray_info = response.hover_pos().and_then(|cursor_pos| {
-                let cam = &self.app.tab_manager.tabs[tab_idx].camera;
+                let cam = &self.app.tab_manager[tab_idx].camera;
                 cam.screen_ray(cursor_pos, avail)
                     .map(|ray| (ray, cam.mm_per_pixel(avail.height())))
             });
@@ -429,7 +427,7 @@ impl PaneBehavior<'_> {
                 } else {
                     self.app.pick_sketch_in_viewport(&ray, mm_per_px)
                 };
-                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                let tab = &mut self.app.tab_manager[tab_idx];
                 tab.highlight.hovered_sketch = sketch_hit;
 
                 if let Some(m) = &tab.assets.model {
@@ -443,7 +441,7 @@ impl PaneBehavior<'_> {
 
             if response.clicked_by(egui::PointerButton::Primary) {
                 was_primary_click = true;
-                let tab = &self.app.tab_manager.tabs[tab_idx];
+                let tab = &self.app.tab_manager[tab_idx];
                 clicked_sketch = tab.highlight.hovered_sketch.clone();
                 clicked_target = tab.highlight.hovered.clone();
             }
@@ -451,12 +449,12 @@ impl PaneBehavior<'_> {
             if was_primary_click {
                 if let Some(sk_hit) = clicked_sketch {
                     self.app.handle_viewport_sketch_click(sk_hit);
-                } else if self.app.tab_manager.tabs[tab_idx].assets.model.is_some() {
+                } else if self.app.tab_manager[tab_idx].assets.model.is_some() {
                     self.app.handle_viewport_pick_click(clicked_target);
-                } else if self.app.tab_manager.tabs[tab_idx].selection.pick_mode
+                } else if self.app.tab_manager[tab_idx].selection.pick_mode
                     == ViewportPickMode::InspectEntity
                 {
-                    self.app.tab_manager.tabs[tab_idx].highlight.selected_sketch = None;
+                    self.app.tab_manager[tab_idx].highlight.selected_sketch = None;
                 }
                 self.app.sync_viewport_scene_state();
             }
@@ -470,7 +468,7 @@ impl PaneBehavior<'_> {
             self.app.viewport_renderer.as_mut(),
             self.app.wgpu_render_state.as_ref(),
         ) {
-            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let tab = &self.app.tab_manager[tab_idx];
             let doc_ref = tab
                 .assets
                 .model
@@ -492,19 +490,14 @@ impl PaneBehavior<'_> {
             );
         }
 
-        if self.app.tab_manager.tabs[tab_idx]
-            .overlay_prefs
-            .show_27pt_dots
+        if self.app.tab_manager[tab_idx].overlay_prefs.show_27pt_dots
             && let InspectorFocus::Setup { setup_idx } =
-                self.app.tab_manager.tabs[tab_idx].selection.inspector_focus
-            && self.app.tab_manager.tabs[tab_idx].selection.setup_tab == SetupTab::Wcs
-            && setup_idx
-                == self.app.tab_manager.tabs[tab_idx]
-                    .selection
-                    .active_setup_idx
+                self.app.tab_manager[tab_idx].selection.inspector_focus
+            && self.app.tab_manager[tab_idx].selection.setup_tab == SetupTab::Wcs
+            && setup_idx == self.app.tab_manager[tab_idx].selection.active_setup_idx
             && let Some(Ok(rs)) = self.app.active_resolved_setup()
         {
-            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            let tab = &mut self.app.tab_manager[tab_idx];
             if let Some(setup) = tab.project().setups.get(setup_idx) {
                 let target_and_anchor = match setup.wcs.origin {
                     WcsOriginMode::StockBoxPoint { anchor } => {
@@ -539,10 +532,10 @@ impl PaneBehavior<'_> {
             }
         }
 
-        draw_view_cube_overlay(ui, avail, &mut self.app.tab_manager.tabs[tab_idx].camera);
+        draw_view_cube_overlay(ui, avail, &mut self.app.tab_manager[tab_idx].camera);
 
         {
-            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let tab = &self.app.tab_manager[tab_idx];
             if tab.highlight.show_fixtures
                 && let Some(ref datum) = tab.highlight.probed_pin_datum
             {
@@ -577,7 +570,7 @@ impl PaneBehavior<'_> {
         }
 
         let (avoid_target_label, guidance_badge, cur_pick_mode) = {
-            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let tab = &self.app.tab_manager[tab_idx];
             let is_op_geom_pick = matches!(
                 tab.selection.pick_mode,
                 ViewportPickMode::OpPlanarFaces { .. }
@@ -685,7 +678,7 @@ impl PaneBehavior<'_> {
             guidance_badge.as_deref(),
             avoid_target_label.as_deref(),
         ) {
-            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            let tab = &mut self.app.tab_manager[tab_idx];
             match g_act {
                 GuidanceHudAction::Done | GuidanceHudAction::Cancel => {
                     tab.selection.sketch_author_start_xy = None;
@@ -712,7 +705,7 @@ impl PaneBehavior<'_> {
             }
         }
         {
-            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let tab = &self.app.tab_manager[tab_idx];
             if let Some(drag_delta) = tab.selection.part_gizmo.active_drag_delta() {
                 let _ =
                     draw_part_gizmo_drag_hud(ui, avail, &drag_delta, tab.project().display_units);
@@ -720,7 +713,7 @@ impl PaneBehavior<'_> {
         }
 
         let (setup_lbl, focused_op_name) = {
-            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let tab = &self.app.tab_manager[tab_idx];
             let sim_active = tab.highlight.is_sim_active();
             let focused_active_op = match tab.selection.inspector_focus {
                 InspectorFocus::Operation { setup_idx, op_idx }
@@ -774,9 +767,9 @@ impl PaneBehavior<'_> {
         };
 
         // Floating Measure hover snap label + Readout Card + Tool B1 Stock Caliper Overlay Card
-        if self.app.tab_manager.tabs[tab_idx].selection.pick_mode == ViewportPickMode::Measure {
+        if self.app.tab_manager[tab_idx].selection.pick_mode == ViewportPickMode::Measure {
             let (m_act, cal_act) = {
-                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                let tab = &mut self.app.tab_manager[tab_idx];
                 if let Some(hov) = &tab.selection.measure_state.hovered_snap {
                     draw_measure_hover_label(
                         ui,
@@ -813,7 +806,7 @@ impl PaneBehavior<'_> {
                         self.app.push_log(format!("Copied measurement: {txt}"));
                     }
                     MeasureCardAction::Clear => {
-                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let tab = &mut self.app.tab_manager[tab_idx];
                         tab.selection.measure_state.clear_measurement();
                         tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
                     }
@@ -827,14 +820,14 @@ impl PaneBehavior<'_> {
                 match cal_act {
                     StockCaliperOverlayAction::SetSourceMode(_)
                     | StockCaliperOverlayAction::SetProbeMode(_) => {
-                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let tab = &mut self.app.tab_manager[tab_idx];
                         tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
                     }
                     StockCaliperOverlayAction::RunProbe(probe) => {
                         let _ = self.app.run_stock_caliper_probe_active_setup(probe);
                     }
                     StockCaliperOverlayAction::Clear => {
-                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let tab = &mut self.app.tab_manager[tab_idx];
                         tab.selection.measure_state.stock_caliper.clear_probe();
                         tab.highlight.measure_state = Some(tab.selection.measure_state.clone());
                     }
@@ -844,7 +837,7 @@ impl PaneBehavior<'_> {
 
         // Compact Reach / Min-R Legend Pill below top-right ViewCube
         {
-            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let tab = &self.app.tab_manager[tab_idx];
             if tab.highlight.show_reach_heatmap {
                 draw_reach_legend_overlay(
                     ui,
@@ -858,7 +851,7 @@ impl PaneBehavior<'_> {
 
         // Compact bottom-left Stock Heatmap Legend Pill (Error / Cutting Speed / Finish Estimate)
         if let Some(legend) = self.app.active_sim_heatmap_legend() {
-            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let tab = &self.app.tab_manager[tab_idx];
             let measure_card_offset = if tab.selection.pick_mode == ViewportPickMode::Measure
                 && tab.selection.measure_state.result.is_some()
             {
@@ -870,7 +863,7 @@ impl PaneBehavior<'_> {
         }
 
         let hud_act = {
-            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            let tab = &mut self.app.tab_manager[tab_idx];
             draw_viewport_bottom_hud(
                 ui,
                 avail,
@@ -890,18 +883,17 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_inspector(&mut self, ui: &mut egui::Ui) {
-        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+        let Some(tab_idx) = self.app.tab_manager.active_project_tab_handle() else {
             return;
         };
-        if self.app.tab_manager.tabs[tab_idx].workspace_mode
-            == crate::app::WorkspaceMode::GCodeBackplot
+        if self.app.tab_manager[tab_idx].workspace_mode == crate::app::WorkspaceMode::GCodeBackplot
         {
             let ctx = ui.ctx().clone();
             let mut bp_action: Option<BackplotInspectorAction> = None;
             egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
                 bp_action = show_backplot_inspector(
                     ui,
-                    &mut self.app.tab_manager.tabs[tab_idx].backplot,
+                    &mut self.app.tab_manager[tab_idx].backplot,
                     &self.app.global_tools,
                     &self.app.machines,
                 );
@@ -912,15 +904,13 @@ impl PaneBehavior<'_> {
                         self.app.trigger_backplot_reverify(&ctx);
                     }
                     BackplotInspectorAction::CancelVerify => {
-                        self.app.tab_manager.tabs[tab_idx]
-                            .backplot
-                            .cancel_in_flight();
+                        self.app.tab_manager[tab_idx].backplot.cancel_in_flight();
                     }
                     BackplotInspectorAction::LoadTargetCad(path) => {
                         match self.app.load_backplot_target_cad_file(&path) {
                             Ok(()) => self.app.trigger_backplot_reverify(&ctx),
                             Err(err) => {
-                                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                                let tab = &mut self.app.tab_manager[tab_idx];
                                 tab.backplot.last_error = Some(err.clone());
                                 tab.logs.push(format!("Backplot target CAD error: {err}"));
                             }
@@ -940,16 +930,16 @@ impl PaneBehavior<'_> {
         let _ = self.app.ensure_frame_geo_cached();
         // Temporarily take `cached_frame_geo` out of the active tab so we can borrow its pre-computed
         // `ResolvedSetup` & `ExtractedSelectionSummary` alongside `&mut tab.project` with zero clones!
-        let mut frame_geo = self.app.tab_manager.tabs[tab_idx]
+        let mut frame_geo = self.app.tab_manager[tab_idx]
             .workers
             .cached_frame_geo
             .take();
 
-        let focus = self.app.tab_manager.tabs[tab_idx].selection.inspector_focus;
+        let focus = self.app.tab_manager[tab_idx].selection.inspector_focus;
         egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
             match focus {
                 InspectorFocus::Setup { setup_idx } => {
-                    let eff_cad = self.app.tab_manager.tabs[tab_idx].effective_cad_arc();
+                    let eff_cad = self.app.tab_manager[tab_idx].effective_cad_arc();
                     let mut open_machine_manager = false;
                     let mut open_post_inspector: Option<String> = None;
                     let mut machine_changed = false;
@@ -959,7 +949,7 @@ impl PaneBehavior<'_> {
                     let mut open_fixture_plate_wizard = false;
                     let mut open_soft_jaw_wizard = false;
                     let (setup_res, pre_model_pose, pre_stock_pose, post_model_pose, post_stock_pose) = {
-                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let tab = &mut self.app.tab_manager[tab_idx];
                         let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
                         let resolved_ref = frame_geo
                             .as_ref()
@@ -1085,10 +1075,10 @@ impl PaneBehavior<'_> {
                     if setup_res.model_transform_changed {
                         self.app.sync_loaded_model_transform();
                         frame_geo = None;
-                        self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo = None;
+                        self.app.tab_manager[tab_idx].workers.cached_frame_geo = None;
                         self.app.sync_viewport_scene_state();
                     } else if setup_res.part_placements_changed {
-                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let tab = &mut self.app.tab_manager[tab_idx];
                         tab.assets.invalidate_composed_cache();
                         tab.assets
                             .sync_active_setup_composed_model(tab.doc_session.doc(), setup_idx);
@@ -1098,7 +1088,7 @@ impl PaneBehavior<'_> {
                     } else if post_model_pose != pre_model_pose || post_stock_pose != pre_stock_pose
                     {
                         frame_geo = None;
-                        self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo = None;
+                        self.app.tab_manager[tab_idx].workers.cached_frame_geo = None;
                         self.app.sync_viewport_scene_state();
                     }
                     if import_fixture_requested {
@@ -1120,7 +1110,7 @@ impl PaneBehavior<'_> {
                     if let Some(new_mid) = switch_machine_id {
                         self.app.request_machine_switch(new_mid, false);
                     } else if setup_res.apply_machine_defaults_requested {
-                        let active_mid = self.app.tab_manager.tabs[tab_idx]
+                        let active_mid = self.app.tab_manager[tab_idx]
                             .project()
                             .effective_machine_id()
                             .to_string();
@@ -1129,25 +1119,22 @@ impl PaneBehavior<'_> {
                         self.app.sync_active_machine_tools();
                     }
                     if open_machine_manager {
-                        let active_mid = self.app.tab_manager.tabs[tab_idx]
+                        let active_mid = self.app.tab_manager[tab_idx]
                             .project()
                             .effective_machine_id()
                             .to_string();
-                        self.app
-                            .modals
-                            .machine_manager
-                            .open_selecting(&self.app.machines, &active_mid);
+                        let _ = self.app.open_machine_editor_tab(Some(&active_mid));
                     }
                     if let Some(pid) = open_post_inspector {
                         self.app.open_post_profile_inspector(Some(&pid));
                     }
                     if setup_res.fit_camera_requested {
-                        self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo =
+                        self.app.tab_manager[tab_idx].workers.cached_frame_geo =
                             frame_geo.take();
                         self.app.fit_scene_to_viewport();
                     }
                     if setup_res.align_camera_requested {
-                        self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo =
+                        self.app.tab_manager[tab_idx].workers.cached_frame_geo =
                             frame_geo.take();
                         self.app.align_camera_to_active_setup();
                     }
@@ -1160,7 +1147,7 @@ impl PaneBehavior<'_> {
                         .as_ref()
                         .is_some_and(|st| st.capture.expand_machinability);
                     let op_action = {
-                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let tab = &mut self.app.tab_manager[tab_idx];
                         let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
                         let resolved_opt = frame_geo
                             .as_ref()
@@ -1319,7 +1306,7 @@ impl PaneBehavior<'_> {
                             frame_geo = None;
                         }
                         Some(OperationInspectorAction::OpenProjectMaterial) => {
-                            self.app.tab_manager.tabs[tab_idx].selection.inspector_focus =
+                            self.app.tab_manager[tab_idx].selection.inspector_focus =
                                 InspectorFocus::Project;
                             frame_geo = None;
                         }
@@ -1331,7 +1318,7 @@ impl PaneBehavior<'_> {
                 }
                 InspectorFocus::Model { model_idx } => {
                     let res = {
-                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let tab = &mut self.app.tab_manager[tab_idx];
                         let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
                         let project = tab.doc_session.doc();
                         show_model_inspector(
@@ -1350,12 +1337,12 @@ impl PaneBehavior<'_> {
                         if res.actions.is_empty() {
                             (false, false, false)
                         } else {
-                            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                            let tab = &mut self.app.tab_manager[tab_idx];
                             apply_model_inspector_actions(&mut tab.doc_session, &res.actions)
                         };
                     if role_changed {
                         self.app.reload_fixture_models_from_disk();
-                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let tab = &mut self.app.tab_manager[tab_idx];
                         tab.sim_panel.cancel_in_flight();
                         tab.sim_panel.active_result = None;
                         tab.gcode_panel.invalidate_preview();
@@ -1371,7 +1358,7 @@ impl PaneBehavior<'_> {
                         frame_geo = None;
                     }
                     if res.open_active_setup_requested {
-                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let tab = &mut self.app.tab_manager[tab_idx];
                         if !tab.project().setups.is_empty() {
                             let target_setup = tab
                                 .selection
@@ -1391,7 +1378,7 @@ impl PaneBehavior<'_> {
                 }
                 InspectorFocus::Project => {
                     let pp_actions = {
-                        let tab = &self.app.tab_manager.tabs[tab_idx];
+                        let tab = &self.app.tab_manager[tab_idx];
                         show_project_inspector(
                             ui,
                             ProjectPropertiesCtx {
@@ -1404,9 +1391,9 @@ impl PaneBehavior<'_> {
                     self.app.apply_project_properties_actions(pp_actions);
                 }
                 InspectorFocus::KeepOutRegion { region_idx } => {
-                    let eval_ctx = self.app.tab_manager.tabs[tab_idx].eval_context();
+                    let eval_ctx = self.app.tab_manager[tab_idx].eval_context();
                     let act = {
-                        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                        let tab = &mut self.app.tab_manager[tab_idx];
                         show_keepout_inspector(
                             ui,
                             KeepOutInspectorCtx {
@@ -1434,7 +1421,7 @@ impl PaneBehavior<'_> {
                 }
                 InspectorFocus::ProjectTool { tool_idx } => {
                     let act = {
-                        let tab = &self.app.tab_manager.tabs[tab_idx];
+                        let tab = &self.app.tab_manager[tab_idx];
                         show_project_tool_inspector(
                             ui,
                             ProjectToolInspectorCtx {
@@ -1451,7 +1438,7 @@ impl PaneBehavior<'_> {
                             }
                             ProjectToolInspectorAction::SyncFromMachineLibrary(tid) => {
                                 if let Some(gt) = self.app.global_tools.tool(&tid).cloned() {
-                                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                                    let tab = &mut self.app.tab_manager[tab_idx];
                                     let lbl = gt.summary_label();
                                     if tab
                                         .execute_command_with_context(
@@ -1475,7 +1462,7 @@ impl PaneBehavior<'_> {
                                 }
                             }
                             ProjectToolInspectorAction::RemoveFromProject(tid) => {
-                                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                                let tab = &mut self.app.tab_manager[tab_idx];
                                 if let Ok(CommandOutcome::ProjectToolRemoved {
                                     remaining_tools,
                                     ..
@@ -1501,7 +1488,7 @@ impl PaneBehavior<'_> {
                                 }
                             }
                             ProjectToolInspectorAction::FocusOperation { setup_idx, op_idx } => {
-                                let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                                let tab = &mut self.app.tab_manager[tab_idx];
                                 tab.selection.active_setup_idx = setup_idx;
                                 tab.selection.inspector_focus =
                                     InspectorFocus::Operation { setup_idx, op_idx };
@@ -1521,7 +1508,7 @@ impl PaneBehavior<'_> {
             }
         });
 
-        if let Some(tab) = self.app.tab_manager.tabs.get_mut(tab_idx)
+        if let Some(tab) = self.app.tab_manager.project_tab_at_mut(tab_idx.0)
             && tab.workers.cached_frame_geo.is_none()
         {
             tab.workers.cached_frame_geo = frame_geo;
@@ -1529,11 +1516,11 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_cad_entity_inspector(&mut self, ui: &mut egui::Ui) {
-        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+        let Some(tab_idx) = self.app.tab_manager.active_project_tab_handle() else {
             return;
         };
-        let eval_ctx = self.app.tab_manager.tabs[tab_idx].eval_context();
-        let tab = &mut self.app.tab_manager.tabs[tab_idx];
+        let eval_ctx = self.app.tab_manager[tab_idx].eval_context();
+        let tab = &mut self.app.tab_manager[tab_idx];
         let mut qctx = QueryContext::empty();
         if let Some(m) = &tab.assets.model {
             qctx = qctx.with_primary_cad(m.doc.as_ref());
@@ -1565,15 +1552,15 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_sketch_inspector(&mut self, ui: &mut egui::Ui, sketch_idx: usize) -> bool {
-        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+        let Some(tab_idx) = self.app.tab_manager.active_project_tab_handle() else {
             return false;
         };
-        let eval_ctx = self.app.tab_manager.tabs[tab_idx].eval_context();
-        let has_cad_model = self.app.tab_manager.tabs[tab_idx].assets.model.is_some();
-        let proj_path = self.app.tab_manager.tabs[tab_idx].virtual_project_file_path();
+        let eval_ctx = self.app.tab_manager[tab_idx].eval_context();
+        let has_cad_model = self.app.tab_manager[tab_idx].assets.model.is_some();
+        let proj_path = self.app.tab_manager[tab_idx].virtual_project_file_path();
         let sketch_inspect_res: Option<Result<chip_sketch::SketchInspectionReport, String>> = {
             use std::hash::{Hash as _, Hasher as _};
-            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let tab = &self.app.tab_manager[tab_idx];
             tab.project().sketches.get(sketch_idx).map(|sk| {
                 let cad_rev = tab.effective_cad_arc().map_or(0, |(_, r)| r);
                 let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1612,7 +1599,7 @@ impl PaneBehavior<'_> {
             })
         };
         let act = {
-            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            let tab = &mut self.app.tab_manager[tab_idx];
             show_sketch_inspector_with_report(
                 ui,
                 SketchInspectorCtx {
@@ -1634,16 +1621,16 @@ impl PaneBehavior<'_> {
         if let Some(action) = act {
             match action {
                 SketchInspectorAction::LookAtSketch(idx) => {
-                    self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo = None;
+                    self.app.tab_manager[tab_idx].workers.cached_frame_geo = None;
                     invalidated = true;
                     self.app.align_camera_to_sketch(idx);
                 }
                 SketchInspectorAction::InvalidateFrameCache => {
-                    self.app.tab_manager.tabs[tab_idx].workers.cached_frame_geo = None;
+                    self.app.tab_manager[tab_idx].workers.cached_frame_geo = None;
                     invalidated = true;
                 }
                 SketchInspectorAction::FocusOperation { setup_idx, op_idx } => {
-                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                    let tab = &mut self.app.tab_manager[tab_idx];
                     tab.workers.cached_frame_geo = None;
                     invalidated = true;
                     tab.selection.inspector_focus = InspectorFocus::Operation { setup_idx, op_idx };
@@ -1655,14 +1642,13 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_simulation(&mut self, ui: &mut egui::Ui) {
-        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+        let Some(tab_idx) = self.app.tab_manager.active_project_tab_handle() else {
             return;
         };
-        if self.app.tab_manager.tabs[tab_idx].workspace_mode
-            == crate::app::WorkspaceMode::GCodeBackplot
+        if self.app.tab_manager[tab_idx].workspace_mode == crate::app::WorkspaceMode::GCodeBackplot
         {
             egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-                let bp = &mut self.app.tab_manager.tabs[tab_idx].backplot;
+                let bp = &mut self.app.tab_manager[tab_idx].backplot;
                 let total_sec = bp
                     .sim_panel
                     .active_result
@@ -1740,10 +1726,10 @@ impl PaneBehavior<'_> {
         }
         let mut pending_action: Option<SimulationUiAction> = None;
         egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-            let eff_cad = self.app.tab_manager.tabs[tab_idx].effective_cad_arc();
+            let eff_cad = self.app.tab_manager[tab_idx].effective_cad_arc();
             let cad_doc = eff_cad.as_ref().map(|(d, _)| d);
             let cad_rev = eff_cad.as_ref().map_or(0, |(_, r)| *r);
-            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            let tab = &mut self.app.tab_manager[tab_idx];
             let proj_dir = tab
                 .session
                 .project_file_path
@@ -1771,7 +1757,7 @@ impl PaneBehavior<'_> {
                 }
                 SimulationUiAction::CenterCameraWcs(pt_wcs) => {
                     if let Some(Ok(rs)) = self.app.active_resolved_setup() {
-                        self.app.tab_manager.tabs[tab_idx].camera.target_mm =
+                        self.app.tab_manager[tab_idx].camera.target_mm =
                             rs.frame.local_to_world_point(pt_wcs);
                     }
                 }
@@ -1786,18 +1772,15 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_gcode_preview(&mut self, ui: &mut egui::Ui) {
-        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+        let Some(tab_idx) = self.app.tab_manager.active_project_tab_handle() else {
             return;
         };
-        if self.app.tab_manager.tabs[tab_idx].workspace_mode
-            == crate::app::WorkspaceMode::GCodeBackplot
+        if self.app.tab_manager[tab_idx].workspace_mode == crate::app::WorkspaceMode::GCodeBackplot
         {
             let mut bp_act: Option<BackplotGCodeUiAction> = None;
             egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-                bp_act = show_backplot_gcode_preview_ui(
-                    ui,
-                    &mut self.app.tab_manager.tabs[tab_idx].backplot,
-                );
+                bp_act =
+                    show_backplot_gcode_preview_ui(ui, &mut self.app.tab_manager[tab_idx].backplot);
             });
             if let Some(BackplotGCodeUiAction::SelectLine(ln)) = bp_act {
                 self.app.jump_to_backplot_line(ln);
@@ -1807,11 +1790,11 @@ impl PaneBehavior<'_> {
         let ctx = ui.ctx().clone();
         let mut pending_action: Option<GCodeUiAction> = None;
         egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-            let eff_cad = self.app.tab_manager.tabs[tab_idx].effective_cad_arc();
+            let eff_cad = self.app.tab_manager[tab_idx].effective_cad_arc();
             let cad_doc = eff_cad.as_ref().map(|(d, _)| d);
             let cad_rev = eff_cad.as_ref().map_or(0, |(_, r)| *r);
-            let virtual_proj_path = self.app.tab_manager.tabs[tab_idx].virtual_project_file_path();
-            let tab = &mut self.app.tab_manager.tabs[tab_idx];
+            let virtual_proj_path = self.app.tab_manager[tab_idx].virtual_project_file_path();
+            let tab = &mut self.app.tab_manager[tab_idx];
             pending_action = tab.gcode_panel.show_ui(
                 ui,
                 GCodePanelCtx {
@@ -1842,7 +1825,7 @@ impl PaneBehavior<'_> {
                     setup_idx,
                     profile_id,
                 } => {
-                    if let Some(tab) = self.app.tab_manager.tabs.get_mut(tab_idx) {
+                    if let Some(tab) = self.app.tab_manager.project_tab_at_mut(tab_idx.0) {
                         let _ = tab.execute_command(ProjectCommand::SetSetupPostProfile {
                             setup_idx,
                             post_profile: profile_id,
@@ -1856,15 +1839,14 @@ impl PaneBehavior<'_> {
     }
 
     fn ui_diagnostics(&mut self, ui: &mut egui::Ui) {
-        let Some(tab_idx) = self.app.tab_manager.active_tab_idx else {
+        let Some(tab_idx) = self.app.tab_manager.active_project_tab_handle() else {
             return;
         };
-        if self.app.tab_manager.tabs[tab_idx].workspace_mode
-            == crate::app::WorkspaceMode::GCodeBackplot
+        if self.app.tab_manager[tab_idx].workspace_mode == crate::app::WorkspaceMode::GCodeBackplot
         {
             let mut bp_act: Option<BackplotDiagnosticsAction> = None;
             egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-                let tab = &self.app.tab_manager.tabs[tab_idx];
+                let tab = &self.app.tab_manager[tab_idx];
                 bp_act = show_backplot_diagnostics_panel(ui, &tab.backplot, &tab.logs);
             });
             if let Some(act) = bp_act {
@@ -1883,15 +1865,13 @@ impl PaneBehavior<'_> {
         let mut diag_action: Option<DiagnosticsPanelAction> = None;
         let active_machine = self.app.active_machine().cloned();
         egui::Frame::NONE.inner_margin(6.0).show(ui, |ui| {
-            let active_setup_idx = self.app.tab_manager.tabs[tab_idx]
-                .selection
-                .active_setup_idx;
-            let cached_mach = self.app.tab_manager.tabs[tab_idx].ensure_setup_machinability_cached(
+            let active_setup_idx = self.app.tab_manager[tab_idx].selection.active_setup_idx;
+            let cached_mach = self.app.tab_manager[tab_idx].ensure_setup_machinability_cached(
                 active_setup_idx,
                 &self.app.global_tools,
                 active_machine.as_ref(),
             );
-            let tab = &self.app.tab_manager.tabs[tab_idx];
+            let tab = &self.app.tab_manager[tab_idx];
             let loaded_cad = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
             let cad_rev = tab.effective_cad_arc().map_or(0, |(_, r)| r);
             diag_action = show_diagnostics_panel_with_session(
@@ -1916,7 +1896,7 @@ impl PaneBehavior<'_> {
                     self.app.jump_to_sim_diagnostic(&diag);
                 }
                 DiagnosticsPanelAction::FocusOperation { setup_idx, op_idx } => {
-                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                    let tab = &mut self.app.tab_manager[tab_idx];
                     tab.selection.active_setup_idx = setup_idx;
                     tab.selection.inspector_focus = InspectorFocus::Operation { setup_idx, op_idx };
                     tab.selection.op_tab = OperationTab::Tool;
@@ -1928,7 +1908,7 @@ impl PaneBehavior<'_> {
                     op_idx,
                     fix,
                 } => {
-                    let tab = &mut self.app.tab_manager.tabs[tab_idx];
+                    let tab = &mut self.app.tab_manager[tab_idx];
                     if let Some(setup) = tab.project().setups.get(setup_idx)
                         && op_idx < setup.operations.len()
                     {

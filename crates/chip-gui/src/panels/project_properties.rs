@@ -51,6 +51,7 @@ pub struct ProjectPropertiesActions {
     pub rename_project: Option<String>,
     pub display_units_changed: Option<DisplayUnit>,
     pub switch_machine_id: Option<String>,
+    pub link_machine_file: Option<String>,
     pub open_machine_manager: bool,
     pub workpiece_material_changed: Option<ProjectMaterialSelection>,
     pub workpiece_material_coalesce: bool,
@@ -114,53 +115,100 @@ pub fn show_project_properties_cards(
                 });
 
                 let active_mid = pctx.project.effective_machine_id();
+                let active_machine_file = pctx.project.machine_file.as_deref();
                 let active_machine = pctx
                     .machines
                     .iter()
                     .find(|m| m.id.eq_ignore_ascii_case(active_mid))
                     .or_else(|| pctx.machines.first());
-                let active_label = active_machine.map_or(active_mid, |m| m.name.as_str());
+                let active_label = active_machine_file.map_or_else(
+                    || {
+                        active_machine
+                            .map_or(active_mid, |m| m.name.as_str())
+                            .to_string()
+                    },
+                    ToString::to_string,
+                );
+                let machine_badge = if let Some(rel) = active_machine_file {
+                    (format!("[External File: {rel}]"), BadgeTone::Info)
+                } else if active_machine.is_none_or(|m| m.is_builtin) {
+                    ("[Built-in Preset]".to_string(), BadgeTone::Neutral)
+                } else {
+                    ("[Library Preset]".to_string(), BadgeTone::Accent)
+                };
                 let machine_tip = "Target CNC machine profile for travel envelope, spindle RPM limits, and tool library";
                 grid_row(ui, "Target CNC Machine", Some(machine_tip), |ui| {
-                    egui::ComboBox::from_id_salt((id_scope, "project_props_machine_cb"))
-                        .width(control_width)
-                        .truncate()
-                        .selected_text(active_label)
-                        .show_ui(ui, |ui| {
-                            for m in pctx.machines {
-                                let tag = if m.is_builtin {
-                                    "[Built-In]"
-                                } else {
-                                    "[Custom]"
-                                };
-                                let is_cur = m.id.eq_ignore_ascii_case(active_mid);
-                                if ui
-                                    .selectable_label(
-                                        is_cur,
-                                        format!("{} {} ({} tools)", m.name, tag, m.tools.len()),
-                                    )
-                                    .on_hover_text(
-                                        "Switch this project's target CNC machine profile",
-                                    )
-                                    .clicked()
-                                    && !is_cur
-                                {
-                                    actions.switch_machine_id = Some(m.id.clone());
-                                }
+                    ui.vertical(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            badge_pill(ui, &machine_badge.0, machine_badge.1);
+                            egui::ComboBox::from_id_salt((id_scope, "project_props_machine_cb"))
+                                .width(control_width)
+                                .truncate()
+                                .selected_text(&active_label)
+                                .show_ui(ui, |ui| {
+                                    for m in pctx.machines {
+                                        let tag = if m.is_builtin {
+                                            "[Built-In]"
+                                        } else {
+                                            "[Custom]"
+                                        };
+                                        let is_cur = active_machine_file.is_none()
+                                            && m.id.eq_ignore_ascii_case(active_mid);
+                                        if ui
+                                            .selectable_label(
+                                                is_cur,
+                                                format!("{} {} ({} tools)", m.name, tag, m.tools.len()),
+                                            )
+                                            .on_hover_text(
+                                                "Select this library machine preset (clears any external .machine.toml link)",
+                                            )
+                                            .clicked()
+                                            && !is_cur
+                                        {
+                                            actions.switch_machine_id = Some(m.id.clone());
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text(machine_tip);
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .small_button("Link .machine.toml File...")
+                                .on_hover_text(
+                                    "Link an external portable .machine.toml file relative to this project (clears machine_id)",
+                                )
+                                .clicked()
+                                && let Some(picked) = rfd::FileDialog::new()
+                                    .add_filter("ChipCutter Machine", &["toml"])
+                                    .pick_file()
+                            {
+                                let rel = pctx
+                                    .project_file_path
+                                    .and_then(Path::parent)
+                                    .and_then(|dir| picked.strip_prefix(dir).ok())
+                                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                                    .unwrap_or_else(|| {
+                                        picked
+                                            .file_name()
+                                            .map(|n| format!("machines/{}", n.to_string_lossy()))
+                                            .unwrap_or_else(|| {
+                                                picked.to_string_lossy().replace('\\', "/")
+                                            })
+                                    });
+                                actions.link_machine_file = Some(rel);
                             }
-                        })
-                        .response
-                        .on_hover_text(machine_tip);
-
-                    if ui
-                        .button("Manage Machines...")
-                        .on_hover_text(
-                            "Open Machine Manager to inspect, clone, or configure CNC machine profiles",
-                        )
-                        .clicked()
-                    {
-                        actions.open_machine_manager = true;
-                    }
+                            if ui
+                                .small_button("Manage Machines...")
+                                .on_hover_text(
+                                    "Open a Machine Definition editor tab to inspect, edit, or save CNC machine profiles",
+                                )
+                                .clicked()
+                            {
+                                actions.open_machine_manager = true;
+                            }
+                        });
+                    });
                 });
             });
         },
@@ -875,7 +923,8 @@ mod tests {
         }
 
         // Click Manage Machines...
-        let mm_pos = texts2
+        let (texts3, _) = run_frame(Vec::new(), &mut state, &project, None, &mut time);
+        let mm_pos = texts3
             .iter()
             .find(|(t, _)| t == "Manage Machines...")
             .expect("Manage Machines... button must render")

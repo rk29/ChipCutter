@@ -144,67 +144,67 @@ Feature: Desktop Operation, Setup, and Sketch Inspectors and Configuration Dialo
   Scenario: Machine Manager keeps built-in machine profiles read-only when deletion is attempted
     Given an open desktop workspace
     And a built-in read-only machine profile
-    And the machine profile dialog is open on the built-in profile
-    When I perform the delete-builtin action in the machine profile dialog
-    Then the machine profile dialog stays within 1 px drift across 10 frames
-    And the machine profile dialog confirms the delete-builtin result
+    And the machine profile editor tab is open on the built-in profile
+    When I perform the delete-builtin action in the machine profile editor tab
+    Then the machine profile editor tab stays within 1 px drift across 10 frames
+    And the machine profile editor tab confirms the delete-builtin result
 
   @gui
   Scenario: Cloning a custom machine profile in Machine Manager adds the custom profile
     Given an open desktop workspace
     And a built-in read-only machine profile
-    And the machine profile dialog is open on the built-in profile
-    When I perform the clone-custom action in the machine profile dialog
-    Then the machine profile dialog confirms the clone-custom result
+    And the machine profile editor tab is open on the built-in profile
+    When I perform the clone-custom action in the machine profile editor tab
+    Then the machine profile editor tab confirms the clone-custom result
 
   @gui
   Scenario: Editing a custom machine profile in Machine Manager persists updated spindle speed
     Given an open desktop workspace
     And a built-in read-only machine profile
-    And a custom machine profile has been cloned in the profile dialog
-    When I perform the edit-custom action in the machine profile dialog
-    Then the machine profile dialog confirms the edit-custom result
+    And a custom machine profile has been cloned in the profile editor tab
+    When I perform the edit-custom action in the machine profile editor tab
+    Then the machine profile editor tab confirms the edit-custom result
 
   @gui
   Scenario: Deleting a custom machine profile in Machine Manager removes the custom profile while retaining the built-in profile
     Given an open desktop workspace
     And a built-in read-only machine profile
-    And a custom machine profile has been cloned in the profile dialog
-    When I perform the delete-custom action in the machine profile dialog
-    Then the machine profile dialog confirms the delete-custom result
+    And a custom machine profile has been cloned in the profile editor tab
+    When I perform the delete-custom action in the machine profile editor tab
+    Then the machine profile editor tab confirms the delete-custom result
 
   @gui
-  Scenario: Post-Processor Profile dialog keeps built-in profiles read-only when deletion is attempted
+  Scenario: Post-Processor Profile editor tab keeps built-in profiles read-only when deletion is attempted
     Given an open desktop workspace
     And a built-in read-only post-processor profile
-    And the post-processor profile dialog is open on the built-in profile
-    When I perform the delete-builtin action in the post-processor profile dialog
-    Then the post-processor profile dialog stays within 1 px drift across 10 frames
-    And the post-processor profile dialog confirms the delete-builtin result
+    And the post-processor profile editor tab is open on the built-in profile
+    When I perform the delete-builtin action in the post-processor profile editor tab
+    Then the post-processor profile editor tab stays within 1 px drift across 10 frames
+    And the post-processor profile editor tab confirms the delete-builtin result
 
   @gui
-  Scenario: Cloning a custom post-processor profile in the Post-Processor Profile dialog adds the custom profile
+  Scenario: Cloning a custom post-processor profile in the Post-Processor Profile editor tab adds the custom profile
     Given an open desktop workspace
     And a built-in read-only post-processor profile
-    And the post-processor profile dialog is open on the built-in profile
-    When I perform the clone-custom action in the post-processor profile dialog
-    Then the post-processor profile dialog confirms the clone-custom result
+    And the post-processor profile editor tab is open on the built-in profile
+    When I perform the clone-custom action in the post-processor profile editor tab
+    Then the post-processor profile editor tab confirms the clone-custom result
 
   @gui
-  Scenario: Editing a custom post-processor profile in the Post-Processor Profile dialog persists coordinate decimals
+  Scenario: Editing a custom post-processor profile in the Post-Processor Profile editor tab persists coordinate decimals
     Given an open desktop workspace
     And a built-in read-only post-processor profile
-    And a custom post-processor profile has been cloned in the profile dialog
-    When I perform the edit-custom action in the post-processor profile dialog
-    Then the post-processor profile dialog confirms the edit-custom result
+    And a custom post-processor profile has been cloned in the profile editor tab
+    When I perform the edit-custom action in the post-processor profile editor tab
+    Then the post-processor profile editor tab confirms the edit-custom result
 
   @gui
   Scenario: Deleting a custom post-processor profile removes it while retaining the built-in profile
     Given an open desktop workspace
     And a built-in read-only post-processor profile
-    And a custom post-processor profile has been cloned in the profile dialog
-    When I perform the delete-custom action in the post-processor profile dialog
-    Then the post-processor profile dialog confirms the delete-custom result
+    And a custom post-processor profile has been cloned in the profile editor tab
+    When I perform the delete-custom action in the post-processor profile editor tab
+    Then the post-processor profile editor tab confirms the delete-custom result
 
   @gui
   Scenario: Application Settings dialog renders all sections and toggles theme, display units, and startup preferences

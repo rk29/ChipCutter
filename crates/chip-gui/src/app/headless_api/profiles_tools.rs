@@ -103,7 +103,7 @@ impl ChipCutterApp {
         session.execute(cmd).map_err(map_post_lib_err)
     }
 
-    fn upsert_custom_machine(&mut self, machine: &MachineDefinition, select_if_inserted: bool) {
+    fn upsert_custom_machine(&mut self, machine: &MachineDefinition, _select_if_inserted: bool) {
         if let Some(existing) = self
             .machines
             .iter_mut()
@@ -112,9 +112,6 @@ impl ChipCutterApp {
             *existing = machine.clone();
         } else {
             self.machines.push(machine.clone());
-            if select_if_inserted {
-                self.modals.machine_manager.selected_idx = self.machines.len().saturating_sub(1);
-            }
         }
     }
 
@@ -122,16 +119,13 @@ impl ChipCutterApp {
         &mut self,
         profile: &PostProfile,
         fallback_discovered: Option<Vec<PostProfile>>,
-        select_if_inserted: bool,
+        _select_if_inserted: bool,
     ) {
-        let Some(tab) = self.tab_manager.active_tab_mut() else {
-            return;
-        };
-        let profiles = tab.gcode_panel.available_profiles_mut();
+        let mut profiles = self.post_profile_session.profiles().to_vec();
         if profiles.is_empty()
-            && let Some(discovered) = fallback_discovered
+            && let Some(discovered) = fallback_discovered.clone()
         {
-            *profiles = discovered;
+            profiles = discovered;
         }
         if let Some(existing) = profiles
             .iter_mut()
@@ -140,11 +134,26 @@ impl ChipCutterApp {
             *existing = profile.clone();
         } else {
             profiles.push(profile.clone());
-            if select_if_inserted {
-                self.modals.post_profile_inspector.selected_idx = profiles.len().saturating_sub(1);
-            }
         }
-        tab.gcode_panel.invalidate_preview();
+        self.post_profile_session = PostProfileSession::in_memory(profiles);
+
+        for tab in self.tab_manager.iter_project_tabs_mut() {
+            let p_list = tab.gcode_panel.available_profiles_mut();
+            if p_list.is_empty()
+                && let Some(discovered) = fallback_discovered.clone()
+            {
+                *p_list = discovered;
+            }
+            if let Some(existing) = p_list
+                .iter_mut()
+                .find(|p| !p.is_builtin && p.id.eq_ignore_ascii_case(&profile.id))
+            {
+                *existing = profile.clone();
+            } else {
+                p_list.push(profile.clone());
+            }
+            tab.gcode_panel.invalidate_preview();
+        }
     }
 
     /// Imports a Fusion 360 `.json` or `.tools` archive through
@@ -204,7 +213,9 @@ impl ChipCutterApp {
             cloned.tools.len()
         );
         self.push_log(format!("[MACHINES] {msg}"));
-        self.modals.machine_manager.status_banner = Some((false, msg));
+        if let Some(mt) = self.tab_manager.active_machine_tab_mut() {
+            mt.status_banner = Some((false, msg));
+        }
         Ok(cloned)
     }
 
@@ -247,9 +258,6 @@ impl ChipCutterApp {
         )?;
         self.machines
             .retain(|m| m.is_builtin || !m.id.eq_ignore_ascii_case(id));
-        if self.modals.machine_manager.selected_idx >= self.machines.len() {
-            self.modals.machine_manager.selected_idx = self.machines.len().saturating_sub(1);
-        }
         self.push_log(format!("[MACHINES] Deleted custom machine '{id}'."));
         Ok(())
     }
@@ -488,7 +496,9 @@ impl ChipCutterApp {
             src_name, cloned.name, cloned.id, dest_str
         );
         self.push_log(format!("[POST] {msg}"));
-        self.modals.post_profile_inspector.status_banner = Some((false, msg));
+        if let Some(pt) = self.tab_manager.active_post_tab_mut() {
+            pt.status_banner = Some((false, msg));
+        }
         Ok(cloned)
     }
 
@@ -529,12 +539,12 @@ impl ChipCutterApp {
             config_dir,
             PostProfileCommand::DeleteUserPostProfile { id: id.to_string() },
         )?;
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
+        let mut kept = self.post_profile_session.profiles().to_vec();
+        kept.retain(|p| p.is_builtin || !p.id.eq_ignore_ascii_case(id));
+        self.post_profile_session = PostProfileSession::in_memory(kept);
+        for tab in self.tab_manager.iter_project_tabs_mut() {
             let profiles = tab.gcode_panel.available_profiles_mut();
             profiles.retain(|p| p.is_builtin || !p.id.eq_ignore_ascii_case(id));
-            if self.modals.post_profile_inspector.selected_idx >= profiles.len() {
-                self.modals.post_profile_inspector.selected_idx = profiles.len().saturating_sub(1);
-            }
             tab.gcode_panel.invalidate_preview();
         }
         self.push_log(format!("[POST] Deleted custom post profile '{id}'."));

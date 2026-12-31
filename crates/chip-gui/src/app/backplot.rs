@@ -519,7 +519,7 @@ impl ChipCutterApp {
     /// Polls completed background backplot verification results across all open tabs.
     pub fn poll_backplot_worker(&mut self, egui_ctx: &egui::Context) {
         let tab_ids: Vec<crate::app::tabs::TabId> =
-            self.tab_manager.tabs.iter().map(|t| t.id).collect();
+            self.tab_manager.iter_project_tabs().map(|t| t.id).collect();
         for tab_id in tab_ids {
             let _ = self.poll_backplot_worker_for_tab(tab_id, egui_ctx);
         }

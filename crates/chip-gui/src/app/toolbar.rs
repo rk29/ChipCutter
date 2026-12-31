@@ -138,7 +138,8 @@ impl ChipCutterApp {
 
     fn draw_quick_toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let tok = ThemeTokens::for_theme(self.theme);
-        let has_tab = !self.tab_manager.is_welcome_view();
+        let has_any_tab = !self.tab_manager.is_welcome_view();
+        let has_tab = self.tab_manager.active_tab().is_some();
         let (
             has_model,
             can_undo,
@@ -165,6 +166,28 @@ impl ChipCutterApp {
                     tab.workers.dispatcher.batch_progress(),
                     tab.sim_panel.in_flight_progress(),
                 ),
+            )
+        } else if let Some(mt) = self.tab_manager.active_machine_tab() {
+            (
+                false,
+                mt.can_undo(),
+                mt.can_redo(),
+                0,
+                "Machine Definition".to_string(),
+                false,
+                false,
+                None,
+            )
+        } else if let Some(pt) = self.tab_manager.active_post_tab() {
+            (
+                false,
+                pt.can_undo(),
+                pt.can_redo(),
+                0,
+                "Post-Processor".to_string(),
+                false,
+                false,
+                None,
             )
         } else {
             (
@@ -200,17 +223,19 @@ impl ChipCutterApp {
                     {
                         self.open_project_dialog(ctx);
                     }
-                    ui.add_enabled_ui(has_tab, |ui| {
+                    ui.add_enabled_ui(has_any_tab, |ui| {
                         if icon_button(
                             ui,
                             IconKind::Save,
                             Some("Save"),
-                            "Save .chip.toml Project (Ctrl+S)",
+                            "Save Active Document (Ctrl+S)",
                         )
                         .clicked()
                         {
-                            self.save_project_dialog();
+                            self.save_active_document_dialog();
                         }
+                    });
+                    ui.add_enabled_ui(has_tab, |ui| {
                         if icon_button(
                             ui,
                             IconKind::BundleZip,

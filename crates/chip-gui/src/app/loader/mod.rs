@@ -11,8 +11,8 @@ use chip_demos::SampleId;
 use chip_project::{
     ProjectDocument, ProjectSession, builtin_sample_asset_filename, compute_sha256_hex,
     create_private_temp_extract_dir, export_chipz_bundle, external_or_suspicious_assets_referenced,
-    is_builtin_asset_uri, is_chipz_path, is_flatpak_document_portal_path,
-    resolve_builtin_sample_asset_bytes, resolve_model_path, unpack_chipz_bundle,
+    is_builtin_asset_uri, is_flatpak_document_portal_path, resolve_builtin_sample_asset_bytes,
+    resolve_model_path, unpack_chipz_bundle,
 };
 
 use crate::{
@@ -265,16 +265,12 @@ impl ChipCutterApp {
     pub(crate) fn open_project_dialog(&mut self, ctx: &egui::Context) {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter(
-                "ChipCutter Project & Portable Bundle (.chip.toml, .chipz)",
+                "ChipCutter Workspace (.chip.toml, .chipz, .machine.toml, .post.toml)",
                 &["toml", "TOML", "chipz", "CHIPZ"],
             )
             .pick_file()
         {
-            if is_chipz_path(&path) {
-                self.load_chipz_from_disk(&path, ctx.clone());
-            } else {
-                self.load_project_from_disk(&path, ctx.clone());
-            }
+            self.open_any_path(&path, ctx.clone());
         }
     }
 
@@ -783,7 +779,7 @@ impl ChipCutterApp {
     /// switching tabs mid-load, mid-generation, or mid-simulation never drops results or steals
     /// active focus.
     pub(crate) fn poll_background_jobs(&mut self, egui_ctx: &egui::Context) {
-        let tab_ids: Vec<TabId> = self.tab_manager.tabs.iter().map(|t| t.id).collect();
+        let tab_ids: Vec<TabId> = self.tab_manager.iter_project_tabs().map(|t| t.id).collect();
         let mut any_progress = false;
 
         for tab_id in tab_ids {

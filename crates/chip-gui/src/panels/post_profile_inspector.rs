@@ -1,17 +1,24 @@
+//! First-class **Post-Processor Profile** document tab UI (`[P]`) rendered directly inside
+//! `egui::CentralPanel` with a collapsible read-only Library sidebar and copy-on-write built-in
+//! auto-forking on first edit (`p64-m2`).
+
 use std::path::PathBuf;
 
 use chip_cam::RotaryUnwindMode;
 use chip_post::{
-    ArcCenterMode, CommentStyle, LineNumberConfig, PostProfile, PostProfileCommand,
-    PostProfileError, PostProfileOutcome, PostProfileSession, PostProfileSource, PostUnits,
-    SwapAxisTarget, ToolChangeMode, allocate_unique_custom_post_id, export_post_profile_to_path,
-    user_post_profiles_dir,
+    ArcCenterMode, CommentStyle, LineNumberConfig, PostProfile, PostProfileSource, PostUnits,
+    SwapAxisTarget, ToolChangeMode, allocate_unique_custom_post_id,
 };
 
-use crate::widgets::{
-    BannerKind, InlineCloneAction, InlineCloneState, ModalShell, callout_banner, danger_button,
-    grid_row, inline_banner, inline_clone_bar, inspector_grid, inspector_tab_bar,
-    modal_body_height, modal_footer, read_only_builtin_banner, search_input, split_pane_layout,
+use crate::{
+    app::machine_post_tabs::PostEditorTab,
+    panels::machine_manager::BUILTIN_AUTO_FORK_BANNER,
+    theme::ThemeTokens,
+    widgets::{
+        BadgeTone, BannerKind, InlineCloneAction, badge_pill, callout_banner, danger_button,
+        grid_row, inline_banner, inline_clone_bar, inspector_grid, inspector_tab_bar,
+        primary_button, search_input, split_pane_layout,
+    },
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -23,534 +30,379 @@ pub enum PostProfileTab {
     Rotary,
 }
 
-/// Actions emitted by [`PostProfileInspectorModalState::show`] back to [`crate::app::ChipCutterApp`].
+/// Read-only context passed from [`crate::app::ChipCutterApp`] to [`show_post_editor_tab_ui`].
+pub struct PostEditorPanelCtx<'a> {
+    pub library_profiles: &'a [PostProfile],
+    pub active_setup_post_id: &'a str,
+}
+
+/// Actions emitted by [`show_post_editor_tab_ui`] back to [`crate::app::ChipCutterApp`].
 #[derive(Debug, Default)]
-pub struct PostProfileInspectorActions {
-    /// Assign this post-processor profile ID to the active Setup (with Undo).
+pub struct PostEditorPanelActions {
+    /// True when any editable post-processor parameter changed in this frame.
+    pub edited: bool,
+    /// Save the active document tab (`Ctrl+S` / `Save`).
+    pub save_clicked: bool,
+    /// Save the active document tab to a portable `.post.toml` path (`Save As...`).
+    pub save_as_clicked: bool,
+    /// Open or focus another profile from the collapsible read-only Library sidebar.
+    pub open_library_post_id: Option<String>,
+    /// Explicit inline clone confirmation `(new_id, new_name)`.
+    pub clone_confirmed: Option<(String, String)>,
+    /// Import a `.post.toml` file into the user library.
+    pub import_file_path: Option<PathBuf>,
+    /// Delete the current custom post profile from user config space.
+    pub delete_custom_clicked: bool,
+    /// Assign this post-processor profile ID to the active Setup.
     pub select_setup_post_id: Option<String>,
-    /// True whenever a custom profile was cloned, edited, imported, or deleted.
-    pub profiles_modified: bool,
 }
 
-/// Persistent UI state for the **Post Profile Inspector / Customizer** modal.
-///
-/// Built-in profiles (`grbl`, `grblhal_atc`, `linuxcnc`, etc.) are strictly read-only;
-/// cloning saves an upgrade-safe custom `.post.toml` into `dirs::config_dir()/chipcutter/posts/`.
-#[derive(Debug, Default)]
-pub struct PostProfileInspectorModalState {
-    pub open: bool,
-    pub selected_idx: usize,
-    pub tab: PostProfileTab,
-    pub clone_state: InlineCloneState,
-    pub status_banner: Option<(bool, String)>,
-    pub search_query: String,
-    pub custom_save_dir: Option<PathBuf>,
-}
+/// Renders a single **Post-Processor Profile** document tab (`[P]`) directly inside `CentralPanel`
+/// with a collapsible read-only Library sidebar and copy-on-write built-in auto-forking.
+pub fn show_post_editor_tab_ui(
+    ui: &mut egui::Ui,
+    tab: &mut PostEditorTab,
+    ctx_data: PostEditorPanelCtx<'_>,
+) -> PostEditorPanelActions {
+    let mut actions = PostEditorPanelActions::default();
+    let tok = ThemeTokens::from_ui(ui);
+    let is_builtin = tab.is_builtin_readonly_view || tab.profile.is_builtin;
+    let selected_id = tab.profile.id.clone();
+    let selected_name = tab.profile.name.clone();
 
-impl PostProfileInspectorModalState {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn open_selecting(&mut self, profiles: &[PostProfile], post_id: &str) {
-        self.open = true;
-        self.clone_state.close();
-        if let Some(idx) = profiles
-            .iter()
-            .position(|p| p.id.eq_ignore_ascii_case(post_id))
+    // ── Top Document Action Toolbar ──────────────────────────────────────────
+    ui.horizontal_wrapped(|ui| {
+        let sidebar_lbl = if tab.sidebar_open {
+            "Hide Library"
+        } else {
+            "Show Library"
+        };
+        if ui
+            .button(sidebar_lbl)
+            .on_hover_text("Toggle the collapsible read-only Post-Processor Library sidebar")
+            .clicked()
         {
-            self.selected_idx = idx;
-        } else if self.selected_idx >= profiles.len() {
-            self.selected_idx = 0;
+            tab.sidebar_open = !tab.sidebar_open;
+        }
+
+        ui.separator();
+
+        if ui
+            .add_enabled(!is_builtin, egui::Button::new("Save (Ctrl+S)"))
+            .on_hover_text("Save this post-processor profile to disk or your user library")
+            .on_disabled_hover_text("Edit any parameter to auto-fork a custom copy first")
+            .clicked()
+        {
+            actions.save_clicked = true;
+        }
+        if primary_button(ui, "Save As (.post.toml)...")
+            .on_hover_text("Save this post-processor profile as a portable .post.toml file")
+            .clicked()
+        {
+            actions.save_as_clicked = true;
+        }
+        if ui
+            .button("Clone to Custom .post.toml")
+            .on_hover_text(
+                "Create an editable, upgrade-safe copy in your user config folder (~/.config/chipcutter/posts/)",
+            )
+            .clicked()
+        {
+            let existing: Vec<String> = ctx_data
+                .library_profiles
+                .iter()
+                .map(|p| p.id.clone())
+                .collect();
+            tab.clone_state.open_with(
+                allocate_unique_custom_post_id(&selected_id, &existing),
+                format!("{selected_name} (Custom)"),
+            );
+        }
+        if ui
+            .button("Import .post.toml...")
+            .on_hover_text("Import a custom .post.toml file into user configuration")
+            .clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("ChipCutter Post Profile", &["toml"])
+                .pick_file()
+        {
+            actions.import_file_path = Some(path);
+        }
+
+        ui.separator();
+
+        let is_active = selected_id.eq_ignore_ascii_case(ctx_data.active_setup_post_id);
+        if ui
+            .add_enabled(!is_active, egui::Button::new("Use in Active Setup"))
+            .on_hover_text("Assign this post profile to the active Setup")
+            .clicked()
+        {
+            actions.select_setup_post_id = Some(selected_id.clone());
+            tab.status_banner = Some((
+                false,
+                format!("Active Setup post profile set to '{selected_name}'."),
+            ));
+        }
+
+        let can_delete_user = !is_builtin
+            && tab.file_path.is_none()
+            && ctx_data.library_profiles.iter().any(|p| {
+                !p.is_builtin
+                    && p.source == PostProfileSource::UserConfig
+                    && p.id.eq_ignore_ascii_case(&selected_id)
+            });
+        let del_tip = if is_builtin {
+            "Built-in post profiles are strictly read-only and cannot be deleted."
+        } else if !can_delete_user {
+            "Only custom profiles saved in your user config folder can be deleted here."
+        } else {
+            "Delete this custom .post.toml from your user configuration folder"
+        };
+        let del_clicked = ui
+            .add_enabled_ui(can_delete_user, |ui| {
+                danger_button(ui, "Delete Custom")
+                    .on_hover_text(del_tip)
+                    .on_disabled_hover_text(del_tip)
+                    .clicked()
+            })
+            .inner;
+        if del_clicked {
+            actions.delete_custom_clicked = true;
+        }
+    });
+
+    // Inline Clone prompt
+    if tab.clone_state.open {
+        ui.add_space(4.0);
+        if let InlineCloneAction::Confirm { id, name } =
+            inline_clone_bar(ui, &mut tab.clone_state, "Post Profile")
+        {
+            actions.clone_confirmed = Some((id, name));
         }
     }
 
-    fn post_session(&self, profiles: &[PostProfile]) -> PostProfileSession {
-        match self.custom_save_dir.clone().or_else(user_post_profiles_dir) {
-            Some(dir) => PostProfileSession::with_user_dir(profiles.to_vec(), dir),
-            None => PostProfileSession::in_memory(profiles.to_vec()),
-        }
-    }
-
-    fn execute_post_cmd(
-        &self,
-        profiles: &mut Vec<PostProfile>,
-        cmd: PostProfileCommand,
-    ) -> Result<PostProfileOutcome, PostProfileError> {
-        let mut session = self.post_session(profiles);
-        let outcome = session.execute(cmd)?;
-        *profiles = session.profiles().to_vec();
-        Ok(outcome)
-    }
-
-    pub fn show(
-        &mut self,
-        ctx: &egui::Context,
-        profiles: &mut Vec<PostProfile>,
-        active_setup_post_id: &str,
-        logs: &mut Vec<String>,
-    ) -> PostProfileInspectorActions {
-        let mut actions = PostProfileInspectorActions::default();
-        if !self.open || profiles.is_empty() {
-            return actions;
-        }
-        if self.selected_idx >= profiles.len() {
-            self.selected_idx = 0;
-        }
-
-        let mut keep_open = self.open;
-        let mut close_clicked = false;
-        let tok = crate::theme::ThemeTokens::from_ctx(ctx);
-
-        let _ = ModalShell::new(
-            "chipcutter_post_profile_inspector_modal",
-            "Post Profile Inspector / Customizer",
-        )
-        .default_size([920.0, 660.0])
-        .min_size([720.0, 480.0])
-        .resizable(true)
-        .show(
-            ctx,
-            &mut keep_open,
-            |ui| {
-                let selected_is_builtin = profiles[self.selected_idx].is_builtin;
-                let selected_source = profiles[self.selected_idx].source;
-                let selected_is_user_custom =
-                    !selected_is_builtin && selected_source == PostProfileSource::UserConfig;
-                let selected_id = profiles[self.selected_idx].id.clone();
-                let selected_name = profiles[self.selected_idx].name.clone();
-
-                // Top action toolbar
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button("Clone to Custom .post.toml")
-                        .on_hover_text(
-                            "Create an editable, upgrade-safe copy in your user config folder (~/.config/chipcutter/posts/)",
-                        )
-                        .clicked()
-                    {
-                        let existing: Vec<String> =
-                            profiles.iter().map(|p| p.id.clone()).collect();
-                        self.clone_state.open_with(
-                            allocate_unique_custom_post_id(&selected_id, &existing),
-                            format!("{selected_name} (Custom)"),
-                        );
-                    }
-
-                    if ui
-                        .button("Import .post.toml...")
-                        .on_hover_text("Import a custom .post.toml file into user configuration")
-                        .clicked()
-                        && let Some(path) = rfd::FileDialog::new()
-                            .add_filter("ChipCutter Post Profile", &["toml"])
-                            .pick_file()
-                    {
-                        match self.execute_post_cmd(
-                            profiles,
-                            PostProfileCommand::ImportPostProfile { source_path: path },
-                        ) {
-                            Ok(PostProfileOutcome::ProfileImported { profile, .. }) => {
-                                let msg = format!(
-                                    "Imported custom post profile '{}' ({}) into user configuration.",
-                                    profile.name, profile.id
-                                );
-                                logs.push(format!("[POST] {msg}"));
-                                self.status_banner = Some((false, msg));
-                                self.selected_idx = profiles.len().saturating_sub(1);
-                                actions.profiles_modified = true;
-                            }
-                            Ok(_) => {}
-                            Err(err) => {
-                                let msg = format!("Import failed: {err}");
-                                logs.push(format!("[POST] {msg}"));
-                                self.status_banner = Some((true, msg));
-                            }
-                        }
-                    }
-
-                    if ui
-                        .button("Export .post.toml...")
-                        .on_hover_text("Export this post profile as a shareable .post.toml file")
-                        .clicked()
-                        && let Some(dest) = rfd::FileDialog::new()
-                            .set_file_name(format!("{selected_id}.post.toml"))
-                            .add_filter("ChipCutter Post Profile", &["toml"])
-                            .save_file()
-                    {
-                        match export_post_profile_to_path(&profiles[self.selected_idx], &dest) {
-                            Ok(()) => {
-                                let msg = format!(
-                                    "Exported post profile '{}' to '{}'.",
-                                    selected_name,
-                                    dest.display()
-                                );
-                                logs.push(format!("[POST] {msg}"));
-                                self.status_banner = Some((false, msg));
-                            }
-                            Err(err) => {
-                                let msg = format!("Export failed: {err}");
-                                logs.push(format!("[POST] {msg}"));
-                                self.status_banner = Some((true, msg));
-                            }
-                        }
-                    }
-
-                    ui.separator();
-
-                    let is_active = selected_id.eq_ignore_ascii_case(active_setup_post_id);
-                    if ui
-                        .add_enabled(!is_active, egui::Button::new("Use in Active Setup"))
-                        .on_hover_text("Assign this post profile to the active Setup")
-                        .clicked()
-                    {
-                        actions.select_setup_post_id = Some(selected_id.clone());
-                        self.status_banner = Some((
-                            false,
-                            format!("Active Setup post profile set to '{selected_name}'."),
-                        ));
-                    }
-
-                    let del_tip = if selected_is_builtin {
-                        "Built-in post profiles are strictly read-only and cannot be deleted."
-                    } else if !selected_is_user_custom {
-                        "Only custom profiles saved in your user config folder can be deleted here."
-                    } else {
-                        "Delete this custom .post.toml from your user configuration folder"
-                    };
-                    let del_clicked = ui
-                        .add_enabled_ui(selected_is_user_custom, |ui| {
-                            danger_button(ui, "Delete Custom")
-                                .on_hover_text(del_tip)
-                                .on_disabled_hover_text(del_tip)
-                                .clicked()
-                        })
-                        .inner;
-                    if del_clicked {
-                        match self.execute_post_cmd(
-                            profiles,
-                            PostProfileCommand::DeleteUserPostProfile {
-                                id: selected_id.clone(),
-                            },
-                        ) {
-                            Ok(_) => {
-                                let msg = format!(
-                                    "Deleted custom post profile '{}' ({}).",
-                                    selected_name, selected_id
-                                );
-                                logs.push(format!("[POST] {msg}"));
-                                self.status_banner = Some((false, msg));
-                                if self.selected_idx >= profiles.len() {
-                                    self.selected_idx = profiles.len().saturating_sub(1);
-                                }
-                                actions.profiles_modified = true;
-                            }
-                            Err(err) => {
-                                self.status_banner =
-                                    Some((true, format!("Delete failed: {err}")));
-                            }
-                        }
-                    }
-                });
-
-                // Inline Clone prompt
-                if self.clone_state.open {
-                    ui.add_space(4.0);
-                    if let InlineCloneAction::Confirm { id, name } =
-                        inline_clone_bar(ui, &mut self.clone_state, "Post Profile")
-                    {
-                        match self.execute_post_cmd(
-                            profiles,
-                            PostProfileCommand::ClonePostProfile {
-                                source_id: selected_id.clone(),
-                                new_id: Some(id),
-                                new_name: Some(name),
-                            },
-                        ) {
-                            Ok(PostProfileOutcome::ProfileCloned {
-                                profile,
-                                persisted_path,
-                                ..
-                            }) => {
-                                let dest_str = persisted_path
-                                    .as_ref()
-                                    .map_or_else(|| "in-memory".to_string(), |p| p.display().to_string());
-                                let msg = format!(
-                                    "Cloned '{}' -> '{}' ({}) at '{}'.",
-                                    selected_name, profile.name, profile.id, dest_str
-                                );
-                                logs.push(format!("[POST] {msg}"));
-                                self.status_banner = Some((false, msg));
-                                self.selected_idx = profiles.len().saturating_sub(1);
-                                actions.profiles_modified = true;
-                            }
-                            Ok(_) => {}
-                            Err(err) => {
-                                self.status_banner =
-                                    Some((true, format!("Clone failed: {err}")));
-                            }
-                        }
-                    }
-                }
-
-                if let Some((is_err, msg)) = &self.status_banner {
-                    ui.add_space(4.0);
-                    inline_banner(
-                        ui,
-                        if *is_err {
-                            BannerKind::Error
-                        } else {
-                            BannerKind::Info
-                        },
-                        msg,
-                    );
-                }
-
-                ui.separator();
-
-                // Creep-safe split layout: left profile list, right tabbed inspector/editor
-                let body_h = modal_body_height(ui, 240.0);
-                let body_w = ui.available_width().max(680.0);
-                let list_rows: Vec<PostProfileSearchRow> = profiles
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, p)| {
-                        let mut badges = match p.source {
-                            PostProfileSource::BuiltIn => "[Built-In]".to_string(),
-                            PostProfileSource::UserConfig => "[Custom]".to_string(),
-                            PostProfileSource::ProjectOrBundle => "[Project]".to_string(),
-                            PostProfileSource::ExplicitFile => "[File]".to_string(),
-                        };
-                        if p.id.eq_ignore_ascii_case(active_setup_post_id) {
-                            badges.push_str("  [Active]");
-                        }
-                        let rotary_tag = if p.rotary.enabled {
-                            format!("4-Axis ({})", p.rotary.axis_letter)
-                        } else {
-                            "3-Axis".to_string()
-                        };
-                        let label = format!(
-                            "{}\n{}  |  {} ({})  |  .{}  |  {}  |  {}",
-                            p.name,
-                            badges,
-                            p.units.g_code(),
-                            p.units.unit_suffix(),
-                            p.extension,
-                            p.tool_change_mode.label(),
-                            rotary_tag
-                        );
-                        let dialect_lc = label.to_ascii_lowercase();
-                        PostProfileSearchRow {
-                            idx,
-                            label,
-                            name_lc: p.name.to_ascii_lowercase(),
-                            id_lc: p.id.to_ascii_lowercase(),
-                            description_lc: p.description.to_ascii_lowercase(),
-                            dialect_lc,
-                        }
-                    })
-                    .collect();
-                let mut search_query = std::mem::take(&mut self.search_query);
-                let current_selected = self.selected_idx;
-                let clicked_idx = ui
-                    .allocate_ui_with_layout(
-                        egui::vec2(body_w, body_h),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            let (picked, ()) = split_pane_layout(
-                                ui,
-                                "post_inspector_split",
-                                300.0,
-                                240.0,
-                                |ui| {
-                                    let pre_q = search_query.trim().to_ascii_lowercase();
-                                    let pre_count =
-                                        list_rows.iter().filter(|r| r.matches(&pre_q)).count();
-                                    let heading = if pre_q.is_empty() {
-                                        format!("Post Profiles ({})", list_rows.len())
-                                    } else {
-                                        format!(
-                                            "Post Profiles ({pre_count} / {})",
-                                            list_rows.len()
-                                        )
-                                    };
-                                    ui.heading(heading);
-                                    ui.add_space(4.0);
-                                    search_input(
-                                        ui,
-                                        &mut search_query,
-                                        "Filter post profiles…",
-                                        (ui.available_width() - 12.0).max(120.0),
-                                    );
-                                    ui.add_space(4.0);
-                                    let q = search_query.trim().to_ascii_lowercase();
-                                    let mut picked = None;
-                                    let mut shown_count = 0usize;
-                                    for row in &list_rows {
-                                        if !row.matches(&q) {
-                                            continue;
-                                        }
-                                        shown_count += 1;
-                                        let selected = row.idx == current_selected;
-                                        if ui
-                                            .selectable_label(selected, &row.label)
-                                            .on_hover_text("Inspect or customize this post-processor dialect")
-                                            .clicked()
-                                        {
-                                            picked = Some(row.idx);
-                                        }
-                                    }
-                                    if shown_count == 0 {
-                                        ui.add_space(6.0);
-                                        ui.weak("No matching post profiles.");
-                                        if ui
-                                            .small_button("Clear filter")
-                                            .on_hover_text(
-                                                "Reset the post profile filter to show all profiles",
-                                            )
-                                            .clicked()
-                                        {
-                                            search_query.clear();
-                                        }
-                                    }
-                                    picked
-                                },
-                                |right| {
-                                let is_builtin = profiles[self.selected_idx].is_builtin;
-                                let src = profiles[self.selected_idx].source;
-                                let is_read_only =
-                                    is_builtin || src != PostProfileSource::UserConfig;
-                                let p_id_copy = profiles[self.selected_idx].id.clone();
-
-                                if is_read_only {
-                                    let clone_clicked = if is_builtin {
-                                        read_only_builtin_banner(
-                                            right,
-                                            "post profile",
-                                            "Clone to Custom .post.toml",
-                                        )
-                                    } else {
-                                        let mut clicked = false;
-                                        callout_banner(right, BannerKind::Warn, None, |ui| {
-                                            ui.horizontal_wrapped(|ui| {
-                                                ui.colored_label(
-                                                    tok.warn_fg,
-                                                    "Project/external post profile (read-only here) — clone into user config to customize.",
-                                                );
-                                                if ui
-                                                    .small_button("Clone to Custom .post.toml")
-                                                    .on_hover_text(
-                                                        "Create an editable custom copy in user configuration space",
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    clicked = true;
-                                                }
-                                            });
-                                        });
-                                        clicked
-                                    };
-                                    if clone_clicked {
-                                        let existing: Vec<String> =
-                                            profiles.iter().map(|p| p.id.clone()).collect();
-                                        let name_now = profiles[self.selected_idx].name.clone();
-                                        self.clone_state.open_with(
-                                            allocate_unique_custom_post_id(&p_id_copy, &existing),
-                                            format!("{name_now} (Custom)"),
-                                        );
-                                    }
-                                    right.add_space(4.0);
-                                }
-
-                                inspector_tab_bar(
-                                    right,
-                                    &mut self.tab,
-                                    &[
-                                        (PostProfileTab::GeneralFormat, "General & Format"),
-                                        (PostProfileTab::ArcsCyclesComp, "Arcs, Cycles & Comp"),
-                                        (PostProfileTab::TemplatesBlocks, "Headers & Footers"),
-                                        (PostProfileTab::Rotary, "4th-Axis Rotary"),
-                                    ],
-                                );
-                                right.separator();
-
-                                let mut dirty = false;
-                                let prof = &mut profiles[self.selected_idx];
-                                right.add_enabled_ui(!is_read_only, |ui| match self.tab {
-                                    PostProfileTab::GeneralFormat => {
-                                        dirty |= show_general_format_tab(ui, prof);
-                                    }
-                                    PostProfileTab::ArcsCyclesComp => {
-                                        dirty |= show_arcs_cycles_comp_tab(ui, prof);
-                                    }
-                                    PostProfileTab::TemplatesBlocks => {
-                                        dirty |= show_templates_blocks_tab(ui, prof);
-                                    }
-                                    PostProfileTab::Rotary => {
-                                        dirty |= show_rotary_post_tab(ui, prof);
-                                    }
-                                });
-
-                                if dirty && !is_read_only {
-                                    let edited = profiles[self.selected_idx].clone();
-                                    let edited_name = edited.name.clone();
-                                    match self.execute_post_cmd(
-                                        profiles,
-                                        PostProfileCommand::SaveUserPostProfile {
-                                            profile: Box::new(edited),
-                                        },
-                                    ) {
-                                        Ok(PostProfileOutcome::ProfileSaved {
-                                            persisted_path,
-                                            ..
-                                        }) => {
-                                            let dest_str = persisted_path.as_ref().map_or_else(
-                                                || "in-memory".to_string(),
-                                                |p| p.display().to_string(),
-                                            );
-                                            self.status_banner = Some((
-                                                false,
-                                                format!("Saved '{edited_name}' to '{dest_str}'."),
-                                            ));
-                                            actions.profiles_modified = true;
-                                        }
-                                        Ok(_) => {}
-                                        Err(err) => {
-                                            self.status_banner =
-                                                Some((true, format!("Save failed: {err}")));
-                                        }
-                                    }
-                                }
-                            },
-                        );
-                        picked
-                    },
-                )
-                .inner;
-                self.search_query = search_query;
-                if let Some(idx) = clicked_idx {
-                    self.selected_idx = idx;
-                    self.clone_state.close();
-                }
+    if let Some((is_err, msg)) = &tab.status_banner {
+        ui.add_space(4.0);
+        inline_banner(
+            ui,
+            if *is_err {
+                BannerKind::Error
+            } else {
+                BannerKind::Info
             },
-            |ui| {
-                modal_footer(
+            msg,
+        );
+    }
+
+    ui.separator();
+
+    // ── Document Header Strip (Kind Badge + Path + Built-In Auto-Fork Banner) ─
+    ui.horizontal_wrapped(|ui| {
+        badge_pill(ui, "[P]", BadgeTone::Accent);
+        ui.strong(&tab.profile.name);
+        ui.weak(format!("({})", tab.profile.id));
+        if let Some(p) = &tab.file_path {
+            badge_pill(ui, &format!("[File: {}]", p.display()), BadgeTone::Info);
+        } else if is_builtin {
+            badge_pill(ui, "[Built-in Preset]", BadgeTone::Neutral);
+        } else {
+            badge_pill(ui, "[Custom]", BadgeTone::Clean);
+        }
+        if tab.dirty {
+            badge_pill(ui, "Unsaved *", BadgeTone::Dirty);
+        }
+    });
+
+    if is_builtin {
+        ui.add_space(4.0);
+        callout_banner(ui, BannerKind::Info, None, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(tok.info_fg, BUILTIN_AUTO_FORK_BANNER);
+            });
+        });
+    }
+
+    ui.add_space(4.0);
+
+    // ── Main Content: Optional Collapsible Library Sidebar + Single-Document Editor ─
+    let list_rows: Vec<PostProfileSearchRow> = ctx_data
+        .library_profiles
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| {
+            let mut badges = match p.source {
+                PostProfileSource::BuiltIn => "[Built-In]".to_string(),
+                PostProfileSource::UserConfig => "[Custom]".to_string(),
+                PostProfileSource::ProjectOrBundle => "[Project]".to_string(),
+                PostProfileSource::ExplicitFile => "[File]".to_string(),
+            };
+            if p.id.eq_ignore_ascii_case(ctx_data.active_setup_post_id) {
+                badges.push_str("  [Active]");
+            }
+            let rotary_tag = if p.rotary.enabled {
+                format!("4-Axis ({})", p.rotary.axis_letter)
+            } else {
+                "3-Axis".to_string()
+            };
+            let label = format!(
+                "{}\n{}  |  {} ({})  |  .{}  |  {}  |  {}",
+                p.name,
+                badges,
+                p.units.g_code(),
+                p.units.unit_suffix(),
+                p.extension,
+                p.tool_change_mode.label(),
+                rotary_tag
+            );
+            let dialect_lc = label.to_ascii_lowercase();
+            PostProfileSearchRow {
+                idx,
+                id: p.id.clone(),
+                label,
+                name_lc: p.name.to_ascii_lowercase(),
+                id_lc: p.id.to_ascii_lowercase(),
+                description_lc: p.description.to_ascii_lowercase(),
+                dialect_lc,
+            }
+        })
+        .collect();
+
+    let body_h = ui.available_height().max(240.0);
+    let body_w = ui.available_width().max(480.0);
+
+    ui.allocate_ui_with_layout(
+        egui::vec2(body_w, body_h),
+        egui::Layout::top_down(egui::Align::LEFT),
+        |ui| {
+            if tab.sidebar_open {
+                let mut search_query = std::mem::take(&mut tab.search_query);
+                let current_id = tab.profile.id.clone();
+                let (picked_id, ()) = split_pane_layout(
                     ui,
-                    |_| {},
-                    |ui| {
-                        if ui
-                            .button("Close")
-                            .on_hover_text("Close the Post Profile Inspector")
-                            .clicked()
-                        {
-                            close_clicked = true;
-                        }
+                    "post_tab_split",
+                    285.0,
+                    220.0,
+                    |left| {
+                        render_post_library_sidebar(
+                            left,
+                            &list_rows,
+                            &mut search_query,
+                            &current_id,
+                        )
+                    },
+                    |right| {
+                        render_single_post_editor_body(right, tab, &mut actions);
                     },
                 );
-            },
-        );
+                tab.search_query = search_query;
+                if let Some(pid) = picked_id
+                    && !pid.eq_ignore_ascii_case(&tab.profile.id)
+                {
+                    actions.open_library_post_id = Some(pid);
+                }
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("post_tab_editor_only_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        render_single_post_editor_body(ui, tab, &mut actions);
+                    });
+            }
+        },
+    );
 
-        self.open = keep_open && !close_clicked;
-        actions
+    actions
+}
+
+fn render_post_library_sidebar(
+    ui: &mut egui::Ui,
+    list_rows: &[PostProfileSearchRow],
+    search_query: &mut String,
+    current_id: &str,
+) -> Option<String> {
+    let pre_q = search_query.trim().to_ascii_lowercase();
+    let pre_count = list_rows.iter().filter(|r| r.matches(&pre_q)).count();
+    let heading = if pre_q.is_empty() {
+        format!("Post Library ({})", list_rows.len())
+    } else {
+        format!("Post Library ({pre_count} / {})", list_rows.len())
+    };
+    ui.heading(heading);
+    ui.weak("Read-only roster — click to open in its own tab.");
+    ui.add_space(4.0);
+    search_input(
+        ui,
+        search_query,
+        "Filter post profiles...",
+        (ui.available_width() - 12.0).max(120.0),
+    );
+    ui.add_space(4.0);
+    let q = search_query.trim().to_ascii_lowercase();
+    let mut picked = None;
+    let mut shown_count = 0usize;
+    for row in list_rows {
+        if !row.matches(&q) {
+            continue;
+        }
+        shown_count += 1;
+        let selected = row.id.eq_ignore_ascii_case(current_id);
+        if ui
+            .selectable_label(selected, &row.label)
+            .on_hover_text("Open or focus this post-processor dialect in a workspace document tab")
+            .clicked()
+        {
+            picked = Some(row.id.clone());
+        }
+    }
+    if shown_count == 0 {
+        ui.add_space(6.0);
+        ui.weak("No matching post profiles.");
+        if ui
+            .small_button("Clear filter")
+            .on_hover_text("Reset the post profile filter to show all profiles")
+            .clicked()
+        {
+            search_query.clear();
+        }
+    }
+    picked
+}
+
+fn render_single_post_editor_body(
+    right: &mut egui::Ui,
+    tab: &mut PostEditorTab,
+    actions: &mut PostEditorPanelActions,
+) {
+    inspector_tab_bar(
+        right,
+        &mut tab.active_sub_tab,
+        &[
+            (PostProfileTab::GeneralFormat, "General & Format"),
+            (PostProfileTab::ArcsCyclesComp, "Arcs, Cycles & Comp"),
+            (PostProfileTab::TemplatesBlocks, "Headers & Footers"),
+            (PostProfileTab::Rotary, "4th-Axis Rotary"),
+        ],
+    );
+    right.separator();
+
+    let mut dirty = false;
+    let prof = &mut tab.profile;
+    match tab.active_sub_tab {
+        PostProfileTab::GeneralFormat => {
+            dirty |= show_general_format_tab(right, prof);
+        }
+        PostProfileTab::ArcsCyclesComp => {
+            dirty |= show_arcs_cycles_comp_tab(right, prof);
+        }
+        PostProfileTab::TemplatesBlocks => {
+            dirty |= show_templates_blocks_tab(right, prof);
+        }
+        PostProfileTab::Rotary => {
+            dirty |= show_rotary_post_tab(right, prof);
+        }
+    }
+    if dirty {
+        actions.edited = true;
     }
 }
 
@@ -567,7 +419,7 @@ fn show_general_format_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
             Some("Human-readable post-processor profile name"),
             |ui| {
                 dirty |= ui
-                    .text_edit_singleline(&mut p.name)
+                    .add(egui::TextEdit::singleline(&mut p.name).id_salt("post_display_name_edit"))
                     .on_hover_text("Human-readable post-processor profile name")
                     .changed();
             },
@@ -818,7 +670,9 @@ fn show_arcs_cycles_comp_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
                     &mut p.expand_drill_cycles,
                     "Expand canned drill cycles into G0/G1 moves",
                 )
-                .on_hover_text("Enable for controllers without native G81/G82/G83/G73 support (such as GRBL 1.1)")
+                .on_hover_text(
+                    "Enable for controllers without native G81/G82/G83/G73 support (such as GRBL 1.1)",
+                )
                 .changed();
         });
 
@@ -1028,7 +882,9 @@ fn show_rotary_post_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
 }
 
 struct PostProfileSearchRow {
+    #[allow(dead_code)]
     idx: usize,
+    id: String,
     label: String,
     name_lc: String,
     id_lc: String,
@@ -1049,10 +905,10 @@ impl PostProfileSearchRow {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use chip_post::{PostProfileSource, builtin_post_profiles, load_available_post_profiles_in};
-    use chip_project::create_private_temp_extract_dir;
+    use chip_post::{PostProfileSource, builtin_post_profiles};
 
-    use super::{PostProfileInspectorModalState, PostProfileTab};
+    use super::{PostEditorPanelCtx, PostProfileTab, show_post_editor_tab_ui};
+    use crate::app::machine_post_tabs::PostEditorTab;
 
     fn find_text(shape: &egui::Shape, needle: &str) -> Option<egui::Pos2> {
         match shape {
@@ -1060,6 +916,17 @@ mod tests {
                 Some(t.pos + t.galley.size() * 0.5)
             }
             egui::Shape::Vec(v) => v.iter().find_map(|s| find_text(s, needle)),
+            _ => None,
+        }
+    }
+
+    fn find_list_row_center(shape: &egui::Shape, profile_name: &str) -> Option<egui::Pos2> {
+        let prefix = format!("{profile_name}\n");
+        match shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with(&prefix) => {
+                Some(t.pos + t.galley.size() * 0.5)
+            }
+            egui::Shape::Vec(v) => v.iter().find_map(|s| find_list_row_center(s, profile_name)),
             _ => None,
         }
     }
@@ -1083,22 +950,22 @@ mod tests {
     }
 
     #[test]
-    fn builtin_post_profiles_are_read_only_and_clone_to_custom_roundtrips_cleanly() {
-        let tmp = create_private_temp_extract_dir("chipcutter_m89_post_inspector").unwrap();
-        let mut profiles = builtin_post_profiles();
+    fn post_editor_tab_auto_forks_builtin_and_filters_library_sidebar() {
+        let profiles = builtin_post_profiles();
+        let grbl = profiles.iter().find(|p| p.id == "grbl").unwrap().clone();
+        let linuxcnc = profiles
+            .iter()
+            .find(|p| p.id == "linuxcnc")
+            .unwrap()
+            .clone();
 
-        let mut modal = PostProfileInspectorModalState::new();
-        modal.custom_save_dir = Some(tmp.clone());
-        modal.open_selecting(&profiles, "grbl");
-        assert_eq!(profiles[modal.selected_idx].id, "grbl");
+        let mut tab = PostEditorTab::from_profile(grbl.clone(), None, None);
+        assert!(tab.is_builtin_readonly_view);
+        assert!(!tab.is_dirty());
 
         let ctx = egui::Context::default();
-        let mut logs = Vec::new();
-        let run_frame = |events: Vec<egui::Event>,
-                         modal: &mut PostProfileInspectorModalState,
-                         profiles: &mut Vec<chip_post::PostProfile>,
-                         logs: &mut Vec<String>| {
-            let mut actions = Default::default();
+        let run = |events: Vec<egui::Event>, tab: &mut PostEditorTab| {
+            let mut act = None;
             let mut out = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -1109,195 +976,74 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    actions = modal.show(ui.ctx(), profiles, "grbl", logs);
+                    act = Some(show_post_editor_tab_ui(
+                        ui,
+                        tab,
+                        PostEditorPanelCtx {
+                            library_profiles: &profiles,
+                            active_setup_post_id: "grbl",
+                        },
+                    ));
                 },
             );
             out.textures_delta.clear();
-            (out, actions)
+            (out, act.unwrap())
         };
 
-        // Frame 1 (warmup) + Frame 2: click "Clone to Custom .post.toml"
-        let _ = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
-        let (out1, _) = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
-        let clone_btn = out1
-            .shapes
-            .iter()
-            .find_map(|cs| find_text(&cs.shape, "Clone to Custom .post.toml"))
-            .expect("Clone to Custom .post.toml button must render");
-        let _ = run_frame(click(clone_btn), &mut modal, &mut profiles, &mut logs);
-        let (out2, _) = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
-        assert!(modal.clone_state.open);
-
-        // Frame 4: click "Create Clone"
-        let create_btn = out2
-            .shapes
-            .iter()
-            .find_map(|cs| find_text(&cs.shape, "Create Clone"))
-            .expect("Create Clone button must render in clone bar");
-        let (_, act_clone) = run_frame(click(create_btn), &mut modal, &mut profiles, &mut logs);
-        assert!(act_clone.profiles_modified);
-        assert!(!modal.clone_state.open);
-
-        let cloned_prof = &profiles[modal.selected_idx];
-        assert!(!cloned_prof.is_builtin);
-        assert_eq!(cloned_prof.source, PostProfileSource::UserConfig);
-        let cloned_id = cloned_prof.id.clone();
-        let saved_path = tmp.join(format!("{cloned_id}.post.toml"));
+        // 1. Read-only banner and both library rows render
+        let _ = run(vec![], &mut tab);
+        let (out1, _) = run(vec![], &mut tab);
         assert!(
-            saved_path.is_file(),
-            "cloned profile must be saved to {}",
-            saved_path.display()
+            out1.shapes
+                .iter()
+                .any(|cs| find_text(&cs.shape, super::BUILTIN_AUTO_FORK_BANNER).is_some())
+        );
+        assert!(
+            out1.shapes
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, &linuxcnc.name).is_some())
         );
 
-        // Switch to Arcs/Cycles tab and toggle expand_drill_cycles on the editable custom profile
-        modal.tab = PostProfileTab::ArcsCyclesComp;
-        let orig_expand = profiles[modal.selected_idx].expand_drill_cycles;
-        let (out3, _) = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
-        let expand_pt = out3
+        // 2. Filtering library sidebar isolates LinuxCNC and clicking emits open_library_post_id
+        tab.search_query = "LINUXCNC".to_string();
+        let (out_f, _) = run(vec![], &mut tab);
+        assert!(
+            !out_f
+                .shapes
+                .iter()
+                .any(|cs| find_list_row_center(&cs.shape, &grbl.name).is_some())
+        );
+        let linux_pt = out_f
+            .shapes
+            .iter()
+            .find_map(|cs| find_list_row_center(&cs.shape, &linuxcnc.name))
+            .expect("matching LinuxCNC row must render");
+        let (_, act_open) = run(click(linux_pt), &mut tab);
+        assert_eq!(act_open.open_library_post_id.as_deref(), Some("linuxcnc"));
+        tab.search_query.clear();
+
+        // 3. First edit on built-in tab toggles expand_drill_cycles and auto-forks via commit_edit
+        tab.active_sub_tab = PostProfileTab::ArcsCyclesComp;
+        let orig_expand = tab.profile.expand_drill_cycles;
+        let before = tab.profile.clone();
+        let (out2, _) = run(vec![], &mut tab);
+        let expand_pt = out2
             .shapes
             .iter()
             .find_map(|cs| find_text(&cs.shape, "Expand canned drill cycles into G0/G1 moves"))
             .expect("expand_drill_cycles checkbox must render");
-        let (_, act_edit) = run_frame(click(expand_pt), &mut modal, &mut profiles, &mut logs);
-        assert!(act_edit.profiles_modified);
-        assert_eq!(
-            profiles[modal.selected_idx].expand_drill_cycles,
-            !orig_expand
-        );
-
-        // Reload from tmp user dir and verify persisted roundtrip
-        let reloaded = load_available_post_profiles_in(Some(&tmp), None);
-        let found = reloaded
-            .iter()
-            .find(|p| p.id == cloned_id)
-            .expect("cloned custom post profile must roundtrip from user config dir");
-        assert!(!found.is_builtin);
-        assert_eq!(found.source, PostProfileSource::UserConfig);
-        assert_eq!(found.expand_drill_cycles, !orig_expand);
-
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-
-    fn find_list_row_center(shape: &egui::Shape, profile_name: &str) -> Option<egui::Pos2> {
-        let prefix = format!("{profile_name}\n");
-        match shape {
-            egui::Shape::Text(t) if t.galley.text().starts_with(&prefix) => {
-                Some(t.pos + t.galley.size() * 0.5)
-            }
-            egui::Shape::Vec(v) => v.iter().find_map(|s| find_list_row_center(s, profile_name)),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn m115_post_profile_inspector_search_filters_and_selects_original_index() {
-        let mut profiles = builtin_post_profiles();
-        let grbl_idx = profiles
-            .iter()
-            .position(|p| p.id == "grbl")
-            .expect("grbl builtin profile must exist");
-        let linuxcnc_idx = profiles
-            .iter()
-            .position(|p| p.id == "linuxcnc")
-            .expect("linuxcnc builtin profile must exist");
-        assert_ne!(grbl_idx, linuxcnc_idx);
-        let grbl_name = profiles[grbl_idx].name.clone();
-        let linuxcnc_name = profiles[linuxcnc_idx].name.clone();
-
-        let mut modal = PostProfileInspectorModalState::new();
-        modal.open_selecting(&profiles, "grbl");
-        assert_eq!(modal.selected_idx, grbl_idx);
-
-        let ctx = egui::Context::default();
-        let mut logs = Vec::new();
-        let run_frame = |events: Vec<egui::Event>,
-                         modal: &mut PostProfileInspectorModalState,
-                         profiles: &mut Vec<chip_post::PostProfile>,
-                         logs: &mut Vec<String>| {
-            let mut out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1024.0, 760.0),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    let _ = modal.show(ui.ctx(), profiles, "grbl", logs);
-                },
-            );
-            out.textures_delta.clear();
-            out
-        };
-
-        // 1. Empty query renders all profiles.
-        let _ = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
-        let out_all = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
-        assert!(
-            out_all
-                .shapes
-                .iter()
-                .any(|cs| find_list_row_center(&cs.shape, &grbl_name).is_some())
-        );
-        assert!(
-            out_all
-                .shapes
-                .iter()
-                .any(|cs| find_list_row_center(&cs.shape, &linuxcnc_name).is_some())
-        );
-
-        // 2. Filter by case-insensitive id/name hides GRBL from list and shows LinuxCNC; clicking selects original index.
-        modal.search_query = "LINUXCNC".to_string();
-        let out_filtered = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
-        assert!(
-            !out_filtered
-                .shapes
-                .iter()
-                .any(|cs| find_list_row_center(&cs.shape, &grbl_name).is_some()),
-            "non-matching GRBL profile must be hidden from master list"
-        );
-        let linux_pt = out_filtered
-            .shapes
-            .iter()
-            .find_map(|cs| find_list_row_center(&cs.shape, &linuxcnc_name))
-            .expect("matching LinuxCNC profile must remain visible in master list");
-        let _ = run_frame(click(linux_pt), &mut modal, &mut profiles, &mut logs);
-        assert_eq!(modal.selected_idx, linuxcnc_idx);
-
-        // 3. Unmatched query renders empty-filter notice cleanly without panicking or losing selection.
-        modal.search_query = "zzz_unknown_controller_dialect".to_string();
-        let out_empty = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
-        assert!(
-            out_empty
-                .shapes
-                .iter()
-                .any(|cs| find_text(&cs.shape, "No matching post profiles.").is_some()),
-            "empty-filter notice must render for unmatched query"
-        );
-        assert!(
-            !out_empty
-                .shapes
-                .iter()
-                .any(|cs| find_list_row_center(&cs.shape, &linuxcnc_name).is_some())
-        );
-        assert_eq!(modal.selected_idx, linuxcnc_idx);
-
-        // 4. Clearing the query restores all profiles and preserves selection.
-        modal.search_query.clear();
-        let out_restored = run_frame(vec![], &mut modal, &mut profiles, &mut logs);
-        assert!(
-            out_restored
-                .shapes
-                .iter()
-                .any(|cs| find_list_row_center(&cs.shape, &grbl_name).is_some())
-        );
-        assert!(
-            out_restored
-                .shapes
-                .iter()
-                .any(|cs| find_list_row_center(&cs.shape, &linuxcnc_name).is_some())
-        );
-        assert_eq!(modal.selected_idx, linuxcnc_idx);
+        let (_, act_edit) = run(click(expand_pt), &mut tab);
+        assert!(act_edit.edited);
+        let existing_ids: Vec<String> = profiles.iter().map(|p| p.id.clone()).collect();
+        tab.commit_edit("Edit Post", before, &existing_ids);
+        assert!(!tab.is_builtin_readonly_view);
+        assert!(!tab.profile.is_builtin);
+        assert_eq!(tab.profile.source, PostProfileSource::UserConfig);
+        assert_ne!(tab.profile.id, "grbl");
+        assert!(tab.is_dirty());
+        assert_eq!(tab.profile.expand_drill_cycles, !orig_expand);
+        // Original built-in snapshot remains unmodified
+        assert!(grbl.is_builtin);
+        assert_eq!(grbl.expand_drill_cycles, orig_expand);
     }
 }

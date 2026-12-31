@@ -194,7 +194,7 @@ impl ChipCutterApp {
             CommandId::OpenProject => self.open_project_dialog(ctx),
             CommandId::SaveProject => {
                 if !self.tab_manager.is_welcome_view() {
-                    let _ = self.save_project_dialog();
+                    let _ = self.save_active_document_dialog();
                 }
             }
             CommandId::OpenProjectProperties => {
@@ -370,9 +370,7 @@ impl ChipCutterApp {
             CommandId::OpenToolLibrary => self.modals.tool_library.open = true,
             CommandId::OpenMachineManager => {
                 let active_mid = self.active_machine_id_string();
-                self.modals
-                    .machine_manager
-                    .open_selecting(&self.machines, &active_mid);
+                let _ = self.open_machine_editor_tab(Some(&active_mid));
             }
             CommandId::OpenDiagnosticsLog => {
                 if !self.tab_manager.is_welcome_view() {
@@ -521,19 +519,10 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn open_post_profile_inspector(&mut self, post_id: Option<&str>) {
-        let Some(tab) = self.tab_manager.active_tab_mut() else {
-            return;
-        };
-        let proj_dir = tab.active_project_dir().map(std::path::Path::to_path_buf);
-        tab.gcode_panel.refresh_profiles(proj_dir.as_deref());
-        let target_id = post_id.map(str::to_string).unwrap_or_else(|| {
-            tab.project()
-                .setups
-                .get(tab.selection.active_setup_idx)
-                .map_or_else(|| "grbl".to_string(), |s| s.post_profile.clone())
-        });
-        self.modals
-            .post_profile_inspector
-            .open_selecting(tab.gcode_panel.available_profiles(), &target_id);
+        if let Some(tab) = self.tab_manager.active_tab_mut() {
+            let proj_dir = tab.active_project_dir().map(std::path::Path::to_path_buf);
+            tab.gcode_panel.refresh_profiles(proj_dir.as_deref());
+        }
+        let _ = self.open_post_editor_tab(post_id);
     }
 }

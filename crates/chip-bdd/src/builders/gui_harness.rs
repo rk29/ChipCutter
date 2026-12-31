@@ -830,6 +830,74 @@ pub fn assert_modal_stability_and_ascii_glyphs(
     Ok(report)
 }
 
+/// Pumps a full workspace editor tab for `frames` consecutive headless frames (`10` by convention),
+/// verifying zero exotic Unicode glyphs, non-empty rendered texts, and `<= 1.0 px` layout rect
+/// drift on `panel_id` (e.g. `"central_panel"` or `PROJECT_TAB_BAR_PANEL_ID`) after settling.
+pub fn assert_workspace_tab_stability_and_ascii_glyphs(
+    ctx: &egui::Context,
+    label: &str,
+    panel_id: &str,
+    screen_size: egui::Vec2,
+    frame_time: &mut f64,
+    frames: usize,
+    mut render_fn: impl FnMut(&mut egui::Ui),
+) -> Result<ModalStabilityReport, StepError> {
+    let mut rects = Vec::with_capacity(frames);
+    let mut all_violations = Vec::new();
+    let mut last_texts = Vec::new();
+
+    for frame_idx in 0..frames {
+        *frame_time += 0.016;
+        let shapes = pump_ui_frame(ctx, screen_size, *frame_time, Vec::new(), &mut render_fn);
+        let mut frame_texts = Vec::new();
+        for cs in &shapes {
+            collect_texts(&cs.shape, &mut frame_texts);
+        }
+        all_violations.extend(find_exotic_glyph_violations(&frame_texts));
+        last_texts = frame_texts;
+
+        let rect = ctx
+            .memory(|m| m.area_rect(egui::Id::unique(panel_id)))
+            .or_else(|| {
+                let mut bounds = egui::Rect::NOTHING;
+                for cs in &shapes {
+                    let r = cs.shape.visual_bounding_rect();
+                    if r.is_positive() {
+                        bounds = bounds.union(r);
+                    }
+                }
+                bounds.is_positive().then_some(bounds)
+            })
+            .ok_or_else(|| {
+                StepError::Assertion(format!(
+                    "editor tab '{label}' (panel_id='{panel_id}') did not produce a valid rect on frame {frame_idx}"
+                ))
+            })?;
+        rects.push(rect);
+    }
+
+    let settle_idx = 2.min(rects.len().saturating_sub(1));
+    let settled = rects[settle_idx];
+    let mut max_dw = 0.0_f32;
+    let mut max_dh = 0.0_f32;
+    for r in rects.iter().skip(settle_idx + 1) {
+        max_dw = max_dw.max((r.width() - settled.width()).abs());
+        max_dh = max_dh.max((r.height() - settled.height()).abs());
+    }
+
+    let report = ModalStabilityReport {
+        window_id: panel_id.to_string(),
+        frame_count: frames,
+        settled_rect: settled,
+        max_width_drift_px: max_dw,
+        max_height_drift_px: max_dh,
+        exotic_glyph_violations: all_violations,
+        rendered_texts: last_texts,
+    };
+    verify_modal_stability_report(label, &report)?;
+    Ok(report)
+}
+
 /// Pumps a non-modal panel or workspace pane for `frames` consecutive headless frames, asserting
 /// zero exotic Unicode glyphs on every frame and returning all drawn texts from the final frame.
 pub fn pump_panel_and_assert_ascii_glyphs(

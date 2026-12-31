@@ -5,8 +5,8 @@ use crate::{
 
 impl ChipCutterApp {
     pub(crate) fn sync_window_title(&mut self, ctx: &egui::Context) {
-        let desired_title = if let Some(tab) = self.tab_manager.active_tab() {
-            crate::panels::about::format_window_title(&tab.project().project_name, tab.is_dirty())
+        let desired_title = if let Some(tab) = self.tab_manager.active_workspace_tab() {
+            crate::panels::about::format_window_title(&tab.display_title(), tab.is_dirty())
         } else {
             format!("ChipCutter v{APP_VERSION}")
         };
@@ -30,6 +30,7 @@ impl ChipCutterApp {
             undo_shortcut,
             redo_shortcut,
             save_shortcut,
+            save_as_shortcut,
             open_shortcut,
             quit_shortcut,
             esc_key,
@@ -48,7 +49,8 @@ impl ChipCutterApp {
                 cmd && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
                 (cmd && i.key_pressed(egui::Key::Y))
                     || (cmd && i.modifiers.shift && i.key_pressed(egui::Key::Z)),
-                cmd && i.key_pressed(egui::Key::S),
+                cmd && !i.modifiers.shift && i.key_pressed(egui::Key::S),
+                cmd && i.modifiers.shift && i.key_pressed(egui::Key::S),
                 cmd && i.key_pressed(egui::Key::O),
                 cmd && i.key_pressed(egui::Key::Q),
                 i.key_pressed(egui::Key::Escape),
@@ -135,8 +137,10 @@ impl ChipCutterApp {
         if redo_shortcut && !ctx.egui_wants_keyboard_input() {
             self.perform_redo();
         }
-        if save_shortcut {
-            let _ = self.save_project_dialog();
+        if save_as_shortcut {
+            let _ = self.save_active_document_as_dialog();
+        } else if save_shortcut {
+            let _ = self.save_active_document_dialog();
         }
         if esc_key {
             let mut needs_viewport_sync = false;

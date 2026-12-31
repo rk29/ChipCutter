@@ -394,7 +394,10 @@ impl ChipCutterApp {
     ) -> Result<DxfImportReport, String> {
         let _ = self.ensure_active_tab();
         let tab_idx = self.active_tab_idx_checked()?;
-        let tab = &mut self.tab_manager.tabs[tab_idx];
+        let tab = self
+            .tab_manager
+            .project_tab_at_mut(tab_idx)
+            .ok_or_else(|| "Active tab is not a CAM project tab.".to_string())?;
         let rep = self.modals.vector_import.import_dxf_headless(
             bytes,
             opts,
@@ -414,7 +417,10 @@ impl ChipCutterApp {
     ) -> Result<SvgImportReport, String> {
         let _ = self.ensure_active_tab();
         let tab_idx = self.active_tab_idx_checked()?;
-        let tab = &mut self.tab_manager.tabs[tab_idx];
+        let tab = self
+            .tab_manager
+            .project_tab_at_mut(tab_idx)
+            .ok_or_else(|| "Active tab is not a CAM project tab.".to_string())?;
         let rep = self.modals.vector_import.import_svg_headless(
             bytes,
             opts,

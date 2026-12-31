@@ -34,8 +34,9 @@ use super::{
 };
 use crate::{
     builders::gui_harness::{
-        assert_modal_stability_and_ascii_glyphs, assert_no_exotic_glyphs, click_primary,
-        find_text_rect, find_text_rect_containing, find_text_rect_near_row, key_press,
+        assert_modal_stability_and_ascii_glyphs, assert_no_exotic_glyphs,
+        assert_workspace_tab_stability_and_ascii_glyphs, click_primary, find_text_rect,
+        find_text_rect_containing, find_text_rect_near_row, key_press,
         pump_panel_and_assert_ascii_glyphs, pump_ui_frame, verify_modal_stability_report,
     },
     registry::{StepError, StepRegistry},
@@ -44,7 +45,6 @@ use crate::{
 
 const WIN_SETTINGS: &str = "chipcutter_application_settings_modal";
 const WIN_COMMAND_PALETTE: &str = "chipcutter_command_palette";
-const WIN_POST_PROFILE: &str = "chipcutter_post_profile_inspector_modal";
 const WIN_ABOUT: &str = "chipcutter_about_modal";
 
 pub(super) fn register(reg: &mut StepRegistry) {
@@ -84,7 +84,7 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_slot!(gui_state.desktop_ux.palette_post_tabs => verify_command_palette_only),
     );
     reg.then(
-        "every Post-Processor profile tab renders content with modal layout drift within 1 px and zero exotic glyphs",
+        "every Post-Processor profile tab renders content with editor tab layout drift within 1 px and zero exotic glyphs",
         then_slot!(gui_state.desktop_ux.palette_post_tabs => verify_post_tabs_only),
     );
 
@@ -385,16 +385,16 @@ fn when_search_command_palette_and_browse_post_tabs(world: &mut BddWorld) -> Res
     let ops_after_command = app.project().setups[0].operations.len();
     app.close_all_modals();
 
-    // 2. Open Post-Processor Profile Inspector modal and click every PostProfileTab!
-    app.open_post_profile_inspector_modal(None);
-    let post_modal_stability = assert_modal_stability_and_ascii_glyphs(
+    // 2. Open Post-Processor Profile editor tab and click every PostProfileTab!
+    let post_tab_id = app.open_post_editor_tab(None);
+    let post_modal_stability = assert_workspace_tab_stability_and_ascii_glyphs(
         &ctx,
         "post-profile-tabs",
-        WIN_POST_PROFILE,
+        "central_panel",
         screen,
         &mut ft,
         STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
 
     let tab_buttons: &[(PostProfileTab, &str)] = &[
@@ -408,15 +408,15 @@ fn when_search_command_palette_and_browse_post_tabs(world: &mut BddWorld) -> Res
     for &(tab, label) in tab_buttons {
         ft += 0.05;
         let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-            app.render_headless_modals_frame(ui.ctx());
+            app.render_headless_workspace_frame(ui);
         });
         let tab_rect = require_step!(
             find_text_rect(&shapes, label),
-            "Post Profile modal missing tab button '{label}'"
+            "Post Profile editor tab missing tab button '{label}'"
         );
         ft += 0.05;
         let _ = pump_ui_frame(&ctx, screen, ft, click_primary(tab_rect.center()), |ui| {
-            app.render_headless_modals_frame(ui.ctx());
+            app.render_headless_workspace_frame(ui);
         });
         let tab_texts = pump_panel_and_assert_ascii_glyphs(
             &ctx,
@@ -424,15 +424,19 @@ fn when_search_command_palette_and_browse_post_tabs(world: &mut BddWorld) -> Res
             screen,
             &mut ft,
             2,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
+            |ui| app.render_headless_workspace_frame(ui),
         )?;
-        if app.post_profile_inspector_modal_mut().tab == tab {
+        if app
+            .active_post_tab()
+            .is_some_and(|pt| pt.active_sub_tab == tab)
+        {
             visited_tabs.push(tab);
         }
         if tab_texts.is_empty() {
             all_tabs_rendered_text = false;
         }
     }
+    app.request_close_tab(post_tab_id);
     app.close_all_modals();
 
     world.gui_state.desktop_ux.frame_time = ft;
