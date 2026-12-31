@@ -6,9 +6,10 @@ pub mod undercut_cards;
 pub mod vcarve;
 
 use chip_cam::{
-    FeedOptimizationConfig, MachinabilityFix, MachiningBoundaryMode, Operation, OperationKind,
-    OperationMachinabilityReport, OperationRotaryMode, ResolvedRotaryConfig, RestMachiningConfig,
-    RestMachiningMode, StrategyParams, compute_index_angle_for_normal,
+    ChamferSourceMode, FeedOptimizationConfig, MachinabilityFix, MachiningBoundaryMode, Operation,
+    OperationKind, OperationMachinabilityReport, OperationRotaryMode, PocketStrategyKind,
+    ResolvedRotaryConfig, RestMachiningConfig, RestMachiningMode, StrategyParams,
+    compute_index_angle_for_normal,
 };
 use chip_math::{DVec3, DisplayUnit, EvalContext, ParamLength};
 use chip_tools::{CutterGeometry, WorkpieceMaterialProfile};
@@ -20,21 +21,30 @@ use super::machinability_card::{
 };
 use crate::{
     panels::ViewportPickMode,
-    widgets::{BannerKind, InspectorForm, inline_banner, inspector_grid, section_card},
+    widgets::{
+        BannerKind, CutEngagementDiagramData, InspectorForm, inline_banner, inspector_grid,
+        section_card, show_cut_engagement_diagram,
+    },
 };
 
 /// Shared per-operation UI state threaded into strategy section cards.
 pub(super) struct PassItemCtx<'a> {
     pub setup_idx: usize,
     pub op_idx: usize,
+    pub op_id: &'a str,
     pub eval_ctx: &'a EvalContext,
     pub mutated_label: &'a mut Option<&'static str>,
 }
 
-impl PassItemCtx<'_> {
+impl<'a> PassItemCtx<'a> {
     #[inline]
     pub(super) const fn ids(&self) -> (usize, usize) {
         (self.setup_idx, self.op_idx)
+    }
+
+    #[inline]
+    pub(super) const fn op_id(&self) -> &'a str {
+        self.op_id
     }
 
     pub(super) fn grid(
@@ -60,8 +70,22 @@ impl PassItemCtx<'_> {
         title: &str,
         f: impl FnOnce(&mut InspectorForm<'_>),
     ) {
-        let card_id = (id_tag, self.setup_idx, self.op_idx);
+        let card_id = (id_tag, self.setup_idx, self.op_idx, self.op_id);
         section_card(ui, card_id, title, true, |ui| {
+            self.grid(ui, id_tag, f);
+        });
+    }
+
+    pub(super) fn collapsible_card_grid(
+        &mut self,
+        ui: &mut egui::Ui,
+        id_tag: &'static str,
+        title: &str,
+        default_open: bool,
+        f: impl FnOnce(&mut InspectorForm<'_>),
+    ) {
+        let card_id = (id_tag, self.setup_idx, self.op_idx, self.op_id);
+        section_card(ui, card_id, title, default_open, |ui| {
             self.grid(ui, id_tag, f);
         });
     }
@@ -185,14 +209,163 @@ pub fn show_passes_tab(ui: &mut egui::Ui, ctx: PassesTabCtx<'_>) {
         }
     }
 
+    // Procedural Diagram 2: Cut Engagement & Stepdown / Stepover / Cusp / Chamfer schematic.
+    let tool_diameter_mm = assigned_tool_geom.map(CutterGeometry::cutting_diameter_mm);
+    let ball_radius_mm = assigned_tool_geom.and_then(|g| match *g {
+        CutterGeometry::BallEndmill { diameter_mm, .. } => Some(0.5 * diameter_mm),
+        CutterGeometry::TaperedBallEndmill {
+            tip_diameter_mm, ..
+        } => Some(0.5 * tip_diameter_mm),
+        CutterGeometry::BullNoseEndmill {
+            corner_radius_mm, ..
+        } => Some(corner_radius_mm),
+        _ => None,
+    });
+    let diag_data = build_cut_engagement_diagram_data(
+        op,
+        tool_diameter_mm.unwrap_or(6.0),
+        ball_radius_mm,
+        assigned_tool_geom,
+        display_unit,
+    );
+    let _ = show_cut_engagement_diagram(ui, &diag_data);
+
+    let op_id_owned = op.id.clone();
+    let has_explicit_selections = !op.selections.is_empty();
+    let radial_stock_mm = op.passes.stock_to_leave_radial.value_mm;
+    let depth_vis = depth_stock_card_visibility(op);
+
+    // 1. Strategy-Specific Primary Card FIRST (above Depth Passes & Stock to Leave).
+    let _ = op.strategy_mut();
+    if let Some(strategy) = op.strategy.as_mut() {
+        let item = PassItemCtx {
+            setup_idx,
+            op_idx,
+            op_id: &op_id_owned,
+            eval_ctx,
+            mutated_label,
+        };
+        match strategy {
+            StrategyParams::Facing(p) => milling_2d::show_facing_params(ui, p, item),
+            StrategyParams::Contour2D(p) => milling_2d::show_contour2d_strategy_card(
+                ui,
+                p,
+                tool_feed_preview,
+                display_unit,
+                item,
+            ),
+            StrategyParams::Pocket2D(p) => milling_2d::show_pocket2d_params(
+                ui,
+                milling_2d::PocketParamsUiCtx {
+                    p,
+                    tool_feed_preview,
+                    display_unit,
+                    item,
+                },
+            ),
+            StrategyParams::DrillBore(p) => milling_2d::show_drill_bore_params(
+                ui,
+                milling_2d::DrillBoreUiCtx {
+                    p,
+                    tool_diameter_mm,
+                    radial_stock_mm,
+                    primary_hole_diameter_mm,
+                    item,
+                },
+            ),
+            StrategyParams::ChamferTrace(p) => milling_2d::show_chamfer_trace_params(ui, p, item),
+            StrategyParams::VCarve(p) => vcarve::show_vcarve_params(
+                ui,
+                vcarve::VCarveParamsUiCtx {
+                    p,
+                    clearing_tool_candidates,
+                    proj_mat,
+                    active_machine_max_rpm,
+                    item,
+                },
+            ),
+            StrategyParams::Waterline3D(p) => surface_3d::show_waterline3d_params(
+                ui,
+                surface_3d::Waterline3DParamsUiCtx {
+                    p,
+                    max_stepdown: &mut op.passes.max_stepdown,
+                    even_stepdowns: &mut op.passes.even_stepdowns,
+                    item,
+                },
+            ),
+            StrategyParams::Adaptive3D(p) => surface_3d::show_adaptive3d_params(ui, p, item),
+            StrategyParams::Parallel3D(p) => surface_3d::show_parallel3d_params(ui, p, item),
+            StrategyParams::Scallop3D(p) => surface_3d::show_scallop3d_params(ui, p, item),
+            StrategyParams::Pencil3D(p) => surface_3d::show_pencil3d_params(ui, p, item),
+            StrategyParams::Deburr3D(p) => deburr3d_card::show_deburr3d_params(
+                ui,
+                deburr3d_card::Deburr3DParamsUiCtx {
+                    p,
+                    assigned_tool_geom,
+                    has_explicit_selections,
+                    display_unit,
+                    item,
+                },
+            ),
+            StrategyParams::Rotary2Linear(p) => surface_3d::show_rotary2linear_params(ui, p, item),
+            StrategyParams::Rotary4AxisSim(p) => {
+                surface_3d::show_rotary4axis_sim_params(ui, p, item);
+            }
+            StrategyParams::ThreadMill(p) => thread_mill::show_thread_mill_params(
+                ui,
+                thread_mill::ThreadMillParamsUiCtx {
+                    p,
+                    assigned_tool_geom,
+                    tool_feed_preview,
+                    resolved_thread_depth_mm,
+                    display_unit,
+                    item,
+                },
+            ),
+            StrategyParams::SlotUndercut(p) => undercut_cards::show_slot_undercut_params(
+                ui,
+                undercut_cards::SlotUndercutUiCtx {
+                    p,
+                    assigned_tool_geom,
+                    resolved_depth_mm: resolved_thread_depth_mm,
+                    sim_engine,
+                    display_unit,
+                    item,
+                },
+            ),
+            StrategyParams::Dovetail(p) => undercut_cards::show_dovetail_params(
+                ui,
+                undercut_cards::DovetailUiCtx {
+                    p,
+                    assigned_tool_geom,
+                    resolved_depth_mm: resolved_thread_depth_mm,
+                    sim_engine,
+                    display_unit,
+                    item,
+                },
+            ),
+            StrategyParams::Undercut3D(p) => undercut_cards::show_undercut3d_params(
+                ui,
+                undercut_cards::Undercut3DUiCtx {
+                    p,
+                    assigned_tool_geom,
+                    sim_engine,
+                    display_unit,
+                    item,
+                },
+            ),
+        }
+    }
+
     let mut item = PassItemCtx {
         setup_idx,
         op_idx,
+        op_id: &op_id_owned,
         eval_ctx,
         mutated_label,
     };
 
-    let depth_vis = depth_stock_card_visibility(op);
+    // 2. Depth Passes & Stock to Leave (immediately below strategy primary card).
     if depth_vis.show_card {
         let card_title = if depth_vis.show_multiple_depths {
             "Depth Passes & Stock to Leave"
@@ -276,6 +449,11 @@ pub fn show_passes_tab(ui: &mut egui::Ui, ctx: PassesTabCtx<'_>) {
         });
     }
 
+    // 3. Secondary / Advanced Cards (Below the Fold — default-collapsed unless active/configured).
+    if let Some(StrategyParams::Contour2D(p)) = op.strategy.as_mut() {
+        milling_2d::show_contour2d_holding_tabs_card(ui, p, &mut item, pick_mode);
+    }
+
     if matches!(
         op.kind,
         OperationKind::Pocket2D
@@ -320,122 +498,111 @@ pub fn show_passes_tab(ui: &mut egui::Ui, ctx: PassesTabCtx<'_>) {
     ) {
         show_feed_optimization_card(ui, &mut op.passes.feed_optimization, &mut item);
     }
+}
 
-    let has_explicit_selections = !op.selections.is_empty();
-    let radial_stock_mm = op.passes.stock_to_leave_radial.value_mm;
-    let tool_diameter_mm = assigned_tool_geom.map(CutterGeometry::cutting_diameter_mm);
-    let _ = op.strategy_mut();
-    let Some(strategy) = op.strategy.as_mut() else {
-        return;
-    };
-    match strategy {
-        StrategyParams::Facing(p) => milling_2d::show_facing_params(ui, p, item),
-        StrategyParams::Contour2D(p) => milling_2d::show_contour2d_params(
-            ui,
-            p,
-            tool_feed_preview,
-            display_unit,
-            item,
-            pick_mode,
-        ),
-        StrategyParams::Pocket2D(p) => milling_2d::show_pocket2d_params(
-            ui,
-            milling_2d::PocketParamsUiCtx {
-                p,
-                tool_feed_preview,
-                display_unit,
-                item,
-            },
-        ),
-        StrategyParams::DrillBore(p) => milling_2d::show_drill_bore_params(
-            ui,
-            milling_2d::DrillBoreUiCtx {
-                p,
-                tool_diameter_mm,
-                radial_stock_mm,
-                primary_hole_diameter_mm,
-                item,
-            },
-        ),
-        StrategyParams::ChamferTrace(p) => milling_2d::show_chamfer_trace_params(ui, p, item),
-        StrategyParams::VCarve(p) => vcarve::show_vcarve_params(
-            ui,
-            vcarve::VCarveParamsUiCtx {
-                p,
-                clearing_tool_candidates,
-                proj_mat,
-                active_machine_max_rpm,
-                item,
-            },
-        ),
-        StrategyParams::Waterline3D(p) => surface_3d::show_waterline3d_params(
-            ui,
-            surface_3d::Waterline3DParamsUiCtx {
-                p,
-                max_stepdown: &mut op.passes.max_stepdown,
-                even_stepdowns: &mut op.passes.even_stepdowns,
-                item,
-            },
-        ),
-        StrategyParams::Adaptive3D(p) => surface_3d::show_adaptive3d_params(ui, p, item),
-        StrategyParams::Parallel3D(p) => surface_3d::show_parallel3d_params(ui, p, item),
-        StrategyParams::Scallop3D(p) => surface_3d::show_scallop3d_params(ui, p, item),
-        StrategyParams::Pencil3D(p) => surface_3d::show_pencil3d_params(ui, p, item),
-        StrategyParams::Deburr3D(p) => deburr3d_card::show_deburr3d_params(
-            ui,
-            deburr3d_card::Deburr3DParamsUiCtx {
-                p,
-                assigned_tool_geom,
-                has_explicit_selections,
-                display_unit,
-                item,
-            },
-        ),
-        StrategyParams::Rotary2Linear(p) => surface_3d::show_rotary2linear_params(ui, p, item),
-        StrategyParams::Rotary4AxisSim(p) => surface_3d::show_rotary4axis_sim_params(ui, p, item),
-        StrategyParams::ThreadMill(p) => thread_mill::show_thread_mill_params(
-            ui,
-            thread_mill::ThreadMillParamsUiCtx {
-                p,
-                assigned_tool_geom,
-                tool_feed_preview,
-                resolved_thread_depth_mm,
-                display_unit,
-                item,
-            },
-        ),
-        StrategyParams::SlotUndercut(p) => undercut_cards::show_slot_undercut_params(
-            ui,
-            undercut_cards::SlotUndercutUiCtx {
-                p,
-                assigned_tool_geom,
-                resolved_depth_mm: resolved_thread_depth_mm,
-                sim_engine,
-                display_unit,
-                item,
-            },
-        ),
-        StrategyParams::Dovetail(p) => undercut_cards::show_dovetail_params(
-            ui,
-            undercut_cards::DovetailUiCtx {
-                p,
-                assigned_tool_geom,
-                resolved_depth_mm: resolved_thread_depth_mm,
-                sim_engine,
-                display_unit,
-                item,
-            },
-        ),
-        StrategyParams::Undercut3D(p) => undercut_cards::show_undercut3d_params(
-            ui,
-            undercut_cards::Undercut3DUiCtx {
-                p,
-                assigned_tool_geom,
-                sim_engine,
-                display_unit,
-                item,
-            },
-        ),
+fn build_cut_engagement_diagram_data(
+    op: &Operation,
+    tool_diameter_mm: f64,
+    ball_radius_mm: Option<f64>,
+    assigned_tool_geom: Option<&CutterGeometry>,
+    display_unit: DisplayUnit,
+) -> CutEngagementDiagramData {
+    let mut stepdown_ap_mm = op
+        .feed_overrides
+        .stepdown_mm
+        .unwrap_or(op.passes.max_stepdown.value_mm)
+        .max(0.05);
+    let mut stepover_ae_mm = op
+        .feed_overrides
+        .stepover_mm
+        .unwrap_or(tool_diameter_mm * 0.4)
+        .max(0.05);
+    let mut chamfer_width_mm = None;
+    let mut chamfer_angle_deg = assigned_tool_geom.and_then(|g| match *g {
+        CutterGeometry::ChamferMill {
+            included_angle_deg, ..
+        } => Some(0.5 * included_angle_deg),
+        _ => None,
+    });
+    let mut cusp_height_mm = None;
+
+    match op.resolved_strategy() {
+        StrategyParams::Facing(p) => {
+            stepover_ae_mm = p.stepover.value_mm.max(0.05);
+        }
+        StrategyParams::Pocket2D(p) => match &p.strategy {
+            PocketStrategyKind::Adaptive(adp) => {
+                stepover_ae_mm = adp.optimal_load.value_mm.max(0.05);
+            }
+            _ => {
+                stepover_ae_mm = p.stepover.value_mm.max(0.05);
+            }
+        },
+        StrategyParams::Contour2D(p) => {
+            if p.roughing_passes > 1 {
+                stepover_ae_mm = p.roughing_stepover.value_mm.max(0.05);
+            } else if p.finish_passes > 0 {
+                stepover_ae_mm = p.finish_stepover.value_mm.max(0.05);
+            }
+        }
+        StrategyParams::ChamferTrace(p) => {
+            if let ChamferSourceMode::SharpEdge { width } = p.chamfer_source {
+                chamfer_width_mm = Some(width.value_mm.max(0.05));
+            } else {
+                chamfer_width_mm = Some(0.5);
+            }
+            chamfer_angle_deg = chamfer_angle_deg.or(Some(45.0));
+        }
+        StrategyParams::Deburr3D(p) => {
+            chamfer_width_mm = Some(p.chamfer_width.value_mm.max(0.05));
+            chamfer_angle_deg = chamfer_angle_deg.or(Some(45.0));
+        }
+        StrategyParams::Adaptive3D(p) => {
+            stepdown_ap_mm = p.max_roughing_stepdown.value_mm.max(0.05);
+            stepover_ae_mm = p.adaptive.optimal_load.value_mm.max(0.05);
+        }
+        StrategyParams::Parallel3D(p) => {
+            stepover_ae_mm = p.stepover.value_mm.max(0.05);
+            if p.use_cusp_height {
+                cusp_height_mm = Some(p.cusp_height.value_mm.max(0.001));
+            }
+        }
+        StrategyParams::Scallop3D(p) => {
+            stepover_ae_mm = p.max_stepover.value_mm.max(0.05);
+            cusp_height_mm = Some(p.cusp_height.value_mm.max(0.001));
+        }
+        StrategyParams::Waterline3D(p) => {
+            if p.adaptive_stepdown {
+                cusp_height_mm = Some(p.max_cusp_height.value_mm.max(0.001));
+            }
+        }
+        StrategyParams::Rotary2Linear(p) => {
+            stepover_ae_mm = p.stepover.value_mm.max(0.05);
+            if p.use_cusp_height {
+                cusp_height_mm = Some(p.cusp_height.value_mm.max(0.001));
+            }
+        }
+        StrategyParams::Rotary4AxisSim(p) => {
+            stepover_ae_mm = p.stepover.value_mm.max(0.05);
+            if p.use_cusp_height {
+                cusp_height_mm = Some(p.cusp_height.value_mm.max(0.001));
+            }
+        }
+        _ => {}
+    }
+
+    CutEngagementDiagramData {
+        op_kind: op.kind,
+        tool_diameter_mm,
+        ball_radius_mm,
+        stepdown_ap_mm,
+        stepover_ae_mm,
+        stock_axial_mm: op.passes.stock_to_leave_axial.value_mm.max(0.0),
+        stock_radial_mm: op.passes.stock_to_leave_radial.value_mm.max(0.0),
+        chamfer_width_mm,
+        chamfer_angle_deg,
+        cusp_height_mm,
+        display_unit,
     }
 }
 
@@ -459,11 +626,12 @@ fn show_operation_rotary_card(
             | OperationKind::DrillBore
     );
 
+    let is_rotary_active = !matches!(rotary_mode, OperationRotaryMode::None);
     section_card(
         ui,
-        ("passes_rotary_card", setup_idx, op_idx),
+        ("passes_rotary_card", setup_idx, op_idx, item.op_id()),
         "4th-Axis Indexing / Wrapping",
-        true,
+        is_rotary_active,
         |ui| {
             let cur_mode = match rotary_mode {
                 OperationRotaryMode::None => 0_u8,
@@ -624,7 +792,7 @@ fn show_feed_optimization_card(
     let eval_ctx = item.eval_ctx;
     section_card(
         ui,
-        ("passes_feed_opt_card", setup_idx, op_idx),
+        ("passes_feed_opt_card", setup_idx, op_idx, item.op_id()),
         "Feed Optimization",
         feed_opt.enabled,
         |ui| {
@@ -747,11 +915,12 @@ fn show_rest_machining_card(
 ) {
     let (setup_idx, op_idx) = item.ids();
     let eval_ctx = item.eval_ctx;
+    let is_rest_active = !matches!(rest.mode, RestMachiningMode::Disabled);
     section_card(
         ui,
-        ("passes_rest_card", setup_idx, op_idx),
+        ("passes_rest_card", setup_idx, op_idx, item.op_id()),
         title,
-        true,
+        is_rest_active,
         |ui| {
             let cur_mode = match &rest.mode {
                 RestMachiningMode::Disabled => 0_u8,

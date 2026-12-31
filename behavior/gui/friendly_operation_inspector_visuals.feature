@@ -4,7 +4,6 @@ Feature: Friendly Operation Inspector Summary Strip, Procedural Diagrams, and Pr
   I want the Operation Inspector to keep a compact summary and health strip pinned above every tab, show clear procedural diagrams for clearances, engagement, spindle load, and entry linking, place strategy-specific pass controls first, and keep unused advanced sections collapsed below the fold
   So that I can understand and adjust critical cutting parameters at a glance without hunting through long forms or losing sight of operation status
 
-  @ignore
   Scenario Outline: Pinned Operation Summary and Health Strip remains visible across the <tab> operation inspector tab
     Given an open desktop workspace
     And the workspace contains a setup with a selected milling operation
@@ -21,14 +20,12 @@ Feature: Friendly Operation Inspector Summary Strip, Procedural Diagrams, and Pr
       | passes   |
       | linking  |
 
-  @ignore
   Scenario: Clicking the assigned tool chip in the Operation Summary Strip navigates to the Tool tab
     Given an open desktop workspace
     And the workspace contains a setup with a selected milling operation on the Passes tab
     When I click the assigned tool chip in the Operation Summary Strip
     Then the Operation Inspector active tab switches to the Tool tab
 
-  @ignore
   Scenario Outline: Procedural <diagram_kind> diagram renders with fixed height within 1 px drift and zero exotic glyphs in <theme> theme
     Given an open desktop workspace
     And the workspace contains an operation configured for the <diagram_kind> diagram
@@ -47,14 +44,12 @@ Feature: Friendly Operation Inspector Summary Strip, Procedural Diagrams, and Pr
       | entry-lead-in-schematic       | dark  |
       | entry-lead-in-schematic       | light |
 
-  @ignore
   Scenario: Passes tab places the strategy-specific primary card ahead of Depth Passes and Stock to Leave
     Given an open desktop workspace
     And the workspace contains a setup with a selected 2D Pocket operation
     When I inspect the vertical card order of the Passes tab in the Operation Inspector
     Then the strategy-specific primary card appears above Depth Passes and Stock to Leave
 
-  @ignore
   Scenario Outline: Unconfigured secondary <section_kind> card starts collapsed by default in the Operation Inspector
     Given an open desktop workspace
     And the workspace contains a setup with a default milling operation
@@ -69,7 +64,6 @@ Feature: Friendly Operation Inspector Summary Strip, Procedural Diagrams, and Pr
       | holding-tabs                 |
       | toolpath-clearance-inspector |
 
-  @ignore
   Scenario Outline: Expanding a collapsed <section_kind> disclosure card reveals its controls without layout drift
     Given an open desktop workspace
     And the workspace contains a setup with a default milling operation
@@ -85,7 +79,6 @@ Feature: Friendly Operation Inspector Summary Strip, Procedural Diagrams, and Pr
       | holding-tabs                 |
       | toolpath-clearance-inspector |
 
-  @ignore
   Scenario Outline: Configured active <section_kind> card auto-expands when opening the Operation Inspector
     Given an open desktop workspace
     And the workspace contains an operation with <section_kind> explicitly configured

@@ -47,12 +47,26 @@ pub fn show_toolpath_inspector_card(
     unit: DisplayUnit,
     default_open: bool,
 ) {
+    show_toolpath_inspector_card_for_op(ui, setup_idx, op_idx, "", result, unit, default_open);
+}
+
+/// Renders the collapsible **Toolpath Geometry & Clearance Inspector** card keyed by `(op_id,
+/// "toolpath_clearance_inspector")` so per-operation disclosure state persists cleanly.
+pub fn show_toolpath_inspector_card_for_op(
+    ui: &mut egui::Ui,
+    setup_idx: usize,
+    op_idx: usize,
+    op_id: &str,
+    result: Option<&Result<ToolpathInspectionReport, String>>,
+    unit: DisplayUnit,
+    default_open: bool,
+) {
     let Some(res) = result else {
         return;
     };
     section_card(
         ui,
-        ("op_toolpath_inspector_card", setup_idx, op_idx),
+        ("op_toolpath_inspector_card", setup_idx, op_idx, op_id),
         "Toolpath Geometry & Clearance Inspector",
         default_open,
         |ui| match res {

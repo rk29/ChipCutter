@@ -16,6 +16,7 @@ pub mod machine_post_editor_tabs;
 mod mcp_agent_status;
 pub mod mcp_bridge;
 mod model_inspector_scope;
+pub mod operation_inspector_visuals;
 mod pocket_inspector;
 mod session_and_viewport;
 pub mod shell_panels_coverage;
@@ -78,6 +79,7 @@ pub fn register(reg: &mut StepRegistry) {
     inspectors_modals::register(reg);
     machine_post_editor_tabs::register(reg);
     dedicated_backplot_tabs::register(reg);
+    operation_inspector_visuals::register(reg);
     inspector_coverage::register(reg);
     workspace_gizmos::register(reg);
     desktop_ux::register(reg);

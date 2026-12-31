@@ -62,13 +62,12 @@ pub(super) fn show_facing_params(
     });
 }
 
-pub(super) fn show_contour2d_params(
+pub(super) fn show_contour2d_strategy_card(
     ui: &mut egui::Ui,
     p: &mut Contour2DParams,
     tool_feed_preview: Option<(f64, f64)>,
     display_unit: DisplayUnit,
     mut item: PassItemCtx<'_>,
-    pick_mode: &mut ViewportPickMode,
 ) {
     let ids = item.ids();
     item.card_grid(ui, "passes_contour_card", "2D Contour Strategy", |f| {
@@ -175,12 +174,20 @@ pub(super) fn show_contour2d_params(
             );
         }
     });
+}
 
+pub(super) fn show_contour2d_holding_tabs_card(
+    ui: &mut egui::Ui,
+    p: &mut Contour2DParams,
+    item: &mut PassItemCtx<'_>,
+    pick_mode: &mut ViewportPickMode,
+) {
+    let ids = item.ids();
     section_card(
         ui,
-        ("passes_tabs_card", ids.0, ids.1),
+        ("passes_tabs_card", ids.0, ids.1, item.op_id()),
         "Holding Tabs",
-        true,
+        p.tabs.enabled,
         |ui| {
             item.grid(ui, "passes_tabs_grid", |f| {
                 f.set_tip("Leave uncut bridges along the bottom of the contour to retain the part");
@@ -470,9 +477,12 @@ fn show_adaptive_card(
     item: &mut PassItemCtx<'_>,
 ) {
     let ids = item.ids();
+    let adp_def = AdaptiveClearingParams::default();
+    let adv_non_default = (adp.micro_lift_z.value_mm - adp_def.micro_lift_z.value_mm).abs() > 1e-6
+        || (adp.no_engagement_feed_multiplier - adp_def.no_engagement_feed_multiplier).abs() > 1e-6;
     section_card(
         ui,
-        ("adp_card", ids.0, ids.1),
+        ("adp_card", ids.0, ids.1, item.op_id()),
         "2D Adaptive Clearing",
         true,
         |ui| {
@@ -492,17 +502,6 @@ fn show_adaptive_card(
                     &AdaptiveCutDirection::ALL,
                     |d| d.label(),
                     "Change Adaptive Cut Direction",
-                );
-                f.set_tip("Small axial Z lift above floor during stay-down back-linking moves");
-                f.len("Micro-Lift Z", &mut adp.micro_lift_z, "Edit Micro-Lift Z");
-                f.set_tip("Feedrate multiplier applied during non-cutting stay-down links");
-                f.drag(
-                    "Stay-Down",
-                    &mut adp.no_engagement_feed_multiplier,
-                    1.0..=5.0,
-                    0.1,
-                    "x",
-                    "Edit Stay-Down Feed Multiplier",
                 );
                 f.set_tip("Boost cutting feedrate automatically to maintain target hex chipload");
                 f.toggle("Chip Thinning", &mut adp.auto_chip_thinning, "Toggle RCT");
@@ -537,6 +536,27 @@ fn show_adaptive_card(
                     ),
                 );
             }
+
+            ui.add_space(4.0);
+            item.collapsible_card_grid(
+                ui,
+                "passes_adaptive_adv_card",
+                "Advanced Sampling & Tolerance",
+                adv_non_default,
+                |f| {
+                    f.set_tip("Small axial Z lift above floor during stay-down back-linking moves");
+                    f.len("Micro-Lift Z", &mut adp.micro_lift_z, "Edit Micro-Lift Z");
+                    f.set_tip("Feedrate multiplier applied during non-cutting stay-down links");
+                    f.drag(
+                        "Stay-Down",
+                        &mut adp.no_engagement_feed_multiplier,
+                        1.0..=5.0,
+                        0.1,
+                        "x",
+                        "Edit Stay-Down Feed Multiplier",
+                    );
+                },
+            );
         },
     );
 }

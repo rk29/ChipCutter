@@ -1,14 +1,21 @@
+pub mod diagrams;
 pub mod expr_input;
 pub mod icons;
 pub mod inspector;
 pub mod master_detail;
 pub mod modal;
 pub mod numeric;
+pub mod op_summary;
 pub mod orientation_panel;
 pub mod pick;
 pub mod pills;
 pub mod status;
 
+pub use diagrams::{
+    CutEngagementDiagramData, EntryLeadInDiagramData, HeightClearanceDiagramData,
+    LoadDeflectionBarsData, show_cut_engagement_diagram, show_entry_lead_in_schematic,
+    show_height_clearance_diagram, show_spindle_load_deflection_bars,
+};
 pub use expr_input::{ExpressionInput, edit_param_length};
 pub use icons::{
     IconKind, StatusBadgeKind, hud_toggle_pill, icon_button, inline_icon, paint_icon,
@@ -31,6 +38,7 @@ pub use numeric::{
     drag_angle_deg, drag_angle_deg_with_step90, drag_feed_mm_min, drag_length_mm,
     optional_text_edit,
 };
+pub use op_summary::{OpSummaryStripAction, OpSummaryStripData, show_op_summary_strip};
 pub use orientation_panel::{
     OrientationPanelEdit, OrientationPanelParams, OrientationPickButtons, render_orientation_panel,
 };

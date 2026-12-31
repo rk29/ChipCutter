@@ -781,8 +781,23 @@ fn contour2d_shared_tabs_and_outer_silhouettes_ui_compute_and_viewport_style() {
         "PartOuterSilhouettes must be added via Geometry tab UI"
     );
 
-    // Switch to Passes tab and enable Holding Tabs (last "Enabled" checkbox) + Shared Holding Tabs via real egui clicks
+    // Switch to Passes tab, expand Holding Tabs disclosure card, and enable Holding Tabs + Shared Holding Tabs via real egui clicks
     op_tab = OperationTab::Passes;
+    click_op_label(
+        "Holding Tabs",
+        &ctx,
+        &mut project,
+        &mut history,
+        &mut op_tab,
+        &mut pick_mode,
+        &mut pick_target,
+        &mut editing_avoid,
+        &mut lock_chipload,
+        &mut show_z_planes,
+        &mut show_reach_heatmap,
+        &mut auto_rot,
+        &mut open_tl,
+    );
     {
         let entries = run_op_frame(
             &ctx,

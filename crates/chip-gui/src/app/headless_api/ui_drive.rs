@@ -186,6 +186,12 @@ impl ChipCutterApp {
         }
     }
 
+    pub fn active_operation_tab(&self) -> OperationTab {
+        self.tab_manager
+            .active_tab()
+            .map_or(OperationTab::Tool, |t| t.selection.op_tab)
+    }
+
     pub fn set_setup_tab(&mut self, tab_kind: SetupTab) {
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             tab.selection.setup_tab = tab_kind;

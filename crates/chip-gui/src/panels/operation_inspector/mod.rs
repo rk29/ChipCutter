@@ -31,8 +31,9 @@ use crate::{
     },
     theme::ThemeTokens,
     widgets::{
-        BannerKind, IconKind, callout_banner, empty_inspector_notice, inline_banner, inline_icon,
-        inspector_scroll_area, inspector_tab_bar, static_card,
+        BannerKind, IconKind, OpSummaryStripAction, OpSummaryStripData, callout_banner,
+        empty_inspector_notice, inline_banner, inline_icon, inspector_scroll_area,
+        inspector_tab_bar, show_op_summary_strip, static_card,
     },
 };
 
@@ -167,6 +168,108 @@ pub fn show_operation_inspector_with_reports(
     let op_kind = op_draft.kind;
     let op_is_adaptive = op_draft.is_adaptive_2d();
     let tok = ThemeTokens::from_ui(ui);
+
+    // Resolve heights, tool telemetry, rotary radii, and machinability before the pinned header
+    // card so the Operation Summary & Health Strip stays live across all five tabs.
+    let mut eval_ctx = resolved_setup
+        .map(|rs| rs.eval_context(display_unit))
+        .unwrap_or_else(|| EvalContext::new(display_unit));
+
+    let active_tool_ref = op_draft
+        .tool_id
+        .as_ref()
+        .and_then(|tid| project.tool(tid).or_else(|| global_tools.tool(tid)));
+    if let Some(tool) = active_tool_ref {
+        tool.populate_eval_context(&mut eval_ctx);
+    }
+
+    let (inf_top, inf_bot) = match extracted {
+        Some(Ok(sum)) => {
+            eval_ctx.set_var("feature_top_z", sum.inferred_top_z_wcs);
+            eval_ctx.set_var("feature_bottom_z", sum.inferred_bottom_z_wcs);
+            if let Some(hd) = sum.primary_hole_diameter_mm {
+                eval_ctx.set_var("hole_d", hd);
+            }
+            (sum.inferred_top_z_wcs, sum.inferred_bottom_z_wcs)
+        }
+        _ => {
+            let st = resolved_setup.map_or(16.0, |rs| rs.stock.aabb_wcs().max.z);
+            let mt = resolved_setup.map_or(15.0, |rs| rs.model_aabb_wcs.max.z);
+            (st, mt)
+        }
+    };
+
+    let mut evaluated_heights_for_rotary = op_draft.heights.clone();
+    evaluated_heights_for_rotary.reevaluate(&eval_ctx);
+    let resolved_heights = resolved_setup.and_then(|rs| {
+        ResolvedHeights::resolve(
+            &evaluated_heights_for_rotary,
+            &rs.model_aabb_wcs,
+            &rs.stock.aabb_wcs(),
+            rs.clearance_z_wcs,
+            rs.retract_z_wcs,
+            inf_top,
+            inf_bot,
+        )
+        .ok()
+    });
+    let summary_rotary_radii = if op_kind.is_rotary_native()
+        && let Some(rot) = resolved_setup.and_then(|rs| rs.rotary)
+        && let Some(rh) = &resolved_heights
+    {
+        Some(rot.resolve_radial_bounds(
+            evaluated_heights_for_rotary.top.reference,
+            evaluated_heights_for_rotary.top.offset.value_mm,
+            rh.top_z_wcs,
+            rh.bottom_z_wcs,
+        ))
+    } else {
+        None
+    };
+
+    let proj_mat_summary = project.effective_workpiece_material();
+    let active_machine_max_rpm = active_machine.map(|m| m.spindle.max_rpm);
+    let (summary_rpm, summary_feed) = active_tool_ref
+        .map(|t| {
+            let eff = op_draft.effective_cutting_params_with_material(
+                t,
+                &proj_mat_summary,
+                active_machine_max_rpm,
+            );
+            (Some(eff.spindle_rpm), Some(eff.cutting_feed_mm_min))
+        })
+        .unwrap_or((None, None));
+
+    let owned_machinability_report = if cached_machinability.is_none()
+        && (matches!(*tab, OperationTab::Tool | OperationTab::Passes) || active_tool_ref.is_some())
+    {
+        machinability_card::evaluate_operation_machinability(
+            project,
+            setup_idx,
+            op_idx,
+            global_tools,
+            active_machine,
+            resolved_setup,
+            cad_doc,
+        )
+    } else {
+        None
+    };
+    let summary_machinability = cached_machinability.or(owned_machinability_report.as_ref());
+    let machinability_report = if matches!(*tab, OperationTab::Tool | OperationTab::Passes) {
+        summary_machinability
+    } else {
+        None
+    };
+
+    let summary_force_mach_id =
+        ui.make_persistent_id(("op_summary_force_mach", setup_idx, op_idx, &pre_op.id));
+    let mut force_expand_machinability_effective = force_expand_machinability
+        || ui
+            .ctx()
+            .data_mut(|d| d.remove_temp::<bool>(summary_force_mach_id))
+            .unwrap_or(false);
+
     static_card(ui, None, |ui| {
         ui.horizontal(|ui| {
             inline_icon(
@@ -202,6 +305,42 @@ pub fn show_operation_inspector_with_reports(
         if let Some(err_msg) = &cmd_err {
             ui.add_space(4.0);
             inline_banner(ui, BannerKind::Error, err_msg);
+        }
+        ui.add_space(4.0);
+        let summary_action = show_op_summary_strip(
+            ui,
+            &OpSummaryStripData {
+                op: &op_draft,
+                active_tool: active_tool_ref,
+                effective_rpm: summary_rpm,
+                effective_feed_mm_min: summary_feed,
+                resolved_heights: resolved_heights.as_ref(),
+                rotary_radii: summary_rotary_radii,
+                machinability_severity: summary_machinability.map(|r| r.severity),
+                display_unit,
+            },
+        );
+        match summary_action {
+            OpSummaryStripAction::None => {}
+            OpSummaryStripAction::JumpToTool => {
+                *tab = OperationTab::Tool;
+                *pick_mode = ViewportPickMode::InspectEntity;
+                *pick_target = GeometryPickTarget::CuttingArea;
+                *editing_shared_avoid_id = None;
+            }
+            OpSummaryStripAction::JumpToGeometry => {
+                *tab = OperationTab::Geometry;
+                *pick_mode = default_pick_mode_for_op(setup_idx, op_idx, op_kind, *tab);
+            }
+            OpSummaryStripAction::JumpToToolMachinability => {
+                *tab = OperationTab::Tool;
+                *pick_mode = ViewportPickMode::InspectEntity;
+                *pick_target = GeometryPickTarget::CuttingArea;
+                *editing_shared_avoid_id = None;
+                force_expand_machinability_effective = true;
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(summary_force_mach_id, true));
+            }
         }
         ui.add_space(4.0);
         ui.separator();
@@ -257,69 +396,6 @@ pub fn show_operation_inspector_with_reports(
         ui.add_space(5.0);
     }
 
-    let mut eval_ctx = resolved_setup
-        .map(|rs| rs.eval_context(display_unit))
-        .unwrap_or_else(|| EvalContext::new(display_unit));
-
-    if let Some(tool) = op_draft
-        .tool_id
-        .as_ref()
-        .and_then(|tid| project.tool(tid).or_else(|| global_tools.tool(tid)))
-    {
-        tool.populate_eval_context(&mut eval_ctx);
-    }
-
-    let (inf_top, inf_bot) = match extracted {
-        Some(Ok(sum)) => {
-            eval_ctx.set_var("feature_top_z", sum.inferred_top_z_wcs);
-            eval_ctx.set_var("feature_bottom_z", sum.inferred_bottom_z_wcs);
-            if let Some(hd) = sum.primary_hole_diameter_mm {
-                eval_ctx.set_var("hole_d", hd);
-            }
-            (sum.inferred_top_z_wcs, sum.inferred_bottom_z_wcs)
-        }
-        _ => {
-            let st = resolved_setup.map_or(16.0, |rs| rs.stock.aabb_wcs().max.z);
-            let mt = resolved_setup.map_or(15.0, |rs| rs.model_aabb_wcs.max.z);
-            (st, mt)
-        }
-    };
-
-    let resolved_heights = resolved_setup.and_then(|rs| {
-        let mut h_eval = op_draft.heights.clone();
-        h_eval.reevaluate(&eval_ctx);
-        ResolvedHeights::resolve(
-            &h_eval,
-            &rs.model_aabb_wcs,
-            &rs.stock.aabb_wcs(),
-            rs.clearance_z_wcs,
-            rs.retract_z_wcs,
-            inf_top,
-            inf_bot,
-        )
-        .ok()
-    });
-
-    let owned_machinability_report = if matches!(*tab, OperationTab::Tool | OperationTab::Passes)
-        && cached_machinability.is_none()
-    {
-        machinability_card::evaluate_operation_machinability(
-            project,
-            setup_idx,
-            op_idx,
-            global_tools,
-            active_machine,
-            resolved_setup,
-            cad_doc,
-        )
-    } else {
-        None
-    };
-    let machinability_report = if matches!(*tab, OperationTab::Tool | OperationTab::Passes) {
-        cached_machinability.or(owned_machinability_report.as_ref())
-    } else {
-        None
-    };
     let machine_name = active_machine
         .map(|m| m.name.as_str())
         .unwrap_or("Generic 3/4-Axis CNC Mill");
@@ -350,7 +426,7 @@ pub fn show_operation_inspector_with_reports(
                         machinability_report,
                         machine_name,
                         show_reach_heatmap,
-                        force_expand_machinability,
+                        force_expand_machinability: force_expand_machinability_effective,
                         applied_fix: &mut applied_machinability_fix,
                         mutated_label: &mut mutated_label,
                     },
@@ -549,16 +625,18 @@ pub fn show_operation_inspector_with_reports(
             }
 
             // Tool B2: Operation Toolpath Geometry & Clearance Inspector (`ProjectQuery::InspectToolpath`)
-            toolpath_inspector_card::show_toolpath_inspector_card(
+            // Default-collapsed on all tabs (progressive disclosure below the fold).
+            toolpath_inspector_card::show_toolpath_inspector_card_for_op(
                 ui,
                 setup_idx,
                 op_idx,
+                &pre_op.id,
                 toolpath_inspection,
                 display_unit,
-                matches!(*tab, OperationTab::Passes | OperationTab::Linking),
+                false,
             );
 
-            if force_expand_machinability
+            if force_expand_machinability_effective
                 && matches!(*tab, OperationTab::Tool | OperationTab::Passes)
             {
                 let (anchor, _) =

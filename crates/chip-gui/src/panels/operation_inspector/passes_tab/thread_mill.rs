@@ -643,6 +643,7 @@ mod tests {
                         item: PassItemCtx {
                             setup_idx: 0,
                             op_idx: 0,
+                            op_id: "test_op",
                             eval_ctx: &eval_ctx,
                             mutated_label: &mut mutated,
                         },

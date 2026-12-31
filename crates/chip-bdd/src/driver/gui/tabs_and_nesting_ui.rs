@@ -912,6 +912,8 @@ impl GuiDriver {
                 )?;
 
                 app.set_operation_tab(OperationTab::Passes);
+                // Expand the default-collapsed Holding Tabs disclosure card first.
+                let _ = click_inspector_label(app, ctx, &mut ft, "Holding Tabs", false)?;
                 // The Holding Tabs "Enabled" checkbox is the last "Enabled" on the Passes tab.
                 let _ = click_inspector_label(app, ctx, &mut ft, "Enabled", true)?;
                 let _ = click_inspector_label(app, ctx, &mut ft, "Shared Holding Tabs", false)?;

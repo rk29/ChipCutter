@@ -103,7 +103,15 @@ let bar_width = args.var_num("bar_width")?;
     );
     reg.then(
         "the Operation Inspector stays within 1 px drift across 10 frames",
-        then_slot!(cross_surface_parity.gui_rotary_heights => verify_operation_inspector_stability),
+        |world| {
+            if let Some(obs) = world.cross_surface_parity.gui_rotary_heights.as_ref() {
+                verify_operation_inspector_stability(obs)
+            } else {
+                super::operation_inspector_visuals::verify_inspector_10_frame_drift(
+                    &world.gui_state.op_inspector_visuals,
+                )
+            }
+        },
     );
 }
 

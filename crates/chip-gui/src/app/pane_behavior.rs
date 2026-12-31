@@ -1174,21 +1174,14 @@ impl PaneBehavior<'_> {
                         });
                         let uses_indexed_virtual_setup =
                             matches!(eff_resolved.as_ref(), Some(std::borrow::Cow::Owned(_)));
-                        let cached_op_machinability = if matches!(
-                            tab.selection.op_tab,
-                            OperationTab::Tool | OperationTab::Passes
-                        ) {
-                            tab.ensure_operation_machinability_cached(
-                                setup_idx,
-                                op_idx,
-                                &self.app.global_tools,
-                                active_machine.as_ref(),
-                                eff_resolved.as_deref(),
-                                uses_indexed_virtual_setup,
-                            )
-                        } else {
-                            None
-                        };
+                        let cached_op_machinability = tab.ensure_operation_machinability_cached(
+                            setup_idx,
+                            op_idx,
+                            &self.app.global_tools,
+                            active_machine.as_ref(),
+                            eff_resolved.as_deref(),
+                            uses_indexed_virtual_setup,
+                        );
                         // Tool B2: Query `ProjectQuery::InspectToolpath` (read-only, memoized so
                         // steady-state frames perform zero redundant toolpath analysis).
                         let tp_inspect_res: Option<Result<chip_cam::ToolpathInspectionReport, String>> = {

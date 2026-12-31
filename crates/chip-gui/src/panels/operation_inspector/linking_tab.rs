@@ -1,7 +1,10 @@
 use chip_cam::{EntryStrategy, Operation, OperationKind, RetractPolicy, StrategyParams};
 use chip_math::{DVec2, EvalContext};
 
-use crate::widgets::{COMBO_COL_WIDTH, InspectorForm, inspector_grid, section_card};
+use crate::widgets::{
+    COMBO_COL_WIDTH, EntryLeadInDiagramData, InspectorForm, inspector_grid, section_card,
+    show_entry_lead_in_schematic,
+};
 
 /// Per-operation visibility flags for the `[Linking]` tab section cards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +53,31 @@ pub fn show_linking_tab(
     mutated_label: &mut Option<&'static str>,
 ) {
     let vis = linking_tab_visibility(op);
+
+    // Procedural Diagram 4: Entry & Lead-In mini-schematic at the top of [Linking].
+    let lead_in_enabled = vis.show_lead_card && op.linking.lead_in.enabled;
+    let lead_out_enabled = vis.show_lead_card
+        && if op.linking.lead_out_same_as_in {
+            op.linking.lead_in.enabled
+        } else {
+            op.linking.lead_out.enabled
+        };
+    let _ = show_entry_lead_in_schematic(
+        ui,
+        &EntryLeadInDiagramData {
+            entry_mode: op.linking.entry_mode,
+            ramp_angle_deg: op.linking.ramp_angle_deg,
+            lead_in_enabled,
+            lead_in_radius_mm: op.linking.lead_in.horizontal_radius.value_mm,
+            lead_out_enabled,
+            seam_overlap_mm: if vis.show_lead_card {
+                op.linking.seam_overlap.value_mm
+            } else {
+                0.0
+            },
+            display_unit: eval_ctx.default_unit,
+        },
+    );
 
     if vis.show_retract_card {
         section_card(

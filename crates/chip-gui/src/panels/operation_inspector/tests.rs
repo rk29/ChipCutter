@@ -1517,7 +1517,7 @@ fn m87_tool_tab_feed_overrides_and_reset_with_undo() {
     let mut history = UndoHistory::new(32);
     let mut time = 1.0;
 
-    let _ = run_inspector_frame(
+    let init_rects = run_inspector_frame(
         &ctx,
         &mut proj,
         &rs,
@@ -1525,6 +1525,37 @@ fn m87_tool_tab_feed_overrides_and_reset_with_undo() {
         &mut history,
         OperationTab::Tool,
         Vec::new(),
+        &mut time,
+    );
+    // Expand the default-collapsed "Advanced Feeds & Overrides" disclosure card first.
+    let adv_hdr_pt = init_rects
+        .iter()
+        .find(|(t, _)| t == "Advanced Feeds & Overrides")
+        .expect("Tool tab must render 'Advanced Feeds & Overrides' header")
+        .1
+        .center();
+    let _ = run_inspector_frame(
+        &ctx,
+        &mut proj,
+        &rs,
+        &tools,
+        &mut history,
+        OperationTab::Tool,
+        vec![
+            egui::Event::PointerMoved(adv_hdr_pt),
+            egui::Event::PointerButton {
+                pos: adv_hdr_pt,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos: adv_hdr_pt,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
         &mut time,
     );
 
@@ -2106,6 +2137,47 @@ fn m87_passes_tab_missing_strategy_params_and_undo() {
         op.tool_id = Some(flat_id.clone());
         proj.setups[0].operations = vec![op];
 
+        let init_rects = run_inspector_frame(
+            &ctx,
+            &mut proj,
+            &rs,
+            &tools,
+            &mut history,
+            OperationTab::Passes,
+            Vec::new(),
+            &mut time,
+        );
+        // Expand the default-collapsed "Advanced Sampling & Tolerance" card to access Stay-Down Feed.
+        let adv_pt = init_rects
+            .iter()
+            .find(|(t, _)| t == "Advanced Sampling & Tolerance")
+            .expect("3D Adaptive must render 'Advanced Sampling & Tolerance' disclosure header")
+            .1
+            .center();
+        let _ = run_inspector_frame(
+            &ctx,
+            &mut proj,
+            &rs,
+            &tools,
+            &mut history,
+            OperationTab::Passes,
+            vec![
+                egui::Event::PointerMoved(adv_pt),
+                egui::Event::PointerButton {
+                    pos: adv_pt,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: adv_pt,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut time,
+        );
         let rects = run_inspector_frame(
             &ctx,
             &mut proj,

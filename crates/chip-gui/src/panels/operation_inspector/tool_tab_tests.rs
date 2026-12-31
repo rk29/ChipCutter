@@ -141,7 +141,7 @@ fn tool_tab_shows_readonly_project_material_pill_and_automatch_on_tool_switch() 
     let (rects2, _) = run_tool_tab(Vec::new(), &mut proj, &mut history, &mut time);
     let tool_cb_pos = rects2
         .iter()
-        .find(|(txt, _)| txt.contains("T1"))
+        .rfind(|(txt, _)| txt.contains("T1"))
         .expect("Active Cutter ComboBox must render T1")
         .1
         .center();
@@ -303,7 +303,7 @@ fn m127_operation_inspector_material_presets_badges_inline_actions_and_global_gr
 
     let cutter_cb_pos = rects_exact
         .iter()
-        .find(|(t, _)| t.contains("T99"))
+        .rfind(|(t, _)| t.contains("T99"))
         .expect("Active Cutter ComboBox must render T99")
         .1
         .center();

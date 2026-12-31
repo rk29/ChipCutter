@@ -13,9 +13,9 @@ use super::machinability_card::{MachinabilityCardCtx, show_machinability_card};
 use crate::{
     theme::ThemeTokens,
     widgets::{
-        BadgeTone, BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, badge_pill, drag_feed_mm_min,
-        drag_length_mm, grid_row, inline_banner, inspector_grid, preset_reset_controls,
-        section_card,
+        BadgeTone, BannerKind, COMBO_COL_WIDTH, INPUT_COL_WIDTH, LoadDeflectionBarsData,
+        badge_pill, drag_feed_mm_min, drag_length_mm, grid_row, inline_banner, inspector_grid,
+        preset_reset_controls, section_card, show_spindle_load_deflection_bars,
     },
 };
 
@@ -769,8 +769,8 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
 
     section_card(
         ui,
-        ("tool_feed_card", setup_idx, op_idx),
-        "Feedrate, Stepover, & Coolant",
+        ("tool_feed_card", setup_idx, op_idx, op.id.as_str()),
+        "Feedrate & Coolant",
         true,
         |ui| {
             inspector_grid(ui, ("tool_feed_grid", setup_idx, op_idx), |ui| {
@@ -833,6 +833,77 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                     },
                 );
 
+                let mut cool = eff2.coolant;
+                grid_row(
+                    ui,
+                    "Coolant",
+                    Some("Post-processor coolant command (M8 flood, M7 mist, air blast, or off)"),
+                    |ui| {
+                        egui::ComboBox::from_id_salt(("op_cool_cb", setup_idx, op_idx))
+                            .width(COMBO_COL_WIDTH)
+                            .truncate()
+                            .selected_text(cool.label())
+                            .show_ui(ui, |ui| {
+                                for c in CoolantMode::ALL {
+                                    if ui.selectable_value(&mut cool, c, c.label()).changed() {
+                                        op.feed_overrides.coolant = Some(cool);
+                                        *mutated_label = Some("Change Operation Coolant");
+                                    }
+                                }
+                            });
+                        if preset_reset_controls(
+                            ui,
+                            op.feed_overrides.coolant.is_some(),
+                            preset_baseline.coolant.label(),
+                        ) {
+                            op.feed_overrides.coolant = None;
+                            *mutated_label = Some("Reset Operation Coolant");
+                        }
+                    },
+                );
+            });
+
+            if let Some(rct) = compute_radial_chip_thinning(
+                dia_mm,
+                eff2.stepover_mm,
+                cur_fz_mm,
+                eff2.cutting_feed_mm_min,
+            ) {
+                ui.add_space(4.0);
+                inline_banner(
+                    ui,
+                    BannerKind::Info,
+                    format!(
+                        "RCT ({:.0}% engagement): actual hex = {:.4} {} — RCT feed hint: {:.0} {}",
+                        (eff2.stepover_mm / dia_mm) * 100.0,
+                        display_unit.chipload_from_mm(rct.actual_hex_mm),
+                        display_unit.chipload_suffix(),
+                        display_unit.feed_from_mm_min(rct.compensated_feed_mm_min),
+                        display_unit.feed_suffix(),
+                    ),
+                );
+            }
+        },
+    );
+
+    let has_advanced_feed_override = op.feed_overrides.lead_feed_mm_min.is_some()
+        || op.feed_overrides.ramp_feed_mm_min.is_some()
+        || op.feed_overrides.plunge_feed_mm_min.is_some()
+        || op.feed_overrides.stepdown_mm.is_some()
+        || op.feed_overrides.stepover_mm.is_some();
+
+    section_card(
+        ui,
+        (
+            "tool_advanced_feeds_card",
+            setup_idx,
+            op_idx,
+            op.id.as_str(),
+        ),
+        "Advanced Feeds & Overrides",
+        has_advanced_feed_override,
+        |ui| {
+            inspector_grid(ui, ("tool_adv_feeds_grid", setup_idx, op_idx), |ui| {
                 // Lead-In / Lead-Out Feedrate override
                 show_feed_override_row(
                     ui,
@@ -950,61 +1021,25 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                         }
                     },
                 );
-
-                let mut cool = eff2.coolant;
-                grid_row(
-                    ui,
-                    "Coolant",
-                    Some("Post-processor coolant command (M8 flood, M7 mist, air blast, or off)"),
-                    |ui| {
-                        egui::ComboBox::from_id_salt(("op_cool_cb", setup_idx, op_idx))
-                            .width(COMBO_COL_WIDTH)
-                            .truncate()
-                            .selected_text(cool.label())
-                            .show_ui(ui, |ui| {
-                                for c in CoolantMode::ALL {
-                                    if ui.selectable_value(&mut cool, c, c.label()).changed() {
-                                        op.feed_overrides.coolant = Some(cool);
-                                        *mutated_label = Some("Change Operation Coolant");
-                                    }
-                                }
-                            });
-                        if preset_reset_controls(
-                            ui,
-                            op.feed_overrides.coolant.is_some(),
-                            preset_baseline.coolant.label(),
-                        ) {
-                            op.feed_overrides.coolant = None;
-                            *mutated_label = Some("Reset Operation Coolant");
-                        }
-                    },
-                );
             });
-
-            if let Some(rct) = compute_radial_chip_thinning(
-                dia_mm,
-                eff2.stepover_mm,
-                cur_fz_mm,
-                eff2.cutting_feed_mm_min,
-            ) {
-                ui.add_space(4.0);
-                inline_banner(
-                    ui,
-                    BannerKind::Info,
-                    format!(
-                        "RCT ({:.0}% engagement): actual hex = {:.4} {} — RCT feed hint: {:.0} {}",
-                        (eff2.stepover_mm / dia_mm) * 100.0,
-                        display_unit.chipload_from_mm(rct.actual_hex_mm),
-                        display_unit.chipload_suffix(),
-                        display_unit.feed_from_mm_min(rct.compensated_feed_mm_min),
-                        display_unit.feed_suffix(),
-                    ),
-                );
-            }
         },
     );
 
     if let Some(report) = machinability_report {
+        let bars_data = match &report.metrics {
+            Some(m) => LoadDeflectionBarsData {
+                spindle_load_pct: m.spindle_load_pct,
+                deflection_pct_diameter: Some(m.deflection.deflection_pct_diameter),
+                tip_deflection_um: Some(m.deflection.tip_deflection_um),
+            },
+            None => LoadDeflectionBarsData {
+                spindle_load_pct: None,
+                deflection_pct_diameter: None,
+                tip_deflection_um: None,
+            },
+        };
+        let _ = show_spindle_load_deflection_bars(ui, bars_data);
+
         let proj_mat_name = project.effective_workpiece_material().name;
         if let Some(fix) = show_machinability_card(
             ui,

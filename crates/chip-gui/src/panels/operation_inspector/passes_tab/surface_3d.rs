@@ -127,10 +127,17 @@ pub(super) fn show_adaptive3d_params(
     mut item: PassItemCtx<'_>,
 ) {
     let (setup_idx, op_idx) = item.ids();
+    let def = Adaptive3DParams::default();
+    let adv_non_default = (p.adaptive.micro_lift_z.value_mm - def.adaptive.micro_lift_z.value_mm)
+        .abs()
+        > 1e-6
+        || (p.adaptive.no_engagement_feed_multiplier - def.adaptive.no_engagement_feed_multiplier)
+            .abs()
+            > 1e-6;
 
     section_card(
         ui,
-        ("a3d_passes_card", setup_idx, op_idx),
+        ("a3d_passes_card", setup_idx, op_idx, item.op_id()),
         "3D Adaptive Roughing",
         true,
         |ui| {
@@ -178,21 +185,6 @@ pub(super) fn show_adaptive3d_params(
                         "Edit 3D Adaptive Min Flat Area",
                     );
                 }
-                f.set_tip("Small Z micro-lift during high-speed non-cutting stay-down links");
-                f.len(
-                    "Micro-Lift Z",
-                    &mut p.adaptive.micro_lift_z,
-                    "Edit 3D Adaptive Micro-Lift",
-                );
-                f.set_tip("Feedrate multiplier applied during high-speed non-cutting stay-down links");
-                f.drag(
-                    "Stay-Down Feed",
-                    &mut p.adaptive.no_engagement_feed_multiplier,
-                    1.0..=5.0,
-                    0.1,
-                    "x",
-                    "Edit 3D Adaptive Stay-Down Feed Multiplier",
-                );
                 f.set_tip("Boost feedrate automatically to maintain constant chip thickness at light radial loads");
                 f.check(
                     "Chip Thinning",
@@ -220,6 +212,32 @@ pub(super) fn show_adaptive3d_params(
                     "Change 3D Adaptive Cut Direction",
                 );
             });
+            ui.add_space(4.0);
+            item.collapsible_card_grid(
+                ui,
+                "a3d_adv_card",
+                "Advanced Sampling & Tolerance",
+                adv_non_default,
+                |f| {
+                    f.set_tip("Small Z micro-lift during high-speed non-cutting stay-down links");
+                    f.len(
+                        "Micro-Lift Z",
+                        &mut p.adaptive.micro_lift_z,
+                        "Edit 3D Adaptive Micro-Lift",
+                    );
+                    f.set_tip(
+                        "Feedrate multiplier applied during high-speed non-cutting stay-down links",
+                    );
+                    f.drag(
+                        "Stay-Down Feed",
+                        &mut p.adaptive.no_engagement_feed_multiplier,
+                        1.0..=5.0,
+                        0.1,
+                        "x",
+                        "Edit 3D Adaptive Stay-Down Feed Multiplier",
+                    );
+                },
+            );
         },
     );
 }
@@ -230,10 +248,13 @@ pub(super) fn show_parallel3d_params(
     mut item: PassItemCtx<'_>,
 ) {
     let (setup_idx, op_idx) = item.ids();
+    let def = Parallel3DParams::default();
+    let adv_non_default = (p.sample_step.value_mm - def.sample_step.value_mm).abs() > 1e-6
+        || (p.smoothing_tolerance.value_mm - def.smoothing_tolerance.value_mm).abs() > 1e-6;
 
     section_card(
         ui,
-        ("par3d_passes_card", setup_idx, op_idx),
+        ("par3d_passes_card", setup_idx, op_idx, item.op_id()),
         "3D Parallel / Raster Finishing",
         true,
         |ui| {
@@ -301,15 +322,28 @@ pub(super) fn show_parallel3d_params(
                     1.0,
                     "Edit Parallel Max Slope",
                 );
-                f.set_tip("Along-pass Drop-Cutter sampling pitch");
-                f.len("Sample Pitch", &mut p.sample_step, "Edit Parallel Sample Pitch");
-                f.set_tip("3D chord decimation tolerance keeping G-code compact while preserving smooth curves");
-                f.len(
-                    "Smoothing Tol",
-                    &mut p.smoothing_tolerance,
-                    "Edit Parallel Smoothing Tolerance",
-                );
             });
+            ui.add_space(4.0);
+            item.collapsible_card_grid(
+                ui,
+                "par3d_adv_card",
+                "Advanced Sampling & Tolerance",
+                adv_non_default,
+                |f| {
+                    f.set_tip("Along-pass Drop-Cutter sampling pitch");
+                    f.len(
+                        "Sample Pitch",
+                        &mut p.sample_step,
+                        "Edit Parallel Sample Pitch",
+                    );
+                    f.set_tip("3D chord decimation tolerance keeping G-code compact while preserving smooth curves");
+                    f.len(
+                        "Smoothing Tol",
+                        &mut p.smoothing_tolerance,
+                        "Edit Parallel Smoothing Tolerance",
+                    );
+                },
+            );
         },
     );
 }
@@ -320,10 +354,13 @@ pub(super) fn show_scallop3d_params(
     mut item: PassItemCtx<'_>,
 ) {
     let (setup_idx, op_idx) = item.ids();
+    let def = Scallop3DParams::default();
+    let adv_non_default =
+        (p.smoothing_tolerance.value_mm - def.smoothing_tolerance.value_mm).abs() > 1e-6;
 
     section_card(
         ui,
-        ("sc3d_passes_card", setup_idx, op_idx),
+        ("sc3d_passes_card", setup_idx, op_idx, item.op_id()),
         "3D Constant-Scallop Finishing",
         true,
         |ui| {
@@ -381,13 +418,22 @@ pub(super) fn show_scallop3d_params(
                     1.0,
                     "Edit Scallop Max Slope",
                 );
-                f.set_tip("3D chord decimation tolerance keeping G-code compact");
-                f.len(
-                    "Smoothing Tol",
-                    &mut p.smoothing_tolerance,
-                    "Edit Scallop Smoothing Tolerance",
-                );
             });
+            ui.add_space(4.0);
+            item.collapsible_card_grid(
+                ui,
+                "sc3d_adv_card",
+                "Advanced Sampling & Tolerance",
+                adv_non_default,
+                |f| {
+                    f.set_tip("3D chord decimation tolerance keeping G-code compact");
+                    f.len(
+                        "Smoothing Tol",
+                        &mut p.smoothing_tolerance,
+                        "Edit Scallop Smoothing Tolerance",
+                    );
+                },
+            );
         },
     );
 }
@@ -398,10 +444,13 @@ pub(super) fn show_pencil3d_params(
     mut item: PassItemCtx<'_>,
 ) {
     let (setup_idx, op_idx) = item.ids();
+    let def = Pencil3DParams::default();
+    let adv_non_default =
+        (p.smoothing_tolerance.value_mm - def.smoothing_tolerance.value_mm).abs() > 1e-6;
 
     section_card(
         ui,
-        ("pen3d_passes_card", setup_idx, op_idx),
+        ("pen3d_passes_card", setup_idx, op_idx, item.op_id()),
         "3D Pencil / Fillet Cleanup",
         true,
         |ui| {
@@ -435,13 +484,22 @@ pub(super) fn show_pencil3d_params(
                         "Edit Pencil Offset Stepover",
                     );
                 }
-                f.set_tip("3D chord decimation tolerance keeping G-code compact");
-                f.len(
-                    "Smoothing Tol",
-                    &mut p.smoothing_tolerance,
-                    "Edit Pencil Smoothing Tolerance",
-                );
             });
+            ui.add_space(4.0);
+            item.collapsible_card_grid(
+                ui,
+                "pen3d_adv_card",
+                "Advanced Sampling & Tolerance",
+                adv_non_default,
+                |f| {
+                    f.set_tip("3D chord decimation tolerance keeping G-code compact");
+                    f.len(
+                        "Smoothing Tol",
+                        &mut p.smoothing_tolerance,
+                        "Edit Pencil Smoothing Tolerance",
+                    );
+                },
+            );
         },
     );
 }
@@ -452,10 +510,14 @@ pub(super) fn show_rotary2linear_params(
     mut item: PassItemCtx<'_>,
 ) {
     let (setup_idx, op_idx) = item.ids();
+    let def = Rotary2LinearParams::default();
+    let adv_non_default = (p.angular_sample_deg - def.angular_sample_deg).abs() > 1e-6
+        || (p.axial_sample_step.value_mm - def.axial_sample_step.value_mm).abs() > 1e-6
+        || (p.smoothing_tolerance.value_mm - def.smoothing_tolerance.value_mm).abs() > 1e-6;
 
     section_card(
         ui,
-        ("rot2lin_passes_card", setup_idx, op_idx),
+        ("rot2lin_passes_card", setup_idx, op_idx, item.op_id()),
         "4th-Axis Rotary Surfacing (Z+X / Z+Y)",
         true,
         |ui| {
@@ -490,28 +552,39 @@ pub(super) fn show_rotary2linear_params(
                     f.set_tip("Axial pitch per revolution (Spiral) or circumferential lane spacing (Axial Parallel)");
                     f.len("Stepover", &mut p.stepover, "Edit Rotary Stepover");
                 }
-                f.set_tip("Angular Drop-Cutter sampling resolution around the rotary axis");
-                f.angle_deg(
-                    "Angular Sample",
-                    &mut p.angular_sample_deg,
-                    0.5,
-                    15.0,
-                    0.25,
-                    "Edit Rotary Angular Sample",
-                );
-                f.set_tip("Axial Drop-Cutter sampling pitch along the rotary axis");
-                f.len(
-                    "Axial Sample",
-                    &mut p.axial_sample_step,
-                    "Edit Rotary Axial Sample",
-                );
-                f.set_tip("Chord decimation tolerance keeping G93 4-axis code smooth and compact");
-                f.len(
-                    "Smoothing Tol",
-                    &mut p.smoothing_tolerance,
-                    "Edit Rotary Smoothing Tolerance",
-                );
             });
+            ui.add_space(4.0);
+            item.collapsible_card_grid(
+                ui,
+                "rot2lin_adv_card",
+                "Advanced Sampling & Tolerance",
+                adv_non_default,
+                |f| {
+                    f.set_tip("Angular Drop-Cutter sampling resolution around the rotary axis");
+                    f.angle_deg(
+                        "Angular Sample",
+                        &mut p.angular_sample_deg,
+                        0.5,
+                        15.0,
+                        0.25,
+                        "Edit Rotary Angular Sample",
+                    );
+                    f.set_tip("Axial Drop-Cutter sampling pitch along the rotary axis");
+                    f.len(
+                        "Axial Sample",
+                        &mut p.axial_sample_step,
+                        "Edit Rotary Axial Sample",
+                    );
+                    f.set_tip(
+                        "Chord decimation tolerance keeping G93 4-axis code smooth and compact",
+                    );
+                    f.len(
+                        "Smoothing Tol",
+                        &mut p.smoothing_tolerance,
+                        "Edit Rotary Smoothing Tolerance",
+                    );
+                },
+            );
         },
     );
 }
@@ -522,10 +595,15 @@ pub(super) fn show_rotary4axis_sim_params(
     mut item: PassItemCtx<'_>,
 ) {
     let (setup_idx, op_idx) = item.ids();
+    let def = Rotary4AxisSimParams::default();
+    let adv_non_default = p.tilt_smoothing_window != def.tilt_smoothing_window
+        || (p.angular_sample_deg - def.angular_sample_deg).abs() > 1e-6
+        || (p.axial_sample_step.value_mm - def.axial_sample_step.value_mm).abs() > 1e-6
+        || (p.smoothing_tolerance.value_mm - def.smoothing_tolerance.value_mm).abs() > 1e-6;
 
     section_card(
         ui,
-        ("rot4ax_passes_card", setup_idx, op_idx),
+        ("rot4ax_passes_card", setup_idx, op_idx, item.op_id()),
         "Simultaneous 4-Axis (X+Y+Z+A/B)",
         true,
         |ui| {
@@ -556,15 +634,6 @@ pub(super) fn show_rotary4axis_sim_params(
                             40.0,
                             0.5,
                             "Edit 4-Axis Max Auto Tilt",
-                        );
-                        f.set_tip("Multi-pass smoothing radius keeping simultaneous cross-axis Y/X and rotary motion chatter-free");
-                        f.drag(
-                            "Tilt Smoothing",
-                            &mut p.tilt_smoothing_window,
-                            0..=12,
-                            0.2,
-                            " cells",
-                            "Edit 4-Axis Tilt Smoothing",
                         );
                     }
                     RotaryTiltMode::FixedLateralOffset => {
@@ -598,28 +667,48 @@ pub(super) fn show_rotary4axis_sim_params(
                     f.set_tip("Axial pitch per revolution (Spiral) or circumferential spacing (Flowline)");
                     f.len("Stepover", &mut p.stepover, "Edit 4-Axis Stepover");
                 }
-                f.set_tip("Angular Drop-Cutter sampling resolution around the rotary axis");
-                f.angle_deg(
-                    "Angular Sample",
-                    &mut p.angular_sample_deg,
-                    0.5,
-                    15.0,
-                    0.25,
-                    "Edit 4-Axis Angular Sample",
-                );
-                f.set_tip("Axial Drop-Cutter sampling pitch along the rotary axis");
-                f.len(
-                    "Axial Sample",
-                    &mut p.axial_sample_step,
-                    "Edit 4-Axis Axial Sample",
-                );
-                f.set_tip("Chord decimation tolerance keeping simultaneous G93 G-code smooth and compact");
-                f.len(
-                    "Smoothing Tol",
-                    &mut p.smoothing_tolerance,
-                    "Edit 4-Axis Smoothing Tolerance",
-                );
             });
+            ui.add_space(4.0);
+            item.collapsible_card_grid(
+                ui,
+                "rot4ax_adv_card",
+                "Advanced Sampling & Tolerance",
+                adv_non_default,
+                |f| {
+                    if matches!(p.tilt_mode, RotaryTiltMode::SurfaceNormalAutoTilt) {
+                        f.set_tip("Multi-pass smoothing radius keeping simultaneous cross-axis Y/X and rotary motion chatter-free");
+                        f.drag(
+                            "Tilt Smoothing",
+                            &mut p.tilt_smoothing_window,
+                            0..=12,
+                            0.2,
+                            " cells",
+                            "Edit 4-Axis Tilt Smoothing",
+                        );
+                    }
+                    f.set_tip("Angular Drop-Cutter sampling resolution around the rotary axis");
+                    f.angle_deg(
+                        "Angular Sample",
+                        &mut p.angular_sample_deg,
+                        0.5,
+                        15.0,
+                        0.25,
+                        "Edit 4-Axis Angular Sample",
+                    );
+                    f.set_tip("Axial Drop-Cutter sampling pitch along the rotary axis");
+                    f.len(
+                        "Axial Sample",
+                        &mut p.axial_sample_step,
+                        "Edit 4-Axis Axial Sample",
+                    );
+                    f.set_tip("Chord decimation tolerance keeping simultaneous G93 G-code smooth and compact");
+                    f.len(
+                        "Smoothing Tol",
+                        &mut p.smoothing_tolerance,
+                        "Edit 4-Axis Smoothing Tolerance",
+                    );
+                },
+            );
         },
     );
 }

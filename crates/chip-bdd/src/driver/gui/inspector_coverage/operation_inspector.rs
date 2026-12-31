@@ -380,6 +380,9 @@ pub(super) fn drive_op_tool_edit_coupled_feeds(
     let _ = ui.click_exact("Lock Chipload")?;
     let _ = ui.edit_row_value("Cutting Feed", "950")?;
     let _ = ui.edit_row_value("Chipload (3 fl)", "0.03")?;
+    // Expand default-collapsed "Advanced Feeds & Overrides" disclosure card before editing overrides.
+    let _ = ui.click_exact("Advanced Feeds & Overrides")?;
+    let _ = ui.settle(1, "tool_tab_adv_feeds_open")?;
     let _ = ui.edit_row_value("Lead Feed", "700")?;
     let _ = ui.edit_row_value("Ramp Feed", "500")?;
     let _ = ui.edit_row_value("Plunge Feed", "350")?;
@@ -944,7 +947,11 @@ fn drive_passes_pocket2d(
     }
     cap.pocket_modes_and_adaptive_card_updated = zz && adp && is_adp;
 
-    let rest_on = ui.select_row_combo_containing("Rest Source", "Previous")?;
+    // Expand default-collapsed "2.5D Rest Machining" disclosure card and enable Prev Tool.
+    let mut rest_on = false;
+    for btn in ["2.5D Rest Machining", "Prev Tool"] {
+        rest_on = ui.click_exact(btn)?;
+    }
     let mut feed_opt = false;
     for needle in ["Enable Feed Optimization", "Feed Optimization"] {
         if ui.click_containing(needle)? {
@@ -967,6 +974,9 @@ fn drive_passes_contour2d(
     let _ = ui.settle(2, "p25_contour")?;
     let comp_ch = ui.select_row_combo_containing("Compensation", "Right")?;
     let _ = ui.click_exact("Override")?;
+    // Expand default-collapsed "Holding Tabs" disclosure card first, then toggle the inner checkbox.
+    let _ = ui.click_exact("Holding Tabs")?;
+    let _ = ui.settle(1, "p25_contour_tabs_open")?;
     if let Some(lbl_rect) =
         super::ui_helpers::find_visible_text_rect(&ui.last_shapes, "Holding Tabs", true)
     {

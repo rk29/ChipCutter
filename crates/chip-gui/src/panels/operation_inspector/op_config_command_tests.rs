@@ -268,7 +268,7 @@ fn operation_inspector_tool_assignment_embeds_matches_preset_and_rejects_incompa
     );
     let cb_pos = rects
         .iter()
-        .find(|(t, _)| t.contains("T1"))
+        .rfind(|(t, _)| t.contains("T1"))
         .expect("Active Cutter ComboBox must show T1")
         .1
         .center();

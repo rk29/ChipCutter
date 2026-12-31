@@ -50,6 +50,9 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<BackplotParserOptionParam>();
     reg.register_param::<BackplotDisplayUnitParam>();
     reg.register_param::<BackplotShortcutActionParam>();
+    reg.register_param::<OpInspectorTabParam>();
+    reg.register_param::<OpInspectorDiagramKind>();
+    reg.register_param::<OpInspectorSectionKind>();
 }
 
 define_step_param! {
@@ -432,5 +435,32 @@ define_step_param! {
     pub enum BackplotShortcutActionParam {
         SpaceTogglePlayback => "space-toggle-playback",
         EscapeClearSearch => "escape-clear-search",
+    }
+
+    /// Operation Inspector tab slug (`tool`, `geometry`, `heights`, `passes`, `linking`).
+    pub enum OpInspectorTabParam {
+        Tool => "tool",
+        Geometry => "geometry",
+        Heights => "heights",
+        Passes => "passes",
+        Linking => "linking",
+    }
+
+    /// Procedural parameter diagram kind rendered inside the Operation Inspector (`p64-m4`).
+    pub enum OpInspectorDiagramKind {
+        ZHeightClearanceStack => "z-height-clearance-stack",
+        RotaryRadialClearanceStack => "rotary-radial-clearance-stack",
+        CutEngagementStepdown => "cut-engagement-stepdown",
+        SpindleLoadDeflectionBars => "spindle-load-deflection-bars",
+        EntryLeadInSchematic => "entry-lead-in-schematic",
+    }
+
+    /// Progressive disclosure secondary card section kind in the Operation Inspector (`p64-m4`).
+    pub enum OpInspectorSectionKind {
+        AdvancedFeeds => "advanced-feeds",
+        RestMachining => "rest-machining",
+        RotaryIndexing => "rotary-indexing",
+        HoldingTabs => "holding-tabs",
+        ToolpathClearanceInspector => "toolpath-clearance-inspector",
     }
 }

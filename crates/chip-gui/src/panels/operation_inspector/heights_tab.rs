@@ -5,8 +5,8 @@ use chip_cam::{
 use chip_math::{DisplayUnit, EvalContext};
 
 use crate::widgets::{
-    BannerKind, INPUT_COL_WIDTH, InspectorForm, edit_param_length, inline_banner, inspector_grid,
-    section_card, static_card,
+    BannerKind, HeightClearanceDiagramData, INPUT_COL_WIDTH, InspectorForm, edit_param_length,
+    inline_banner, inspector_grid, section_card, show_height_clearance_diagram, static_card,
 };
 
 pub struct HeightsTabCtx<'a> {
@@ -85,6 +85,89 @@ pub fn show_heights_tab(ui: &mut egui::Ui, ctx: HeightsTabCtx<'_>) {
     } else {
         None
     };
+
+    // Procedural Diagram 1: Z-Height Clearance Stack (or 4th-Axis Rotary Radial Clearance Stack).
+    let diagram_data = if op.kind.is_rotary_native() {
+        let rot = resolved_setup.and_then(|rs| rs.rotary);
+        let (r_top, r_bot) = rotary_radii.unwrap_or((15.0, 5.0));
+        let stock_r = rot.map_or(r_top, |r| r.stock_outer_radius_mm.max(r_top));
+        let (r_clr, r_ret, r_feed, valid) = match &resolved_heights_preview {
+            Some((_, _, Ok(rh))) => {
+                let clr = rot.map_or(rh.clearance_z_wcs.max(r_top + 6.0), |r| {
+                    r.clearance_radius_mm.max(rh.clearance_z_wcs)
+                });
+                let ret = rot.map_or(rh.retract_z_wcs.max(r_top + 3.0), |r| {
+                    r.clearance_radius_mm.min(clr).max(r_top + 2.0)
+                });
+                let feed = (r_top + 1.5).min(ret);
+                (clr, ret, feed, r_top >= r_bot)
+            }
+            Some((_, _, Err(_))) => (stock_r + 8.0, stock_r + 4.0, r_top + 1.5, false),
+            None => (stock_r + 8.0, stock_r + 4.0, r_top + 1.5, true),
+        };
+        HeightClearanceDiagramData::Rotary {
+            r_clearance_mm: r_clr,
+            r_retract_mm: r_ret,
+            r_feed_mm: r_feed,
+            r_top_mm: r_top,
+            r_bottom_mm: r_bot,
+            stock_outer_r_mm: stock_r,
+            valid,
+            display_unit,
+        }
+    } else {
+        let (stock_min_z, stock_max_z, model_min_z, model_max_z) = resolved_setup
+            .map(|rs| {
+                let sa = rs.stock.aabb_wcs();
+                (
+                    sa.min.z,
+                    sa.max.z,
+                    rs.model_aabb_wcs.min.z,
+                    rs.model_aabb_wcs.max.z,
+                )
+            })
+            .unwrap_or((0.0, inf_top.max(16.0), 0.0, inf_top.max(15.0)));
+        let (clr, ret, feed, top, bot, valid) = match &resolved_heights_preview {
+            Some((_, _, Ok(rh))) => (
+                rh.clearance_z_wcs,
+                rh.retract_z_wcs,
+                rh.feed_z_wcs,
+                rh.top_z_wcs,
+                rh.bottom_z_wcs,
+                true,
+            ),
+            Some((_, _, Err(_))) => (
+                stock_max_z + 10.0,
+                stock_max_z + 5.0,
+                stock_max_z + 2.0,
+                inf_top,
+                inf_bot,
+                false,
+            ),
+            None => (
+                stock_max_z + 10.0,
+                stock_max_z + 5.0,
+                stock_max_z + 2.0,
+                inf_top,
+                inf_bot,
+                true,
+            ),
+        };
+        HeightClearanceDiagramData::Planar {
+            clearance_z_mm: clr,
+            retract_z_mm: ret,
+            feed_z_mm: feed,
+            top_z_mm: top,
+            bottom_z_mm: bot,
+            stock_min_z_mm: stock_min_z,
+            stock_max_z_mm: stock_max_z,
+            model_min_z_mm: model_min_z,
+            model_max_z_mm: model_max_z,
+            valid,
+            display_unit,
+        }
+    };
+    let _ = show_height_clearance_diagram(ui, diagram_data);
 
     let planes = [
         (
