@@ -489,6 +489,15 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "-43,241 Rust SLOC (-38,707 in chip-bdd, -3,867 in test SLOC, -667 in prod SLOC; 0 removed tests -> 3,412 distinct tests: 1,761 #[test] + 1,651 Active BDD), "
         "107/107 Python tests, 0 new Rust deps, all-time low avg_fn_cx 4.06 (-0.05), max prod file 2,201 (+/-0), p95 1,755 (+/-0), 0 files >2.5k"
     ),
+    "v0.63.0": (
+        "Phase 63 (p63-m1\u2013p63-m5): 20/20 Crate Line Coverage, Reachable Branch Coverage, & High-ROI Behavioral Completeness \u2014 "
+        "achieved 20/20 workspace library crates >= 80.0% live deduplicated 4-backend LLVM line coverage (lowest crate chip-cad at 80.62% L) and drove all 4 structurally reachable branch crates (chip-mesh-io 84.52%, chip-sim 81.02%, chip-gcode 80.98%, chip-fixtures 80.83%, plus chip-stock 77.55% B) over 80.0% branch coverage while prioritizing strict behavior/RULES.md cohesion over branch padding; "
+        "excluded non-runtime docgen and screenshot-capture harnesses (crates/chip-cli/src/docgen/{mod,render_html,render_md}.rs and crates/chip-gui/src/app/self_test.rs) transparently in scripts/bdd_coverage.py and docs/bdd-coverage.json, closing chip-fixtures (95.94%), chip-post (84.04%), chip-mcp (82.29%), and chip-cli (81.52%) past 80.0% line coverage (p63-m1\u2013p63-m2), "
+        "added 625 strictly rule-compliant Active BDD scenarios (+546 expanded Scenario Outline rows) across 28 new domain .feature files (194 files, 2,276 Active scenarios; 0 edits to all 166 pre-existing .feature files; 0 new external Rust crates; 0 breaking .chip.toml schema changes) spanning Tier 2 codec/sim/G-code/stock branch workflows and Tier 3 Machinability Advisor, backplot, specialty cutter, sketch/DXF, STEP, and real-widget GUI picking/shortcut gaps (p63-m3\u2013p63-m4); "
+        "verified 6,136/6,136 per-seed 4-driver parity (18,408/18,408 across 3 seeds: 1,708 IP, 1,425 CLI, 1,676 GUI, 1,327 MCP; 0 failed, 0 NYS, 0 @ignore, 0 @disabled), 19/19 honesty_guards at 0 allowlists, 7/7 command_encapsulation_guard at 0/0/0/0 direct sites / 1,372 cmd-query routed (100.0%), template-aware step reuse lifted from 32.95% / 3.53x to 37.67% / 3.83x across 1,042 templates and 11,182 invocations (0 unused bindings/variants), and live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage stamped at tagged v0.63.0 via NON_CODE_RELEASE_BUMP single-seed 4-driver gate (Core 18: 83.48% L [+3.10 pp, 186,228/223,080] / 64.01% B [+3.36 pp, 30,234/47,230]; All 20: 84.03% L [+3.60 pp, 197,130/234,603] / 63.96% B [+3.44 pp, 31,031/48,518]; 20/20 >= 80.0% L, 4/20 >= 80.0% B, 5/5 proofs, 0 double-counting, 39 history); "
+        "+26,429 Rust SLOC (+26,404 in chip-bdd, +24 in test SLOC, +1 in prod SLOC; 4,067 distinct tests: 1,791 #[test] + 2,276 Active BDD), "
+        "107/107 Python tests, 0 new Rust deps, first-ever avg_fn_cx < 4.00 at 3.98 (-0.08), max prod file 2,201 (+/-0), p95 1,755 (+/-0), 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -668,6 +677,14 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "013e05f": [282],  # p62-m5
     "b2a3a9a": [],     # p62-m5 docs/dashboard refresh
     "80a9b8f": [],     # docs(release) cargo cleanup step
+    "81116a2": [],     # plan(p63)
+    "f6539ed": [283],  # p63-m1
+    "7169526": [284],  # p63-m2
+    "95adff5": [285],  # p63-m3
+    "08f0f3f": [286],  # p63-m4
+    "c91eac0": [287],  # p63-m5
+    "3a155d0": [],     # docs(backlog) 1.4
+    "4251577": [],     # release(v0.63.0)
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -873,6 +890,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798607045,
         "label": "Phase 62 \u00b7 v0.62.0 SLOC Reduction, BDD Consolidation, & Test Streamlining",
         "detail": "p62-m1\u2013p62-m5: Delivered -43,241 net Rust SLOC (-47,822 phys LOC, 800,982 -> 753,160, -5.97%) with 0 removed tests, scenarios, or assertions and 0 .rs files > 2,500 LOC (max .rs 2,438, max prod 2,201, max chip-bdd 2,109); consolidated integration test binaries 86 -> 27 (-68.6%) with shared per-crate common.rs harnesses (1,303 non-BDD tests preserved) and cleaned chip-gui headless_api lifting chip-gui live LLVM line coverage 80.01% -> 80.44% (+0.43 pp); rolled define_step_param!, ensure_step!/ensure_approx_eq!/require_state!, PureDomainStates, assert_rejects_mutations! across 38 negative_tests/ modules (435/435 chip-bdd --lib), #[track_caller] registration/verifier tables, and driver boilerplate helpers across p62-m2\u2013p62-m4 (0 .feature edits; 19/19 honesty_guards at 0 allowlists, 7/7 command_encapsulation_guard at 0/0/0/0 direct / 1,353 cmd-query routed = 100.0%); landed isolated .feature template consolidation (013e05fb, -4,548 net LOC across 21 features: 709 -> 788 templates, reuse 26.64% -> 32.95% / 3.53x across 8,845 inv, 2,898 -> 2,507 unique); 1,651 Active BDD across 166 features (4,772/4,772 per seed = 14,316/14,316 over 3 seeds; 0 NYS, 0 @ignore); live 4-backend LLVM 23.1.8 stamped at v0.62.0: Core 18 80.38% L (+0.14 pp) / 60.65% B (+0.03 pp), All 20 80.43% L (+0.13 pp) / 60.52% B (+0.03 pp) (16/20 >= 80.0% incl. chip-gui 80.44% & chip-sketch 80.07%, 5/5 proofs, 0 double-counting, 37 history); 3,412 distinct tests (+/-0) + 107 Py, all-time low Cx 4.06 (-0.05), p95 1,755, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798714255,
+        "label": "Phase 63 \u00b7 v0.63.0 20/20 Crate Line & Reachable Branch Coverage",
+        "detail": "p63-m1\u2013p63-m5: Achieved 20/20 workspace library crates >= 80.0% live deduplicated 4-backend LLVM line coverage (lowest chip-cad 80.62%) and lifted all 4 structurally reachable branch crates >= 80.0% B (chip-mesh-io 84.52%, chip-sim 81.02%, chip-gcode 80.98%, chip-fixtures 80.83%, plus chip-stock 77.55% B); transparently excluded non-runtime docgen/ & app/self_test.rs in bdd_coverage.py; added +625 rule-compliant Active BDD scenarios (+546 Scenario Outline rows) across 28 new domain .feature files -> 2,276 Active across 194 features (0 edits to 166 pre-existing .feature files; 6,136/6,136 per seed = 18,408/18,408 across 3 seeds: 1,708 IP, 1,425 CLI, 1,676 GUI, 1,327 MCP; 0 NYS, 0 @ignore, 19/19 honesty_guards at 0 allowlists, 7/7 command_encapsulation_guard at 0/0/0/0 direct / 1,372 cmd-query routed = 100.0%); live 4-backend LLVM 23.1.8 stamped at v0.63.0: Core 18 83.48% L (+3.10 pp, 186,228/223,080) / 64.01% B (+3.36 pp, 30,234/47,230), All 20 84.03% L (+3.60 pp, 197,130/234,603) / 63.96% B (+3.44 pp, 31,031/48,518) (20/20 >= 80% L, 4/20 >= 80% B, 5/5 proofs, 0 double-counting, 39 history); reuse 1,101/2,923 (37.67%, 3.83x across 11,182 inv, 1,042 templates), 4,067 distinct tests (+655) + 107 Py, first avg_fn_cx < 4.00 at 3.98 (-0.08), max prod 2,201, 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
@@ -2398,6 +2421,8 @@ def parse_milestones_from_subject(sha: str, subj: str, old_ms_map: dict[str, lis
         found.add(273 + int(m.group(1)))
     for m in re.finditer(r"\bp62-m([1-5])\b", subj, re.I):
         found.add(277 + int(m.group(1)))
+    for m in re.finditer(r"\bp63-m([1-5])\b", subj, re.I):
+        found.add(282 + int(m.group(1)))
     return sorted(found)
 
 
@@ -2452,6 +2477,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p61-m{m - 273}"
     if 278 <= m <= 282:
         return f"p62-m{m - 277}"
+    if 283 <= m <= 287:
+        return f"p63-m{m - 282}"
     return f"M{m}"
 
 
