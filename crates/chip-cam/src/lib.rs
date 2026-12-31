@@ -32,6 +32,7 @@ pub use boundary_preview::{
     resolve_rotary_window_for_preview,
 };
 pub use chip_bvh::TriMesh3D;
+pub use chip_tools::{PostProfileRef, ProfileRefError};
 pub use cl_data::{ArcDir, ArcPlane, ClEvent, CutterCompMode, DrillCycleKind, MotionRole};
 pub use feed_opt::{
     internal_arc_feed_scale, optimize_toolpath_feedrates, rebuild_segments_from_events,

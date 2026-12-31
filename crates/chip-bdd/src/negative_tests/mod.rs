@@ -783,6 +783,7 @@ mod nesting_patterns_and_tabs;
 mod param_parsing_extended;
 mod part_placement_and_gizmos;
 mod pocket_and_clearing;
+mod portable_profile_refs;
 mod post_dialects_and_samples;
 mod project_tools_sketch_commands;
 mod sim_timeline_and_stock;

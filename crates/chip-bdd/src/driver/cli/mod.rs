@@ -41,6 +41,7 @@ mod nesting_patterns_ops;
 mod orientation_workholding;
 mod parity_surface;
 mod part_placement_ops;
+mod portable_profiles_ops;
 mod presets_and_flags;
 mod project_tools_sketch_commands_ops;
 mod reports_and_options;

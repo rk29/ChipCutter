@@ -138,6 +138,7 @@ impl ChipCutterApp {
                 work_offset: Some(setup.wcs_slot),
                 explicit_id,
                 post_profile,
+                post_profile_file: setup.post_profile_file.clone(),
             }) {
                 Ok(CommandOutcome::SetupAdded { setup_idx, .. }) => setup_idx,
                 _ => return tab.project().setups.len().saturating_sub(1),

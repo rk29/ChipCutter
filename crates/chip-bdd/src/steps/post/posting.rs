@@ -122,6 +122,9 @@ fn given_setup_with_distinct_tool_operations(world: &mut BddWorld) -> Result<(),
 }
 
 pub(crate) fn when_post_gcode_for_setup(world: &mut BddWorld) -> Result<(), StepError> {
+    if world.post_state.portable.custom_machine_setup_active {
+        return super::portable_profiles::when_post_custom_machine_setup(world);
+    }
     let project = require_state!(world.project_doc().cloned(), "project");
     let cad_doc = require_state!(world.cad_doc.as_ref());
     let model_bytes = world.primary_model_bytes.clone();

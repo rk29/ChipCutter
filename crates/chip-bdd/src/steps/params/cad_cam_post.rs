@@ -72,6 +72,10 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<ExtendedGallerySample>();
     reg.register_param::<BuiltinUriFault>();
     reg.register_param::<PostArcEmissionMode>();
+    reg.register_param::<PreambleDivergencePolicy>();
+    reg.register_param::<AmbiguousProfileRefSurface>();
+    reg.register_param::<ProfileRefBoundaryFault>();
+    reg.register_param::<MissingExternalProfileKind>();
 }
 
 define_step_param! {
@@ -643,5 +647,35 @@ define_step_param! {
         RadiusRFormat => "radius-r-format",
         LinearizedChordsNoArcs => "linearized-chords-no-arcs",
         PlanarArcsNoHelix => "planar-arcs-no-helix",
+    }
+
+    /// Divergence resolution policy when switching a custom machine's default post-processor.
+    pub enum PreambleDivergencePolicy {
+        Keep => "keep",
+        Overwrite => "overwrite",
+    }
+
+    /// Surface where specifying both a preset ID and an external profile file must be rejected.
+    pub enum AmbiguousProfileRefSurface {
+        ProjectMachineToml => "project-machine-toml",
+        SetupPostToml => "setup-post-toml",
+        MachineDefaultPostToml => "machine-default-post-toml",
+        MachineRotaryPostToml => "machine-rotary-post-toml",
+        CliMutuallyExclusive => "cli-mutually-exclusive",
+        McpMutuallyExclusive => "mcp-mutually-exclusive",
+    }
+
+    /// Invalid profile reference fault crossing the preset ID vs file path boundary.
+    pub enum ProfileRefBoundaryFault {
+        PathInPresetId => "path-in-preset-id",
+        WrongExtensionInPostFile => "wrong-extension-in-post-file",
+        WrongExtensionInMachineFile => "wrong-extension-in-machine-file",
+        ParentTraversalInFileRef => "parent-traversal-in-file-ref",
+    }
+
+    /// Kind of external profile file that is missing on disk.
+    pub enum MissingExternalProfileKind {
+        MachineFile => "machine-file",
+        PostFile => "post-file",
     }
 }

@@ -77,6 +77,7 @@ fn modal_machine_switch_records_undo_and_preserves_rotary_post_profile() {
     app.execute_project_command_headless(ProjectCommand::SetSetupPostProfile {
         setup_idx: 0,
         post_profile: "grbl_rotary_a".to_string(),
+        post_profile_file: None,
     })
     .expect("set rotary post profile");
 

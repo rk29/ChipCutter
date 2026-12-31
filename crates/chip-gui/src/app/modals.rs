@@ -575,6 +575,7 @@ impl ChipCutterApp {
                     .execute_command(ProjectCommand::SetSetupPostProfile {
                         setup_idx: s_idx,
                         post_profile: new_pid,
+                        post_profile_file: None,
                     })
                     .is_ok()
                 {
@@ -603,6 +604,7 @@ impl ChipCutterApp {
                 }) = tab.execute_command_with_context(
                     ProjectCommand::SwapProjectMachine {
                         target_machine_id: commit.target_machine.id.clone(),
+                        target_machine_file: None,
                         target_machine_definition: Some(Box::new(commit.target_machine)),
                         sync_setups: commit.sync_setups,
                         choices,

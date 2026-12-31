@@ -139,16 +139,45 @@ pub(crate) fn tool_project_new(
     let stock_len = arg_f64(args, "stock_length");
     let enable_rotary = arg_bool(args, "enable_rotary").unwrap_or(false);
 
-    let (machine_id, machine_definition) = match explicit_string_arg(args, "machine")? {
-        Some(raw) => {
+    let machine_id_arg = match explicit_string_arg(args, "machine")? {
+        Some(v) => Some(v),
+        None => explicit_string_arg(args, "machine_id")?,
+    };
+    let machine_file_arg = explicit_string_arg(args, "machine_file")?;
+    let (machine_id, machine_file, machine_definition) = match (machine_id_arg, machine_file_arg) {
+        (Some(id), Some(file)) => {
+            return Err(chip_project::ProfileRefError::AmbiguousMachineReference {
+                preset_id: id,
+                file_path: file,
+            }
+            .to_string());
+        }
+        (Some(raw), None) => {
             if raw.trim().is_empty() {
-                (Some(raw), None)
+                (Some(raw), None, None)
             } else {
-                let m = resolve_machine_for_session(session.doc(), ctx, Some(&raw))?;
-                (Some(m.id.clone()), Some(Box::new(m)))
+                let mref = chip_project::MachineRef::preset_id(&raw).map_err(|e| e.to_string())?;
+                let m = resolve_machine_for_session(session.doc(), ctx, Some(mref.as_str()))?;
+                (Some(m.id.clone()), None, Some(Box::new(m)))
             }
         }
-        None => (None, None),
+        (None, Some(raw_file)) => {
+            let mref = chip_project::MachineRef::file(&raw_file).map_err(|e| e.to_string())?;
+            let base = output_path
+                .as_deref()
+                .and_then(Path::parent)
+                .filter(|p| !p.as_os_str().is_empty())
+                .or(ctx.project_dir.as_deref());
+            let rm = chip_project::resolve_machine_ref_in(
+                &mref,
+                base,
+                ctx.user_machines_dir().as_deref(),
+                false,
+            )
+            .map_err(|e| e.to_string())?;
+            (None, Some(raw_file), Some(Box::new(rm.machine)))
+        }
+        (None, None) => (None, None, None),
     };
 
     let workpiece_material = match explicit_string_arg(args, "material")? {
@@ -197,6 +226,7 @@ pub(crate) fn tool_project_new(
         name,
         display_units: units,
         machine_id,
+        machine_file,
         machine_definition,
         workpiece_material,
         pure_2d,
@@ -314,20 +344,44 @@ pub(crate) fn tool_project_set_properties(
     let sync_setups = arg_bool(args, "sync_setups").unwrap_or(false);
     let apply_matching_presets = arg_bool(args, "apply_presets").unwrap_or(false);
 
-    let (machine_id, machine_definition) = match explicit_string_arg(args, "machine")? {
-        Some(raw) => {
+    let machine_id_arg = match explicit_string_arg(args, "machine")? {
+        Some(v) => Some(v),
+        None => explicit_string_arg(args, "machine_id")?,
+    };
+    let machine_file_arg = explicit_string_arg(args, "machine_file")?;
+    let (machine_id, machine_file, machine_definition) = match (machine_id_arg, machine_file_arg) {
+        (Some(id), Some(file)) => {
+            return Err(chip_project::ProfileRefError::AmbiguousMachineReference {
+                preset_id: id,
+                file_path: file,
+            }
+            .to_string());
+        }
+        (Some(raw), None) => {
             if raw.trim().is_empty() {
-                (Some(raw), None)
+                (Some(raw), None, None)
             } else {
-                let machine = resolve_machine_for_session(session.doc(), ctx, Some(&raw))?;
-                (Some(machine.id.clone()), Some(Box::new(machine)))
+                let mref = chip_project::MachineRef::preset_id(&raw).map_err(|e| e.to_string())?;
+                let machine = resolve_machine_for_session(session.doc(), ctx, Some(mref.as_str()))?;
+                (Some(machine.id.clone()), None, Some(Box::new(machine)))
             }
         }
-        None if sync_setups => {
-            let machine = resolve_machine_for_session(session.doc(), ctx, None)?;
-            (None, Some(Box::new(machine)))
+        (None, Some(raw_file)) => {
+            let mref = chip_project::MachineRef::file(&raw_file).map_err(|e| e.to_string())?;
+            let rm = chip_project::resolve_machine_ref_in(
+                &mref,
+                ctx.project_dir.as_deref(),
+                ctx.user_machines_dir().as_deref(),
+                false,
+            )
+            .map_err(|e| e.to_string())?;
+            (None, Some(raw_file), Some(Box::new(rm.machine)))
         }
-        None => (None, None),
+        (None, None) if sync_setups => {
+            let machine = resolve_machine_for_session(session.doc(), ctx, None)?;
+            (None, None, Some(Box::new(machine)))
+        }
+        (None, None) => (None, None, None),
     };
 
     let custom_fonts = session.doc().load_custom_fonts(ctx.project_dir.as_deref());
@@ -336,6 +390,7 @@ pub(crate) fn tool_project_set_properties(
     if name.is_none()
         && display_units.is_none()
         && machine_id.is_none()
+        && machine_file.is_none()
         && machine_definition.is_none()
         && !sync_setups
         && apply_matching_presets
@@ -377,6 +432,7 @@ pub(crate) fn tool_project_set_properties(
                 display_units,
                 workpiece_material,
                 machine_id,
+                machine_file,
                 machine_definition,
                 sync_setups,
                 apply_matching_presets,
@@ -414,8 +470,38 @@ pub(crate) fn tool_project_swap_machine(
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    let target_id = req_str(args, "machine")?;
-    let target = resolve_machine_for_session(session.doc(), ctx, Some(target_id))?;
+    let machine_id_arg = arg_str(args, "machine").or_else(|| arg_str(args, "machine_id"));
+    let machine_file_arg = arg_str(args, "machine_file");
+    let (target, target_machine_id, target_machine_file) = match (machine_id_arg, machine_file_arg)
+    {
+        (Some(id), Some(file)) => {
+            return Err(chip_project::ProfileRefError::AmbiguousMachineReference {
+                preset_id: id.to_string(),
+                file_path: file.to_string(),
+            }
+            .to_string());
+        }
+        (Some(id), None) => {
+            let mref = chip_project::MachineRef::preset_id(id).map_err(|e| e.to_string())?;
+            let m = resolve_machine_for_session(session.doc(), ctx, Some(mref.as_str()))?;
+            let mid = m.id.clone();
+            (m, mid, None)
+        }
+        (None, Some(file)) => {
+            let mref = chip_project::MachineRef::file(file).map_err(|e| e.to_string())?;
+            let rm = chip_project::resolve_machine_ref_in(
+                &mref,
+                ctx.project_dir.as_deref(),
+                ctx.user_machines_dir().as_deref(),
+                false,
+            )
+            .map_err(|e| e.to_string())?;
+            (rm.machine, String::new(), Some(file.to_string()))
+        }
+        (None, None) => {
+            return Err("missing required argument 'machine' (or 'machine_file')".to_string());
+        }
+    };
     let sync_setups = arg_bool(args, "sync_setups").unwrap_or(true);
     let prune_unused = arg_bool(args, "prune_unused").unwrap_or(false);
     let dry_run = arg_bool(args, "dry_run").unwrap_or(false);
@@ -472,7 +558,8 @@ pub(crate) fn tool_project_swap_machine(
     let out = session
         .execute_with_context(
             ProjectCommand::SwapProjectMachine {
-                target_machine_id: target.id.clone(),
+                target_machine_id,
+                target_machine_file,
                 target_machine_definition: Some(Box::new(target)),
                 sync_setups,
                 choices,

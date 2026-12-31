@@ -9,8 +9,12 @@ use chip_fixtures::{
     builtin_sample_asset_filename, is_builtin_asset_uri, is_valid_builtin_sample_uri,
     resolve_builtin_sample_asset_bytes,
 };
-use chip_machines::{is_builtin_machine_id, resolve_machine_definition};
+use chip_machines::{MachineDefinition, is_builtin_machine_id, resolve_machine_definition};
 use chip_post::{PostProfile, builtin_post_profiles, resolve_post_profile};
+use chip_tools::{
+    MACHINE_FILE_SUFFIX, MachineRef, POST_FILE_SUFFIX, PostProfileRef,
+    resolve_contained_profile_path,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use zip::{CompressionMethod, DateTime, System, ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -317,52 +321,220 @@ pub fn pack_chipz_bundle_with_options(
         }
     }
 
-    // Bundle any non-builtin custom `.post.toml` profiles referenced by Setups!
+    // Bundle any non-builtin or file-referenced `.post.toml` profiles referenced by Setups!
     let builtins = builtin_post_profiles();
     let mut custom_post_files = Vec::new();
-    for setup in &bundled_proj.setups {
-        let pid = setup.post_profile.trim();
-        if pid.is_empty() || builtins.iter().any(|b| b.id.eq_ignore_ascii_case(pid)) {
-            continue;
+    let pack_post_profile = |prof: &PostProfile,
+                             entries: &mut BTreeMap<String, Vec<u8>>,
+                             custom_post_files: &mut Vec<String>|
+     -> Result<String, BundleError> {
+        let toml_text = prof.to_toml_string().map_err(|e| BundleError::Io {
+            path: prof.id.clone(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()),
+        })?;
+        let fname = format!("posts/{}.post.toml", sanitize_bundle_filename(&prof.id));
+        if let std::collections::btree_map::Entry::Vacant(vac) = entries.entry(fname.clone()) {
+            custom_post_files.push(fname.clone());
+            vac.insert(toml_text.into_bytes());
         }
-        let custom_opt = extra_custom_posts
-            .iter()
-            .find(|p| p.id.eq_ignore_ascii_case(pid))
-            .cloned()
-            .or_else(|| resolve_post_profile(pid, project_dir).ok());
+        Ok(fname)
+    };
 
-        if let Some(custom_prof) = custom_opt
-            && let Ok(toml_text) = custom_prof.to_toml_string()
-        {
-            let fname = format!(
-                "posts/{}.post.toml",
-                sanitize_bundle_filename(&custom_prof.id)
-            );
-            if let std::collections::btree_map::Entry::Vacant(vac) = entries.entry(fname.clone()) {
-                custom_post_files.push(fname);
-                vac.insert(toml_text.into_bytes());
+    for setup in &mut bundled_proj.setups {
+        let post_ref = setup
+            .explicit_post_profile_ref()
+            .map_err(ProjectIoError::ProfileRef)?;
+        match post_ref {
+            Some(PostProfileRef::File(rel)) => {
+                let base = project_dir.unwrap_or_else(|| Path::new("."));
+                let disk_path = resolve_contained_profile_path(
+                    base,
+                    &rel,
+                    None,
+                    POST_FILE_SUFFIX,
+                    "post",
+                    false,
+                )
+                .map_err(ProjectIoError::ProfileRef)?;
+                let prof =
+                    PostProfile::load_from_path(&disk_path).map_err(|e| BundleError::Io {
+                        path: disk_path.display().to_string(),
+                        source: std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()),
+                    })?;
+                let bundled_rel = pack_post_profile(&prof, &mut entries, &mut custom_post_files)?;
+                setup.post_profile.clear();
+                setup.post_profile_file = Some(bundled_rel);
             }
+            Some(PostProfileRef::PresetId(pid)) => {
+                if builtins.iter().any(|b| b.id.eq_ignore_ascii_case(&pid)) {
+                    continue;
+                }
+                let custom_opt = extra_custom_posts
+                    .iter()
+                    .find(|p| p.id.eq_ignore_ascii_case(&pid))
+                    .cloned()
+                    .or_else(|| resolve_post_profile(&pid, project_dir).ok());
+                if let Some(custom_prof) = custom_opt {
+                    let _ = pack_post_profile(&custom_prof, &mut entries, &mut custom_post_files)?;
+                }
+            }
+            None => {}
         }
     }
 
-    // Bundle any custom (non-builtin) `.machine.toml` referenced by the project!
+    // Bundle any custom or file-referenced `.machine.toml` referenced by the project, plus any
+    // transitively linked 3-axis / 4-axis `.post.toml` files!
     let mut custom_machine_files = Vec::new();
-    if let Some(mid) = bundled_proj
-        .machine_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        && !is_builtin_machine_id(mid)
-        && let Ok(custom_machine) = resolve_machine_definition(mid, project_dir)
-        && let Ok(toml_text) = custom_machine.to_toml_string()
+    let machine_ref_opt = bundled_proj
+        .machine_ref()
+        .map_err(ProjectIoError::ProfileRef)?;
+    let machine_to_pack: Option<(MachineDefinition, Option<PathBuf>, bool)> = match machine_ref_opt
     {
+        Some(MachineRef::File(rel)) => {
+            let base = project_dir.unwrap_or_else(|| Path::new("."));
+            let disk_path = resolve_contained_profile_path(
+                base,
+                &rel,
+                None,
+                MACHINE_FILE_SUFFIX,
+                "machine",
+                false,
+            )
+            .map_err(ProjectIoError::ProfileRef)?;
+            let loaded =
+                MachineDefinition::load_from_path(&disk_path).map_err(|e| BundleError::Io {
+                    path: disk_path.display().to_string(),
+                    source: std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()),
+                })?;
+            Some((loaded, Some(disk_path), true))
+        }
+        Some(MachineRef::PresetId(mid)) if !is_builtin_machine_id(&mid) => {
+            resolve_machine_definition(&mid, project_dir)
+                .ok()
+                .map(|m| (m, None, false))
+        }
+        _ => None,
+    };
+
+    if let Some((mut custom_machine, machine_disk_path, link_by_file)) = machine_to_pack {
+        let machine_base_dir = machine_disk_path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|p| !p.as_os_str().is_empty())
+            .or(project_dir)
+            .unwrap_or_else(|| Path::new("."));
+
+        // Transitively pack 3-axis default post profile
+        match custom_machine
+            .default_post_profile_ref()
+            .map_err(ProjectIoError::ProfileRef)?
+        {
+            PostProfileRef::File(post_rel) => {
+                let post_disk = resolve_contained_profile_path(
+                    machine_base_dir,
+                    &post_rel,
+                    None,
+                    POST_FILE_SUFFIX,
+                    "post",
+                    true,
+                )
+                .map_err(ProjectIoError::ProfileRef)?;
+                let post_prof =
+                    PostProfile::load_from_path(&post_disk).map_err(|e| BundleError::Io {
+                        path: post_disk.display().to_string(),
+                        source: std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()),
+                    })?;
+                let packed_rel =
+                    pack_post_profile(&post_prof, &mut entries, &mut custom_post_files)?;
+                let archive_rel_from_machines = format!("../{packed_rel}");
+                custom_machine
+                    .set_default_post_profile_ref(PostProfileRef::File(archive_rel_from_machines))
+                    .map_err(ProjectIoError::ProfileRef)?;
+            }
+            PostProfileRef::PresetId(pid) => {
+                if !builtins.iter().any(|b| b.id.eq_ignore_ascii_case(&pid)) {
+                    let custom_opt = extra_custom_posts
+                        .iter()
+                        .find(|p| p.id.eq_ignore_ascii_case(&pid))
+                        .cloned()
+                        .or_else(|| resolve_post_profile(&pid, project_dir).ok());
+                    if let Some(custom_prof) = custom_opt {
+                        let _ =
+                            pack_post_profile(&custom_prof, &mut entries, &mut custom_post_files)?;
+                    }
+                }
+            }
+        }
+
+        // Transitively pack 4-axis default post profile (when configured)
+        if let Some(rot) = custom_machine.rotary.as_mut()
+            && let Some(post4_ref) = rot
+                .default_post_profile_4axis_ref()
+                .map_err(ProjectIoError::ProfileRef)?
+        {
+            match post4_ref {
+                PostProfileRef::File(post4_rel) => {
+                    let post4_disk = resolve_contained_profile_path(
+                        machine_base_dir,
+                        &post4_rel,
+                        None,
+                        POST_FILE_SUFFIX,
+                        "post",
+                        true,
+                    )
+                    .map_err(ProjectIoError::ProfileRef)?;
+                    let post4_prof =
+                        PostProfile::load_from_path(&post4_disk).map_err(|e| BundleError::Io {
+                            path: post4_disk.display().to_string(),
+                            source: std::io::Error::new(
+                                std::io::ErrorKind::NotFound,
+                                e.to_string(),
+                            ),
+                        })?;
+                    let packed_rel =
+                        pack_post_profile(&post4_prof, &mut entries, &mut custom_post_files)?;
+                    let archive_rel_from_machines = format!("../{packed_rel}");
+                    rot.set_default_post_profile_4axis_ref(Some(PostProfileRef::File(
+                        archive_rel_from_machines,
+                    )))
+                    .map_err(ProjectIoError::ProfileRef)?;
+                }
+                PostProfileRef::PresetId(pid4) => {
+                    if !builtins.iter().any(|b| b.id.eq_ignore_ascii_case(&pid4)) {
+                        let custom_opt = extra_custom_posts
+                            .iter()
+                            .find(|p| p.id.eq_ignore_ascii_case(&pid4))
+                            .cloned()
+                            .or_else(|| resolve_post_profile(&pid4, project_dir).ok());
+                        if let Some(custom_prof) = custom_opt {
+                            let _ = pack_post_profile(
+                                &custom_prof,
+                                &mut entries,
+                                &mut custom_post_files,
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+
+        let toml_text = custom_machine
+            .to_toml_string()
+            .map_err(|e| BundleError::Io {
+                path: custom_machine.id.clone(),
+                source: std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()),
+            })?;
         let fname = format!(
             "machines/{}.machine.toml",
             sanitize_bundle_filename(&custom_machine.id)
         );
         if let std::collections::btree_map::Entry::Vacant(vac) = entries.entry(fname.clone()) {
-            custom_machine_files.push(fname);
+            custom_machine_files.push(fname.clone());
             vac.insert(toml_text.into_bytes());
+        }
+        if link_by_file {
+            bundled_proj.machine_id = None;
+            bundled_proj.machine_file = Some(fname);
         }
     }
 
@@ -530,7 +702,101 @@ pub fn unpack_chipz_bytes(
     }
 
     let project_toml_path = dest_dir.join("project.chip.toml");
-    let project = ProjectDocument::load_from_path(&project_toml_path)?;
+    // Pre-validate archive-internal profile references on raw TOML so any zip-slip / parent
+    // traversal inside `machine_file` or `setups[*].post_profile_file` yields
+    // `BundleError::UnsafeEntryPath` before ProjectDocument parsing.
+    let raw_proj_text =
+        std::fs::read_to_string(&project_toml_path).map_err(|source| BundleError::Io {
+            path: project_toml_path.display().to_string(),
+            source,
+        })?;
+    if let Ok(raw_val) = toml::from_str::<toml::Value>(&raw_proj_text) {
+        if let Some(mfile) = raw_val.get("machine_file").and_then(toml::Value::as_str) {
+            let _ = validate_safe_relative_entry_path(mfile)?;
+        }
+        if let Some(setups_arr) = raw_val.get("setups").and_then(toml::Value::as_array) {
+            for s_val in setups_arr {
+                if let Some(pfile) = s_val.get("post_profile_file").and_then(toml::Value::as_str) {
+                    let _ = validate_safe_relative_entry_path(pfile)?;
+                }
+            }
+        }
+    }
+    let project = ProjectDocument::from_toml_str(&raw_proj_text)?;
+
+    // Validate transitive archive-root containment across `project.chip.toml -> machines/*.machine.toml -> ../posts/*.post.toml`
+    // and `setup.post_profile_file`.
+    if let Some(ref mfile) = project.machine_file {
+        let mrel = validate_safe_relative_entry_path(mfile)?;
+        let mpath = resolve_contained_profile_path(
+            dest_dir,
+            mfile,
+            Some(dest_dir),
+            MACHINE_FILE_SUFFIX,
+            "machine",
+            false,
+        )
+        .map_err(|_| BundleError::UnsafeEntryPath {
+            entry_path: mfile.clone(),
+        })?;
+        let machine_text = std::fs::read_to_string(&mpath).map_err(|source| BundleError::Io {
+            path: mpath.display().to_string(),
+            source,
+        })?;
+        if let Ok(m_raw) = toml::from_str::<toml::Value>(&machine_text) {
+            let m_parent = mpath.parent().unwrap_or(dest_dir);
+            if let Some(pfile) = m_raw
+                .get("default_post_profile_file")
+                .and_then(toml::Value::as_str)
+            {
+                let _ = resolve_contained_profile_path(
+                    m_parent,
+                    pfile,
+                    Some(dest_dir),
+                    POST_FILE_SUFFIX,
+                    "post",
+                    true,
+                )
+                .map_err(|_| BundleError::UnsafeEntryPath {
+                    entry_path: pfile.to_string(),
+                })?;
+            }
+            if let Some(p4file) = m_raw
+                .get("rotary")
+                .and_then(|r| r.get("default_post_profile_4axis_file"))
+                .and_then(toml::Value::as_str)
+            {
+                let _ = resolve_contained_profile_path(
+                    m_parent,
+                    p4file,
+                    Some(dest_dir),
+                    POST_FILE_SUFFIX,
+                    "post",
+                    true,
+                )
+                .map_err(|_| BundleError::UnsafeEntryPath {
+                    entry_path: p4file.to_string(),
+                })?;
+            }
+        }
+        let _ = mrel;
+    }
+    for setup in &project.setups {
+        if let Some(ref pfile) = setup.post_profile_file {
+            let _ = validate_safe_relative_entry_path(pfile)?;
+            let _ = resolve_contained_profile_path(
+                dest_dir,
+                pfile,
+                Some(dest_dir),
+                POST_FILE_SUFFIX,
+                "post",
+                false,
+            )
+            .map_err(|_| BundleError::UnsafeEntryPath {
+                entry_path: pfile.clone(),
+            })?;
+        }
+    }
 
     // Verify SHA-256 of every bundled STEP model and DXF/SVG vector asset
     for model in &project.models {
@@ -774,6 +1040,22 @@ pub fn external_or_suspicious_assets_referenced(
             }
         }
     }
+    if let Some(ref mfile) = project.machine_file {
+        let resolved = resolve_model_path(project_dir, mfile);
+        let suffix_ok = mfile.to_ascii_lowercase().ends_with(MACHINE_FILE_SUFFIX);
+        if is_path_outside_project_dir(project_dir, mfile, &resolved) || !suffix_ok {
+            flagged.push(resolved);
+        }
+    }
+    for setup in &project.setups {
+        if let Some(ref pfile) = setup.post_profile_file {
+            let resolved = resolve_model_path(project_dir, pfile);
+            let suffix_ok = pfile.to_ascii_lowercase().ends_with(POST_FILE_SUFFIX);
+            if is_path_outside_project_dir(project_dir, pfile, &resolved) || !suffix_ok {
+                flagged.push(resolved);
+            }
+        }
+    }
     flagged
 }
 
@@ -829,6 +1111,22 @@ fn sanitize_bundle_filename(raw: &str) -> String {
     } else {
         trimmed.to_string()
     }
+}
+
+/// Lists all archive entry names inside a `.chipz` bundle sorted lexicographically.
+pub fn list_chipz_entry_names(archive_path: &Path) -> Result<Vec<String>, BundleError> {
+    let file = std::fs::File::open(archive_path).map_err(|source| BundleError::Io {
+        path: archive_path.display().to_string(),
+        source,
+    })?;
+    let mut zip = zip::ZipArchive::new(file).map_err(BundleError::Zip)?;
+    let mut names = Vec::with_capacity(zip.len());
+    for idx in 0..zip.len() {
+        let entry = zip.by_index(idx).map_err(BundleError::Zip)?;
+        names.push(entry.name().map_err(BundleError::Zip)?.into_owned());
+    }
+    names.sort();
+    Ok(names)
 }
 
 /// RAII cleanup guard that deletes a temporary `.chipz` extraction directory on drop.

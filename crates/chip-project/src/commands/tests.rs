@@ -78,6 +78,7 @@ fn s_add(name: Option<&str>, work_offset: Option<WorkOffsetSlot>) -> Cmd {
         work_offset,
         explicit_id: None,
         post_profile: None,
+        post_profile_file: None,
     }
 }
 
@@ -269,6 +270,7 @@ fn add_setup_additive_explicit_id_and_post_profile_validation() {
             work_offset: None,
             explicit_id: Some("   ".into()),
             post_profile: None,
+            post_profile_file: None,
         }),
         Err(ErrKind::EmptyId { entity: "setup" })
     );
@@ -278,6 +280,7 @@ fn add_setup_additive_explicit_id_and_post_profile_validation() {
             work_offset: None,
             explicit_id: Some("setup_1".into()),
             post_profile: None,
+            post_profile_file: None,
         }),
         Err(ErrKind::DuplicateId {
             entity: "setup",
@@ -290,6 +293,7 @@ fn add_setup_additive_explicit_id_and_post_profile_validation() {
             work_offset: None,
             explicit_id: Some("setup_custom".into()),
             post_profile: Some("   ".into()),
+            post_profile_file: None,
         }),
         Err(ErrKind::EmptyName {
             entity: "post profile"
@@ -303,6 +307,7 @@ fn add_setup_additive_explicit_id_and_post_profile_validation() {
             work_offset: Some(WorkOffsetSlot::G57),
             explicit_id: Some("  flip_op  ".into()),
             post_profile: Some("  fanuc  ".into()),
+            post_profile_file: None,
         })
         .unwrap();
     assert_eq!(
@@ -329,6 +334,7 @@ fn add_setup_additive_explicit_id_and_post_profile_validation() {
             work_offset: None,
             explicit_id: None,
             post_profile: None,
+            post_profile_file: None,
         }
     );
 }
@@ -560,6 +566,7 @@ fn all_twenty_new_core_cam_commands_serde_and_undo_redo_roundtrip() {
         work_offset: None,
         explicit_id: Some("setup_2".into()),
         post_profile: Some("grbl".into()),
+        post_profile_file: None,
     })
     .unwrap();
     s.execute(Cmd::AddOperation {
@@ -626,6 +633,7 @@ fn all_twenty_new_core_cam_commands_serde_and_undo_redo_roundtrip() {
         Cmd::SetSetupPostProfile {
             setup_idx: 0,
             post_profile: "linuxcnc".into(),
+            post_profile_file: None,
         },
         Cmd::SetSetupTargetBodies {
             setup_idx: 0,

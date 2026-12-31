@@ -23,7 +23,12 @@ use chip_sim::{
 };
 use chip_tools::Tool;
 
-use crate::{bundle::compose_setup_cad_document, cache::ToolpathCache, document::ProjectDocument};
+use crate::{
+    bundle::compose_setup_cad_document,
+    cache::ToolpathCache,
+    document::ProjectDocument,
+    profile_resolution::{resolve_project_machine, resolve_setup_post_profile},
+};
 
 /// Enabled operation in a Setup paired with its resolved [`Tool`] and cached [`GeneratedToolpath`].
 #[derive(Debug, Clone)]
@@ -106,18 +111,24 @@ pub fn resolve_kinematics_for_key(
         .unwrap_or_default()
 }
 
-/// Canonical setup kinematics resolver: honors `project.machine_id` first when explicitly set
-/// and resolvable, falling back to `setup.post_profile` kinematics otherwise.
+/// Canonical setup kinematics resolver: honors `project.machine_file` / `project.machine_id`
+/// first when explicitly set and resolvable, falling back to `setup`'s post-processor kinematics.
 pub fn resolve_setup_kinematics(
     project: &ProjectDocument,
     setup_idx: usize,
     project_dir: Option<&Path>,
 ) -> MachineKinematicsConfig {
-    if let Some(mid) = project.machine_id.as_deref()
-        && !mid.trim().is_empty()
-        && let Ok(machine) = chip_machines::resolve_machine_definition(mid, project_dir)
+    if (project.machine_file.is_some()
+        || project
+            .machine_id
+            .as_deref()
+            .is_some_and(|m| !m.trim().is_empty()))
+        && let Ok(rm) = resolve_project_machine(project, project_dir)
     {
-        return machine.kinematics;
+        return rm.machine.kinematics;
+    }
+    if let Ok(resolved) = resolve_setup_post_profile(project, setup_idx, project_dir, None) {
+        return kinematics_for_post_profile(&resolved.profile);
     }
     project
         .setups
@@ -988,22 +999,40 @@ pub fn export_all_setups_to_dir(
 
     for (s_idx, setup) in project.setups.iter().enumerate() {
         let mut warnings = Vec::new();
-        let Some(post_profile) = available
-            .iter()
-            .find(|p| p.id.eq_ignore_ascii_case(&setup.post_profile))
-            .cloned()
-        else {
+        let resolved_post_opt: Option<PostProfile> =
+            match resolve_setup_post_profile(project, s_idx, proj_dir, None) {
+                Ok(rp) => Some(rp.profile),
+                Err(_) => {
+                    let mut fallback = available
+                        .iter()
+                        .find(|p| p.id.eq_ignore_ascii_case(&setup.post_profile))
+                        .cloned();
+                    if let Some(ref mut prof) = fallback
+                        && let Ok(rm) = resolve_project_machine(project, proj_dir)
+                    {
+                        if let Some(ref hdr) = rm.machine.program_header_override {
+                            prof.program_header = hdr.clone();
+                        }
+                        if let Some(ref ftr) = rm.machine.program_footer_override {
+                            prof.program_footer = ftr.clone();
+                        }
+                    }
+                    fallback
+                }
+            };
+        let Some(post_profile) = resolved_post_opt else {
+            let label = setup
+                .post_profile_file
+                .clone()
+                .unwrap_or_else(|| setup.post_profile.clone());
             setups_out.push(BatchSetupExportItem {
                 setup_idx: s_idx,
                 setup_name: setup.name.clone(),
-                post_profile_id: setup.post_profile.clone(),
+                post_profile_id: label.clone(),
                 files_written: Vec::new(),
                 lines_written: 0,
                 warnings,
-                error: Some(format!(
-                    "Unknown post-processor profile '{}'",
-                    setup.post_profile
-                )),
+                error: Some(format!("Unknown post-processor profile '{label}'")),
             });
             continue;
         };

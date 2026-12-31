@@ -503,6 +503,7 @@ fn gizmo_release_marks_setup_and_carryover_dependents_dirty() {
             work_offset: Some(WorkOffsetSlot::G55),
             explicit_id: Some("setup_2".to_string()),
             post_profile: None,
+            post_profile_file: None,
         })
         .expect("add setup_2");
         tab.execute_command(chip_project::ProjectCommand::SetSetupCarryover {
@@ -525,6 +526,7 @@ fn gizmo_release_marks_setup_and_carryover_dependents_dirty() {
             work_offset: Some(WorkOffsetSlot::G56),
             explicit_id: Some("setup_3".to_string()),
             post_profile: None,
+            post_profile_file: None,
         })
         .expect("add setup_3");
         tab.execute_command(chip_project::ProjectCommand::AddOperation {

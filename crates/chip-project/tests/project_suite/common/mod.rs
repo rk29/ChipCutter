@@ -193,6 +193,7 @@ pub fn run_apply_machine_defaults(
             display_units: None,
             workpiece_material: None,
             machine_id: Some(machine.id.clone()),
+            machine_file: None,
             machine_definition: Some(Box::new(machine.clone())),
             sync_setups,
             apply_matching_presets: false,

@@ -338,6 +338,7 @@ pub(super) fn add_new_setup(
         work_offset: None,
         explicit_id: None,
         post_profile: None,
+        post_profile_file: None,
     }) {
         Ok(CommandOutcome::SetupAdded {
             setup_idx,

@@ -414,27 +414,61 @@ pub(crate) fn handle_set_setup_post_profile(
     history: &mut UndoHistory,
     setup_idx: usize,
     post_profile: String,
+    post_profile_file: Option<String>,
 ) -> Result<CommandOutcome, CommandError> {
     validate_setup_idx(doc, setup_idx)?;
-    let new_post_profile = validate_trimmed_name(&post_profile, "post profile")?;
     let setup_id = doc.setups[setup_idx].id.clone();
-    let old_post_profile = doc.setups[setup_idx].post_profile.clone();
-    if old_post_profile == new_post_profile {
+
+    let new_ref = match post_profile_file {
+        Some(file_path) => {
+            if !post_profile.trim().is_empty() {
+                return Err(CommandError::ProfileRef(
+                    chip_tools::ProfileRefError::AmbiguousPostReference {
+                        context: format!("setup '{setup_id}'"),
+                        preset_id: post_profile,
+                        file_path,
+                    },
+                ));
+            }
+            chip_tools::PostProfileRef::file(&file_path)?
+        }
+        None => {
+            let trimmed = validate_trimmed_name(&post_profile, "post profile")?;
+            chip_tools::PostProfileRef::preset_id(&trimmed)?
+        }
+    };
+
+    let old_post_profile = doc.setups[setup_idx]
+        .post_profile_file
+        .clone()
+        .unwrap_or_else(|| doc.setups[setup_idx].post_profile.clone());
+    let new_post_label = new_ref.as_str().to_string();
+    let unchanged = match &new_ref {
+        chip_tools::PostProfileRef::PresetId(id) => {
+            doc.setups[setup_idx].post_profile_file.is_none()
+                && doc.setups[setup_idx].post_profile == *id
+        }
+        chip_tools::PostProfileRef::File(path) => {
+            doc.setups[setup_idx].post_profile.is_empty()
+                && doc.setups[setup_idx].post_profile_file.as_deref() == Some(path.as_str())
+        }
+    };
+    if unchanged {
         return Ok(CommandOutcome::SetupPostProfileUpdated {
             setup_idx,
             setup_id,
             old_post_profile,
-            new_post_profile,
+            new_post_profile: new_post_label,
             changed: false,
         });
     }
     history.record_before_edit("Change Post Profile", None, doc);
-    doc.setups[setup_idx].post_profile = new_post_profile.clone();
+    doc.setups[setup_idx].set_post_profile_ref(new_ref)?;
     Ok(CommandOutcome::SetupPostProfileUpdated {
         setup_idx,
         setup_id,
         old_post_profile,
-        new_post_profile,
+        new_post_profile: new_post_label,
         changed: true,
     })
 }

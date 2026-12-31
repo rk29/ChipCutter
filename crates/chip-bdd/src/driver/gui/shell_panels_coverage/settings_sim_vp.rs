@@ -262,6 +262,7 @@ pub(super) fn run_machine_manager_edit_and_apply(
             chuck_diameter_mm: 65.0,
             chuck_length_mm: 40.0,
             default_post_profile_4axis: Some("grbl_4axis".to_string()),
+            default_post_profile_4axis_file: None,
         });
         cap.edited_travel_and_spindle = true;
     }

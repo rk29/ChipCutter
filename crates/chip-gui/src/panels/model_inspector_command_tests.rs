@@ -284,6 +284,7 @@ fn read_only_gcode_preview_emits_set_setup_post_profile_action_and_dispatches_vi
                 .execute(ProjectCommand::SetSetupPostProfile {
                     setup_idx,
                     post_profile: profile_id,
+                    post_profile_file: None,
                 })
                 .expect("SetSetupPostProfile should succeed");
             assert!(matches!(

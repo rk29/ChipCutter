@@ -115,14 +115,18 @@ Built-in read-only machine IDs: `generic`, `milo-1.5`, `milo-2.0`, `voron-cascad
 
 ```bash
 chipcutter machines list [--config-dir <dir>] [--json]
-chipcutter machines inspect <id|path.machine.toml> [--config-dir <dir>] [--json]
+chipcutter machines inspect [<id> | --file <path.machine.toml>] [--config-dir <dir>] [--json]
 chipcutter machines clone <source_id|path> <new_id> [--name <str>] [--config-dir <dir>] [--json]
 
-chipcutter machines edit <custom_id> [--from-file <path.machine.toml>] \
+chipcutter machines edit [<custom_id> | --file <path.machine.toml>] [--from-file <path.machine.toml>] \
+  [--save-file <dest.machine.toml>] \
   [--name <str>] [--manufacturer <str>] [--description <str>] \
   [--travel-x <mm>] [--travel-y <mm>] [--travel-z <mm>] \
   [--min-rpm <rpm>] [--max-rpm <rpm>] [--power-watts <W>] \
-  [--default-post <post_id>] \
+  [--default-post <post_id> | --default-post-file <path.post.toml>] \
+  [--default-post-4axis <post_id> | --default-post-4axis-file <path.post.toml>] \
+  [--preamble <line>... | --clear-preamble] [--postamble <line>... | --clear-postamble] \
+  [--on-preamble-divergence keep|overwrite|error] \
   [--max-rapid-xy <mm_min>] [--max-rapid-z <mm_min>] \
   [--max-cut-xy <mm_min>] [--max-cut-z <mm_min>] [--accel <mm_s2>] \
   [--config-dir <dir>] [--json]
@@ -149,10 +153,11 @@ Built-in read-only post profile IDs:
 ```bash
 chipcutter list-posts                                   # Backward-compatible flat listing alias
 chipcutter posts list [--config-dir <dir>] [--json]
-chipcutter posts inspect <id|path.post.toml> [--config-dir <dir>] [--json]
+chipcutter posts inspect [<id> | --file <path.post.toml>] [--config-dir <dir>] [--json]
 chipcutter posts clone <source_id|path> <new_id> [--name <str>] [--config-dir <dir>] [--json]
 
-chipcutter posts edit <custom_id> [--from-file <path.post.toml>] \
+chipcutter posts edit [<custom_id> | --file <path.post.toml>] [--from-file <path.post.toml>] \
+  [--save-file <dest.post.toml>] \
   [--name <str>] [--description <str>] [--extension <nc|ngc|gcode>] [--units mm|in] \
   [--coord-decimals <n>] [--feed-decimals <n>] \
   [--comment-style parentheses|semicolon] \

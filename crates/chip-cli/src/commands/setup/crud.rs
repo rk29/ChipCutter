@@ -90,6 +90,7 @@ pub fn run_setup_add(args: SetupAddArgs) -> Result<CliExitCode, Box<dyn std::err
         work_offset,
         explicit_id: args.id,
         post_profile: args.post,
+        post_profile_file: args.post_file,
     })?
     else {
         return Err("unexpected command outcome for AddSetup".into());

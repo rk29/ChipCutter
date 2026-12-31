@@ -10,7 +10,7 @@ ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP ins
 | Binary | `chipcutter` (`v0.63.0`) |
 | Top-Level Commands | 26 |
 | Total Commands & Subcommands | 155 (143 executable leaves) |
-| Documented Arguments & Flags | 1404 |
+| Documented Arguments & Flags | 1429 |
 
 ## Quick Reference
 
@@ -283,7 +283,8 @@ chipcutter project new [OPTIONS] <OUTPUT>
 |---|---|---|---|
 | `--name <NAME>` | value | — | Project display name (defaults to output file stem) |
 | `--units <UNITS>` | value | Default: `mm` | Display units (`mm` or `in`) |
-| `--machine <MACHINE>` | value | — | Optional target CNC machine ID or `.machine.toml` path (embeds machine tools & applies post defaults) |
+| `--machine <MACHINE>` | value | — | Optional target CNC machine preset ID (embeds machine tools & applies post defaults; mutually exclusive with `--machine-file`) |
+| `--machine-file <MACHINE_FILE>` | value | — | Optional explicit external `.machine.toml` file path (mutually exclusive with `--machine`) |
 | `--config-dir <CONFIG_DIR>` | value | — | Optional user configuration root directory for custom machine lookup |
 | `--material <MATERIAL>` | value | — | Optional workpiece material ID (e.g. `aluminum-6061-t6`, `brass-c360`, `mild-steel-1018`) |
 | `--pure-2d` | flag | — | Initialize a Pure-2D sheet job (`models = []`) |
@@ -334,7 +335,8 @@ chipcutter project set-properties [OPTIONS] <PROJECT>
 |---|---|---|---|
 | `--name <NAME>` | value | — | Update project display name |
 | `--units <UNITS>` | value | — | Update display units (`mm` or `in`) |
-| `--machine <MACHINE>` | value | — | Associate project with a CNC machine ID or `.machine.toml` path |
+| `--machine <MACHINE>` | value | — | Associate project with a CNC machine preset ID (mutually exclusive with `--machine-file`) |
+| `--machine-file <MACHINE_FILE>` | value | — | Associate project with an external `.machine.toml` file path (mutually exclusive with `--machine`) |
 | `--sync-setups` | flag | — | Also sync setup post-processor profiles & rotary chuck defaults when `--machine` is provided |
 | `--config-dir <CONFIG_DIR>` | value | — | Optional user configuration root directory for custom machine lookup |
 | `--material <MATERIAL>` | value | — | Set project workpiece material ID (or custom material name) |
@@ -361,7 +363,8 @@ chipcutter project swap-machine [OPTIONS] <PROJECT>
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
-| `--machine <MACHINE>` | required, value | — | Target CNC machine ID or `.machine.toml` path |
+| `--machine <MACHINE>` | value | — | Target CNC machine preset ID (mutually exclusive with `--machine-file`) |
+| `--machine-file <MACHINE_FILE>` | value | — | Target external `.machine.toml` file path (mutually exclusive with `--machine`) |
 | `--config-dir <CONFIG_DIR>` | value | — | Optional user configuration root directory for custom machine lookup |
 | `--no-sync-setups` | flag | — | Skip syncing setup post-processor profiles and rotary chuck defaults |
 | `--prune-unused` | flag | — | Prune embedded project tools that are no longer referenced by any operation |
@@ -604,7 +607,8 @@ chipcutter setup add [OPTIONS] <PROJECT>
 | `--name <NAME>` | value | — | Optional explicit Setup display name |
 | `--id <ID>` | value | — | Optional explicit unique Setup ID |
 | `--wcs-slot <WCS_SLOT>` | value | — | Optional work offset slot (`g54`..`g59`) |
-| `--post <POST>` | value | — | Optional post-processor profile ID override |
+| `--post <POST>` | value | — | Optional post-processor preset ID override (mutually exclusive with `--post-file`) |
+| `--post-file <POST_FILE>` | value | — | Optional explicit relative external `.post.toml` file path (mutually exclusive with `--post`) |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
@@ -1061,7 +1065,8 @@ chipcutter setup set-post [OPTIONS] <PROJECT>
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
 | `--setup <SETUP>` | value | — | Target Setup (0-based index, ID, or name; defaults to Setup 0) |
-| `--post <POST>` | required, value | — | Target post-processor profile ID (e.g. `grbl`, `linuxcnc`, `fanuc`, `haas_ngc`) |
+| `--post <POST>` | value | — | Target post-processor preset ID (e.g. `grbl`, `linuxcnc`, `carvera`; mutually exclusive with `--post-file`) |
+| `--post-file <POST_FILE>` | value | — | Target external relative `.post.toml` file path (mutually exclusive with `--post`) |
 | `-o`, `--output <OUTPUT>` | value | — | Optional output `.chip.toml` path (overwrites `project` in place if omitted) |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
@@ -3522,7 +3527,8 @@ chipcutter validate [OPTIONS] <PROJECT>
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
 | `--generate` | flag | — | Also generate all enabled 2.5D toolpaths in parallel and verify non-empty CL-data output |
-| `--machine <MACHINE>` | value | — | Optional target machine definition ID or `.machine.toml` path override for validation |
+| `--machine <MACHINE>` | value | — | Optional target machine definition preset ID override for validation (mutually exclusive with `--machine-file`) |
+| `--machine-file <MACHINE_FILE>` | value | — | Optional explicit external `.machine.toml` file path override for validation (mutually exclusive with `--machine`) |
 | `--physics` | flag | — | Run physics-backed spindle power, MRR, tool deflection, and machinability advisories |
 | `--strict-physics` | flag | — | Exit non-zero if any Critical machinability finding is detected (implies `--physics`) |
 | `--json` | flag | — | Emit structured JSON validation (and optional physics) report to stdout |
@@ -3625,9 +3631,11 @@ chipcutter build [OPTIONS] <PROJECT>
 |---|---|---|---|
 | `-o`, `--output-dir <OUTPUT_DIR>` | value | Default: `out` | Output directory for emitted `.nc`/`.ngc` G-code files and `build_summary.json` |
 | `--setup <SETUP_FILTER>` | value | — | Optional filter to build only a specific Setup (by Setup name or ID) |
-| `--post <POST_OVERRIDE>` | value | — | Optional post-processor profile ID (`grbl`, `grblhal_atc`, `linuxcnc`) or `.post.toml` file path override |
+| `--post <POST_OVERRIDE>` | value | — | Optional post-processor preset ID override (e.g. `grbl`, `grblhal_atc`, `linuxcnc`; mutually exclusive with `--post-file`) |
+| `--post-file <POST_FILE>` | value | — | Optional explicit external `.post.toml` file path override (mutually exclusive with `--post`) |
 | `--backend <BACKEND>` | value | Default: `auto` | Simulation compute backend (`auto` GPU with CPU fallback, `gpu`, or `cpu`) |
 | `--allow-warnings` | flag | — | Allow non-critical simulation warnings (critical crashes/gouges still block build!) |
+| `--config-dir <CONFIG_DIR>` | value | — | Override user configuration root directory (`<dir>/machines` and `<dir>/posts`) |
 
 ---
 
@@ -4098,6 +4106,7 @@ chipcutter machines list [OPTIONS]
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
 | `--config-dir <CONFIG_DIR>` | value | — | Override user configuration root directory (searches `<dir>/machines`) |
+| `--project-dir <PROJECT_DIR>` | value | — | Optional project directory for project-local custom machine precedence |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
 <a id="cmd-machines-inspect"></a>
@@ -4106,20 +4115,22 @@ chipcutter machines list [OPTIONS]
 Print full specifications and tool library for a machine ID or `.machine.toml` path
 
 ```bash
-chipcutter machines inspect [OPTIONS] <ID>
+chipcutter machines inspect [OPTIONS] [ID]
 ```
 
 **Positional Arguments**
 
 | Argument | Required | Default / Values | Description |
 |---|---|---|---|
-| `<ID>` | required | — | Machine ID (e.g. `generic`, `milo-1.5`, `milo-2.0`, `voron-cascade`, `carvera`, `carvera-air`, `carvera-z1`) or `.machine.toml` path |
+| `<ID>` | optional | — | Machine preset ID (e.g. `generic`, `milo-1.5`, `carvera`, `carvera-air`, `carvera-z1`; mutually exclusive with `--file`) |
 
 **Options & Flags**
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
+| `--file <FILE>` | value | — | Explicit external `.machine.toml` file path to inspect (mutually exclusive with positional `<ID>`) |
 | `--config-dir <CONFIG_DIR>` | value | — | Override user configuration root directory (searches `<dir>/machines`) |
+| `--project-dir <PROJECT_DIR>` | value | — | Optional project directory for project-local custom machine precedence |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
 <a id="cmd-machines-clone"></a>
@@ -4152,20 +4163,22 @@ chipcutter machines clone [OPTIONS] <SOURCE> <NEW_ID>
 Edit a custom user machine definition (built-in machines are strictly read-only)
 
 ```bash
-chipcutter machines edit [OPTIONS] <ID>
+chipcutter machines edit [OPTIONS] [ID]
 ```
 
 **Positional Arguments**
 
 | Argument | Required | Default / Values | Description |
 |---|---|---|---|
-| `<ID>` | required | — | Custom machine ID to edit (built-in IDs are rejected with BuiltInReadOnly) |
+| `<ID>` | optional | — | Custom machine preset ID to edit (built-in IDs are rejected with BuiltInReadOnly; mutually exclusive with `--file`) |
 
 **Options & Flags**
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
+| `--file <FILE>` | value | — | Explicit external `.machine.toml` file path to edit in place (mutually exclusive with positional `<ID>`) |
 | `--from-file <FROM_FILE>` | value | — | Replace machine fields from an existing `.machine.toml` file before applying field overrides |
+| `--save-file <SAVE_FILE>` | value | — | Save the edited machine definition to an explicit `.machine.toml` file path instead of user config space |
 | `--name <NAME>` | value | — | Update display name |
 | `--manufacturer <MANUFACTURER>` | value | — | Update manufacturer label |
 | `--description <DESCRIPTION>` | value | — | Update description |
@@ -4175,7 +4188,15 @@ chipcutter machines edit [OPTIONS] <ID>
 | `--min-rpm <MIN_RPM>` | value | — | Update minimum spindle speed (`RPM`) |
 | `--max-rpm <MAX_RPM>` | value | — | Update maximum spindle speed (`RPM`) |
 | `--power-watts <POWER_WATTS>` | value | — | Update spindle motor rated power (`W`) |
-| `--default-post <DEFAULT_POST>` | value | — | Update default post-processor profile ID |
+| `--default-post <DEFAULT_POST>` | value | — | Update default 3-axis post-processor preset ID (mutually exclusive with `--default-post-file`) |
+| `--default-post-file <DEFAULT_POST_FILE>` | value | — | Update default 3-axis post-processor to an external `.post.toml` path (mutually exclusive with `--default-post`) |
+| `--default-post-4axis <DEFAULT_POST_4AXIS>` | value | — | Update default 4-axis post-processor preset ID (mutually exclusive with `--default-post-4axis-file`) |
+| `--default-post-4axis-file <DEFAULT_POST_4AXIS_FILE>` | value | — | Update default 4-axis post-processor to an external `.post.toml` path (mutually exclusive with `--default-post-4axis`) |
+| `--preamble <PREAMBLE>` | repeatable | — | Set custom program preamble G-code lines (repeatable; mutually exclusive with `--clear-preamble`) |
+| `--clear-preamble` | flag | — | Clear custom preamble override so the machine inherits its linked post-processor's header |
+| `--postamble <POSTAMBLE>` | repeatable | — | Set custom program postamble G-code lines (repeatable; mutually exclusive with `--clear-postamble`) |
+| `--clear-postamble` | flag | — | Clear custom postamble override so the machine inherits its linked post-processor's footer |
+| `--on-preamble-divergence <ON_PREAMBLE_DIVERGENCE>` | value | Default: `error` | Policy when switching default post-processor with customized preamble/postamble (`keep`, `overwrite`, or `error`) |
 | `--max-rapid-xy <MAX_RAPID_XY>` | value | — | Update maximum XY rapid rate (`mm/min`) |
 | `--max-rapid-z <MAX_RAPID_Z>` | value | — | Update maximum Z rapid rate (`mm/min`) |
 | `--max-cut-xy <MAX_CUT_XY>` | value | — | Update maximum XY cutting feedrate (`mm/min`) |
@@ -4293,20 +4314,22 @@ chipcutter posts list [OPTIONS]
 Inspect full dialect settings for a post profile ID or `.post.toml` file path
 
 ```bash
-chipcutter posts inspect [OPTIONS] <ID>
+chipcutter posts inspect [OPTIONS] [ID]
 ```
 
 **Positional Arguments**
 
 | Argument | Required | Default / Values | Description |
 |---|---|---|---|
-| `<ID>` | required | — | Post-processor profile ID (e.g. `grbl`, `grblhal_atc`, `linuxcnc`) or `.post.toml` path |
+| `<ID>` | optional | — | Post-processor preset ID (e.g. `grbl`, `grblhal_atc`, `linuxcnc`; mutually exclusive with `--file`) |
 
 **Options & Flags**
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
+| `--file <FILE>` | value | — | Explicit external `.post.toml` file path to inspect (mutually exclusive with positional `<ID>`) |
 | `--config-dir <CONFIG_DIR>` | value | — | Override user configuration root directory (searches `<dir>/posts`) |
+| `--project-dir <PROJECT_DIR>` | value | — | Optional project directory for project-local custom post-processor precedence |
 | `--json` | flag | — | Emit structured JSON output to stdout |
 
 <a id="cmd-posts-clone"></a>
@@ -4339,20 +4362,22 @@ chipcutter posts clone [OPTIONS] <SOURCE> <NEW_ID>
 Edit a custom user post-processor profile (built-in profiles are strictly read-only)
 
 ```bash
-chipcutter posts edit [OPTIONS] <ID>
+chipcutter posts edit [OPTIONS] [ID]
 ```
 
 **Positional Arguments**
 
 | Argument | Required | Default / Values | Description |
 |---|---|---|---|
-| `<ID>` | required | — | Custom post-processor profile ID to edit (built-in IDs are rejected with BuiltInReadOnly) |
+| `<ID>` | optional | — | Custom post-processor preset ID to edit (built-in IDs are rejected with BuiltInReadOnly; mutually exclusive with `--file`) |
 
 **Options & Flags**
 
 | Flag | Type | Default / Values | Description |
 |---|---|---|---|
+| `--file <FILE>` | value | — | Explicit external `.post.toml` file path to edit in place (mutually exclusive with positional `<ID>`) |
 | `--from-file <FROM_FILE>` | value | — | Replace profile fields from an existing `.post.toml` file before applying field overrides |
+| `--save-file <SAVE_FILE>` | value | — | Save the edited post-processor profile to an explicit `.post.toml` file path instead of user config space |
 | `--name <NAME>` | value | — | Update display name |
 | `--description <DESCRIPTION>` | value | — | Update description |
 | `--extension <EXTENSION>` | value | — | Update output file extension (e.g. `nc`, `ngc`, `gcode`) |

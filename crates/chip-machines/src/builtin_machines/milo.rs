@@ -419,6 +419,9 @@ pub fn builtin_milo_1_5_machine() -> MachineDefinition {
         tool_change: MachineToolChangeKind::Manual,
         has_toolsetter: true,
         default_post_profile: "linuxcnc".to_string(),
+        default_post_profile_file: None,
+        program_header_override: None,
+        program_footer_override: None,
         rotary: None,
         tools,
     };
@@ -990,6 +993,9 @@ pub fn builtin_milo_2_0_machine() -> MachineDefinition {
         tool_change: MachineToolChangeKind::Manual,
         has_toolsetter: true,
         default_post_profile: "linuxcnc".to_string(),
+        default_post_profile_file: None,
+        program_header_override: None,
+        program_footer_override: None,
         rotary: None,
         tools,
     };

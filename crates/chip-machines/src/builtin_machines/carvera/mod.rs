@@ -187,6 +187,9 @@ pub fn builtin_carvera_machine() -> MachineDefinition {
         tool_change: MachineToolChangeKind::AutomaticAtc,
         has_toolsetter: true,
         default_post_profile: "carvera".to_string(),
+        default_post_profile_file: None,
+        program_header_override: None,
+        program_footer_override: None,
         rotary: Some(MachineRotaryDefaults {
             axis: "A".to_string(),
             max_stock_diameter_mm: 92.0,
@@ -194,6 +197,7 @@ pub fn builtin_carvera_machine() -> MachineDefinition {
             chuck_diameter_mm: 50.0,
             chuck_length_mm: 20.0,
             default_post_profile_4axis: Some("carvera_4axis".to_string()),
+            default_post_profile_4axis_file: None,
         }),
         tools: makera_essential_extended_tools(MakeraTier::Carvera),
     };
@@ -242,6 +246,9 @@ pub fn builtin_carvera_air_machine() -> MachineDefinition {
         tool_change: MachineToolChangeKind::QuickChange,
         has_toolsetter: true,
         default_post_profile: "carvera".to_string(),
+        default_post_profile_file: None,
+        program_header_override: None,
+        program_footer_override: None,
         rotary: Some(MachineRotaryDefaults {
             axis: "A".to_string(),
             max_stock_diameter_mm: 92.0,
@@ -249,6 +256,7 @@ pub fn builtin_carvera_air_machine() -> MachineDefinition {
             chuck_diameter_mm: 50.0,
             chuck_length_mm: 20.0,
             default_post_profile_4axis: Some("carvera_4axis".to_string()),
+            default_post_profile_4axis_file: None,
         }),
         tools: makera_essential_extended_tools(MakeraTier::CarveraAir),
     };
@@ -298,6 +306,9 @@ pub fn builtin_carvera_z1_machine() -> MachineDefinition {
         tool_change: MachineToolChangeKind::QuickChange,
         has_toolsetter: true,
         default_post_profile: "carvera".to_string(),
+        default_post_profile_file: None,
+        program_header_override: None,
+        program_footer_override: None,
         rotary: Some(MachineRotaryDefaults {
             axis: "A".to_string(),
             max_stock_diameter_mm: 80.0,
@@ -305,6 +316,7 @@ pub fn builtin_carvera_z1_machine() -> MachineDefinition {
             chuck_diameter_mm: 50.0,
             chuck_length_mm: 20.0,
             default_post_profile_4axis: Some("carvera_4axis".to_string()),
+            default_post_profile_4axis_file: None,
         }),
         tools: makera_essential_extended_tools(MakeraTier::CarveraZ1),
     };

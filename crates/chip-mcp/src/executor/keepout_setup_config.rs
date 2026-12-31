@@ -79,11 +79,16 @@ pub(crate) fn tool_setup_manage(
         let work_offset = arg_str(args, "wcs_slot")
             .map(WorkOffsetSlot::parse)
             .transpose()?;
+        let post_id = arg_str(args, "post")
+            .or_else(|| arg_str(args, "post_profile"))
+            .map(str::to_string);
+        let post_file = arg_str(args, "post_profile_file").map(str::to_string);
         Cmd::AddSetup {
             name,
             work_offset,
             explicit_id: None,
-            post_profile: None,
+            post_profile: post_id,
+            post_profile_file: post_file,
         }
     } else {
         let setup_idx = find_setup_index(session.doc(), arg_str(args, "setup"))?;
@@ -110,14 +115,37 @@ pub(crate) fn tool_setup_manage(
                 name: name.ok_or("missing required string argument 'name'")?,
             },
             "set_post" => {
-                let post_profile = args
+                let post_id_opt = args
                     .get("post")
+                    .or_else(|| args.get("post_profile"))
                     .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .ok_or("missing required string argument 'post'")?;
+                    .map(str::to_string);
+                let post_file_opt = args
+                    .get("post_profile_file")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let (post_profile, post_profile_file) = match (post_id_opt, post_file_opt) {
+                    (Some(id), Some(file)) => {
+                        return Err(chip_project::ProfileRefError::AmbiguousPostReference {
+                            context: "setup_manage(set_post)".to_string(),
+                            preset_id: id,
+                            file_path: file,
+                        }
+                        .to_string());
+                    }
+                    (Some(id), None) => (id, None),
+                    (None, Some(file)) => (String::new(), Some(file)),
+                    (None, None) => {
+                        return Err(
+                            "missing required string argument 'post' (or 'post_profile_file')"
+                                .to_string(),
+                        );
+                    }
+                };
                 Cmd::SetSetupPostProfile {
                     setup_idx,
                     post_profile,
+                    post_profile_file,
                 }
             }
             "set_target_bodies" => {

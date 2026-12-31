@@ -23,6 +23,9 @@ pub fn builtin_generic_machine() -> MachineDefinition {
         tool_change: MachineToolChangeKind::Manual,
         has_toolsetter: false,
         default_post_profile: "grbl".to_string(),
+        default_post_profile_file: None,
+        program_header_override: None,
+        program_footer_override: None,
         rotary: Some(MachineRotaryDefaults {
             axis: "A".to_string(),
             max_stock_diameter_mm: 120.0,
@@ -30,6 +33,7 @@ pub fn builtin_generic_machine() -> MachineDefinition {
             chuck_diameter_mm: 65.0,
             chuck_length_mm: 20.0,
             default_post_profile_4axis: Some("linuxcnc_4axis".to_string()),
+            default_post_profile_4axis_file: None,
         }),
         tools: starter.tools,
     };

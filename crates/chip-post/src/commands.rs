@@ -7,13 +7,15 @@
 
 use std::path::{Path, PathBuf};
 
+use chip_tools::{POST_FILE_SUFFIX, validate_explicit_profile_file_arg};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::profile::{
     PostError, PostProfile, PostProfileSource, allocate_unique_custom_post_id, clone_post_profile,
-    delete_user_post_profile_in, import_post_profile_from_path_in, is_builtin_post_id,
-    load_available_post_profiles_in, save_user_post_profile_in, validate_post_id,
+    delete_user_post_profile_in, export_post_profile_to_path, import_post_profile_from_path_in,
+    is_builtin_post_id, load_available_post_profiles_in, save_user_post_profile_in,
+    validate_post_id,
 };
 
 /// Errors raised when validating or executing a [`PostProfileCommand`].
@@ -62,6 +64,11 @@ pub enum PostProfileCommand {
     DeleteUserPostProfile { id: String },
     /// Validates and imports a `.post.toml` file into the custom user post profile store.
     ImportPostProfile { source_path: PathBuf },
+    /// Validates and saves a post-processor profile directly to an explicit `.post.toml` path.
+    SavePostProfileToFile {
+        profile: Box<PostProfile>,
+        target_path: PathBuf,
+    },
 }
 
 /// Structured result produced by [`PostProfileSession::execute`].
@@ -84,6 +91,10 @@ pub enum PostProfileOutcome {
     ProfileImported {
         profile: Box<PostProfile>,
         persisted_path: Option<PathBuf>,
+    },
+    ProfileSavedToFile {
+        profile: Box<PostProfile>,
+        target_path: PathBuf,
     },
 }
 
@@ -285,6 +296,30 @@ impl PostProfileSession {
                     persisted_path,
                 })
             }
+            PostProfileCommand::SavePostProfileToFile {
+                profile,
+                target_path,
+            } => {
+                let mut candidate = *profile;
+                let path_str = target_path.to_string_lossy();
+                validate_explicit_profile_file_arg(&path_str, POST_FILE_SUFFIX, "post").map_err(
+                    |e| PostProfileError::Validation {
+                        id: candidate.id.clone(),
+                        message: e.to_string(),
+                    },
+                )?;
+                candidate
+                    .validate()
+                    .map_err(PostProfileError::from_post_err)?;
+                candidate.is_builtin = false;
+                candidate.source = PostProfileSource::ExplicitFile;
+                export_post_profile_to_path(&candidate, &target_path)
+                    .map_err(PostProfileError::from_post_err)?;
+                Ok(PostProfileOutcome::ProfileSavedToFile {
+                    profile: Box::new(candidate),
+                    target_path,
+                })
+            }
         }
     }
 }
@@ -399,6 +434,21 @@ mod tests {
             })
             .unwrap();
         assert!(session.find("grbl_custom").is_none());
+
+        // SavePostProfileToFile accepts .post.toml and rejects wrong extension
+        let ext_post = tmp.join("shop_portable.post.toml");
+        session
+            .execute(PostProfileCommand::SavePostProfileToFile {
+                profile: Box::new(edited.clone()),
+                target_path: ext_post.clone(),
+            })
+            .unwrap();
+        assert!(ext_post.exists());
+        let bad_ext = session.execute(PostProfileCommand::SavePostProfileToFile {
+            profile: Box::new(edited),
+            target_path: tmp.join("wrong.toml"),
+        });
+        assert!(bad_ext.is_err());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

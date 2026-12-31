@@ -22,6 +22,7 @@ mod models_persistence_commands_ops;
 mod nesting_patterns_ops;
 mod orientation_workholding;
 mod part_placement_ops;
+mod portable_profiles_ops;
 mod project_tools_sketch_commands_ops;
 mod sim_post_bundle;
 mod surface_command_parity_ops;

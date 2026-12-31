@@ -548,6 +548,9 @@ pub fn builtin_voron_cascade_machine() -> MachineDefinition {
         tool_change: MachineToolChangeKind::Manual,
         has_toolsetter: true,
         default_post_profile: "grblhal_atc".to_string(),
+        default_post_profile_file: None,
+        program_header_override: None,
+        program_footer_override: None,
         rotary: None,
         tools,
     };

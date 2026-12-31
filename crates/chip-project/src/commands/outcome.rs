@@ -907,6 +907,10 @@ pub enum CommandError {
     UnknownMachine { machine_id: String },
     #[error("invalid property '{field}': {reason}")]
     InvalidProperty { field: &'static str, reason: String },
+    #[error(transparent)]
+    ProfileRef(#[from] chip_tools::ProfileRefError),
+    #[error("missing external {kind} '{path}'")]
+    MissingExternalProfileFile { kind: &'static str, path: String },
     #[error(
         "cutting tool '{tool_id}' is referenced by {op_count} operation(s); pass force=true to detach and remove"
     )]

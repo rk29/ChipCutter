@@ -366,8 +366,14 @@ impl McpDriver {
         )?;
         let out_dir = dir.join("gcode_out");
 
-        let post_arg = if req.post_profile.is_builtin {
-            req.post_profile.id.clone()
+        let setup_id = setup_id_at(req.project, req.setup_idx)?;
+        let build_args = if req.post_profile.is_builtin {
+            json!({
+                "output_dir": out_dir.display().to_string(),
+                "setup": setup_id,
+                "post": req.post_profile.id,
+                "allow_warnings": true,
+            })
         } else {
             let toml_text = toml::to_string_pretty(req.post_profile)
                 .map_err(|e| StepError::Execution(format!("serialize custom post profile: {e}")))?;
@@ -376,14 +382,14 @@ impl McpDriver {
                 &format!("{}.post.toml", req.post_profile.id),
                 toml_text.as_bytes(),
             )?;
-            post_path.to_string_lossy().into_owned()
+            json!({
+                "output_dir": out_dir.display().to_string(),
+                "setup": setup_id,
+                "post_profile_file": post_path.display().to_string(),
+                "allow_warnings": true,
+            })
         };
-
-        let setup_id = setup_id_at(req.project, req.setup_idx)?;
-        let (is_err, payload) = session.call_tool(
-            "build_gcode",
-            json!({ "output_dir": out_dir.display().to_string(), "setup": setup_id, "post": post_arg, "allow_warnings": true }),
-        )?;
+        let (is_err, payload) = session.call_tool("build_gcode", build_args)?;
         if is_err {
             return Ok(Err(error_payload_text(&payload)));
         }

@@ -41,6 +41,7 @@ impl InProcessDriver {
                         work_offset: None,
                         explicit_id: None,
                         post_profile: None,
+                        post_profile_file: None,
                     },
                 )?
                 else {

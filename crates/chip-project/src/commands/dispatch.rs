@@ -28,6 +28,7 @@ pub(crate) fn execute_project_command(
             work_offset,
             explicit_id,
             post_profile,
+            post_profile_file,
         } => setup_lifecycle::handle_add_setup(
             doc,
             history,
@@ -35,6 +36,7 @@ pub(crate) fn execute_project_command(
             work_offset,
             explicit_id,
             post_profile,
+            post_profile_file,
         ),
         ProjectCommand::DuplicateSetup { setup_idx, name } => {
             setup_lifecycle::handle_duplicate_setup(doc, history, setup_idx, name)
@@ -130,7 +132,14 @@ pub(crate) fn execute_project_command(
         ProjectCommand::SetSetupPostProfile {
             setup_idx,
             post_profile,
-        } => setup_config::handle_set_setup_post_profile(doc, history, setup_idx, post_profile),
+            post_profile_file,
+        } => setup_config::handle_set_setup_post_profile(
+            doc,
+            history,
+            setup_idx,
+            post_profile,
+            post_profile_file,
+        ),
         ProjectCommand::SetSetupTargetBodies {
             setup_idx,
             target_bodies,
@@ -528,6 +537,7 @@ pub(crate) fn execute_project_command(
             display_units,
             workpiece_material,
             machine_id,
+            machine_file,
             machine_definition,
             sync_setups,
             apply_matching_presets,
@@ -541,6 +551,7 @@ pub(crate) fn execute_project_command(
                 display_units,
                 workpiece_material,
                 machine_id,
+                machine_file,
                 machine_definition,
                 sync_setups,
                 apply_matching_presets,
@@ -560,6 +571,7 @@ pub(crate) fn execute_project_command(
         ),
         ProjectCommand::SwapProjectMachine {
             target_machine_id,
+            target_machine_file,
             target_machine_definition,
             sync_setups,
             choices,
@@ -570,6 +582,7 @@ pub(crate) fn execute_project_command(
             history,
             project_tools::SwapProjectMachineArgs {
                 target_machine_id,
+                target_machine_file,
                 target_machine_definition,
                 sync_setups,
                 choices,

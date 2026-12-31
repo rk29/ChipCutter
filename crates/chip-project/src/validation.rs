@@ -15,7 +15,10 @@ use chip_machines::{MachineDefinition, builtin_generic_machine, resolve_machine_
 use chip_tools::{Tool, ToolLibrary};
 use serde::{Deserialize, Serialize};
 
-use crate::document::{ModelRole, ProjectDocument, compute_sha256_hex, resolve_model_path};
+use crate::{
+    document::{ModelRole, ProjectDocument, compute_sha256_hex, resolve_model_path},
+    profile_resolution::{resolve_project_machine, resolve_setup_post_profile},
+};
 use chip_fixtures::{is_builtin_asset_uri, resolve_builtin_sample_asset_bytes};
 
 /// Severity of a project validation diagnostic.
@@ -130,6 +133,17 @@ fn validate_project_inner(
 
     let resolved_machine: Cow<'_, MachineDefinition> = if let Some(m) = machine_override {
         Cow::Borrowed(m)
+    } else if project.machine_file.is_some() {
+        match resolve_project_machine(project, project_dir) {
+            Ok(rm) => Cow::Owned(rm.machine),
+            Err(err) => {
+                report.push_error("Machine", err.to_string());
+                Cow::Owned(builtin_generic_machine())
+            }
+        }
+    } else if let Err(err) = project.machine_ref() {
+        report.push_error("Machine", err.to_string());
+        Cow::Owned(builtin_generic_machine())
     } else {
         let mid = project.effective_machine_id();
         match resolve_machine_definition(mid, project_dir) {
@@ -145,6 +159,19 @@ fn validate_project_inner(
             }
         }
     };
+
+    // Validate each setup's post-processor reference (strictly rejecting ambiguous/invalid refs
+    // and missing external `.post.toml` files).
+    for (s_idx, setup) in project.setups.iter().enumerate() {
+        let setup_scope = format!("Setup '{}'", setup.name);
+        if let Err(err) = setup.explicit_post_profile_ref() {
+            report.push_error(&setup_scope, err.to_string());
+        } else if setup.post_profile_file.is_some()
+            && let Err(err) = resolve_setup_post_profile(project, s_idx, project_dir, None)
+        {
+            report.push_error(&setup_scope, err.to_string());
+        }
+    }
 
     // 1. Validate model transforms & check model files/hashes (disk paths when project_dir is set,
     //    and allowlisted `builtin://sample/...` URIs regardless of project_dir)

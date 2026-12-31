@@ -380,6 +380,7 @@ impl ChipCutterApp {
                         .execute_command(ProjectCommand::SetSetupPostProfile {
                             setup_idx: active_s,
                             post_profile: post_id.clone(),
+                            post_profile_file: None,
                         })
                         .is_ok()
                 {

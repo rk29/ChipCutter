@@ -47,6 +47,10 @@ fn map_machine_lib_err(err: MachineLibraryError) -> MachineStorageError {
         MachineLibraryError::MachineAlreadyExists { id } => {
             MachineStorageError::MachineAlreadyExists { id }
         }
+        MachineLibraryError::PostSwitchGCodeDivergence(_) => MachineStorageError::Validation {
+            id: String::new(),
+            message: err.to_string(),
+        },
         MachineLibraryError::Storage(e) => e,
     }
 }
@@ -253,6 +257,148 @@ impl ChipCutterApp {
     /// Lists all available machines (built-ins + custom profiles strictly in `config_dir`).
     pub fn load_available_machines_headless(&self, config_dir: &Path) -> Vec<MachineDefinition> {
         load_available_machines_in(Some(config_dir), self.active_project_dir())
+    }
+
+    /// Inspects the effective preamble/postamble G-code lines and provenance source of `machine_id`
+    /// using isolated `user_machines_dir`, `user_posts_dir`, and optional `project_dir`.
+    pub fn inspect_machine_effective_gcode_headless(
+        &self,
+        machine_id: &str,
+        user_machines_dir: Option<&Path>,
+        user_posts_dir: Option<&Path>,
+        project_dir: Option<&Path>,
+    ) -> Result<chip_project::EffectiveMachineGCode, String> {
+        let proj_dir = project_dir.or_else(|| self.active_project_dir());
+        let resolved = chip_project::resolve_machine_ref_in(
+            &chip_project::MachineRef::preset_id(machine_id).map_err(|e| e.to_string())?,
+            proj_dir,
+            user_machines_dir,
+            false,
+        )
+        .map_err(|e| e.to_string())?;
+        chip_project::resolve_effective_machine_gcode_in(
+            &resolved.machine,
+            resolved.source_path.as_deref(),
+            proj_dir,
+            user_posts_dir,
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    /// Updates or resets custom preamble/postamble override lines on `machine_id` strictly inside
+    /// `user_machines_dir` through `MachineLibrarySession`.
+    pub fn update_machine_program_gcode_headless(
+        &mut self,
+        machine_id: &str,
+        program_header_override: Option<Vec<String>>,
+        program_footer_override: Option<Vec<String>>,
+        user_machines_dir: &Path,
+    ) -> Result<MachineDefinition, MachineLibraryError> {
+        let mut session = MachineLibrarySession::load(
+            Some(user_machines_dir.to_path_buf()),
+            self.active_project_dir(),
+        );
+        let out = session.execute(MachineLibraryCommand::UpdateProgramGCode {
+            machine_id: machine_id.to_string(),
+            program_header_override,
+            program_footer_override,
+        })?;
+        let MachineLibraryOutcome::ProgramGCodeUpdated { machine, .. } = out else {
+            unreachable!("UpdateProgramGCode always yields ProgramGCodeUpdated");
+        };
+        self.upsert_custom_machine(&machine, false);
+        Ok(*machine)
+    }
+
+    /// Switches `machine_id`'s default post-processor reference with divergence checking strictly
+    /// inside `user_machines_dir` / `user_posts_dir` through `MachineLibrarySession`.
+    pub fn switch_machine_default_post_headless(
+        &mut self,
+        machine_id: &str,
+        new_post: chip_project::PostProfileRef,
+        policy: Option<chip_machines::PostSwitchGCodePolicy>,
+        user_machines_dir: &Path,
+        user_posts_dir: Option<&Path>,
+    ) -> Result<MachineDefinition, MachineLibraryError> {
+        let proj_dir = self.active_project_dir();
+        let mut session =
+            MachineLibrarySession::load(Some(user_machines_dir.to_path_buf()), proj_dir);
+        let current = session.find(machine_id).cloned().ok_or_else(|| {
+            MachineLibraryError::MachineNotFound {
+                id: machine_id.to_string(),
+            }
+        })?;
+        let (cur_post, _) = chip_project::resolve_machine_default_post_profile_in(
+            &current,
+            None,
+            proj_dir,
+            user_posts_dir,
+            false,
+        )
+        .map_err(|e| {
+            MachineLibraryError::Storage(MachineStorageError::Validation {
+                id: machine_id.to_string(),
+                message: e.to_string(),
+            })
+        })?;
+        let (target_post, _) = chip_project::resolve_post_profile_ref_in(
+            &new_post,
+            proj_dir,
+            proj_dir,
+            user_posts_dir,
+            false,
+            false,
+        )
+        .map_err(|e| {
+            MachineLibraryError::Storage(MachineStorageError::Validation {
+                id: machine_id.to_string(),
+                message: e.to_string(),
+            })
+        })?;
+        let out = session.execute(MachineLibraryCommand::SwitchDefaultPostProfile {
+            machine_id: machine_id.to_string(),
+            new_post,
+            current_post_header: cur_post.program_header,
+            current_post_footer: cur_post.program_footer,
+            new_post_header: target_post.program_header,
+            new_post_footer: target_post.program_footer,
+            policy,
+        })?;
+        let MachineLibraryOutcome::DefaultPostProfileSwitched { machine, .. } = out else {
+            unreachable!("SwitchDefaultPostProfile always yields DefaultPostProfileSwitched");
+        };
+        self.upsert_custom_machine(&machine, false);
+        Ok(*machine)
+    }
+
+    /// Post-processes `setup_idx` using canonical [`chip_project::resolve_setup_post_profile_in`]
+    /// against explicit isolated `user_machines_dir` / `user_posts_dir` directories.
+    pub fn post_setup_with_profile_dirs_headless(
+        &mut self,
+        setup_idx: usize,
+        explicit_post_override: Option<&chip_project::PostProfileRef>,
+        user_machines_dir: Option<&Path>,
+        user_posts_dir: Option<&Path>,
+        file_stem: &str,
+    ) -> Result<Vec<chip_post::PostOutputFile>, String> {
+        let proj_dir = self.active_project_dir().map(Path::to_path_buf);
+        let project = self
+            .tab_manager
+            .active_tab()
+            .ok_or_else(|| "no active project tab".to_string())?
+            .project()
+            .clone();
+        let resolved = chip_project::resolve_setup_post_profile_in(
+            &project,
+            setup_idx,
+            proj_dir.as_deref(),
+            user_machines_dir,
+            user_posts_dir,
+            explicit_post_override,
+        )
+        .map_err(|e| e.to_string())?;
+        self.post_setup_headless(setup_idx, Some(&resolved.profile), file_stem)
+            .map_err(|e| e.to_string())
     }
 
     /// Exports machine profile `id` (resolved from `config_dir`) to `dest`.
@@ -703,6 +849,7 @@ impl ChipCutterApp {
             .execute_command_with_context(
                 ProjectCommand::SwapProjectMachine {
                     target_machine_id: commit.target_machine.id.clone(),
+                    target_machine_file: None,
                     target_machine_definition: Some(Box::new(commit.target_machine)),
                     sync_setups: commit.sync_setups,
                     choices,

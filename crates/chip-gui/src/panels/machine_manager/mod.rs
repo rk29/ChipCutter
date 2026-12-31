@@ -1164,6 +1164,8 @@ impl MachineManagerModalState {
                                                                 default_post_profile_4axis: Some(
                                                                     "grblhal_4axis".to_string(),
                                                                 ),
+                                                                default_post_profile_4axis_file:
+                                                                    None,
                                                             });
                                                         } else {
                                                             m.rotary = None;

@@ -86,9 +86,12 @@ pub struct ValidateArgs {
     /// Also generate all enabled 2.5D toolpaths in parallel and verify non-empty CL-data output.
     #[arg(long)]
     pub generate: bool,
-    /// Optional target machine definition ID or `.machine.toml` path override for validation.
-    #[arg(long)]
+    /// Optional target machine definition preset ID override for validation (mutually exclusive with `--machine-file`).
+    #[arg(long, conflicts_with = "machine_file")]
     pub machine: Option<String>,
+    /// Optional explicit external `.machine.toml` file path override for validation (mutually exclusive with `--machine`).
+    #[arg(long = "machine-file", conflicts_with = "machine")]
+    pub machine_file: Option<PathBuf>,
     /// Run physics-backed spindle power, MRR, tool deflection, and machinability advisories.
     #[arg(long)]
     pub physics: bool,
@@ -403,6 +406,7 @@ pub fn dispatch_cli(cli: Cli) -> Result<CliExitCode, Box<dyn std::error::Error>>
             project: args.project,
             generate: args.generate,
             machine_override: args.machine,
+            machine_file: args.machine_file,
             physics: args.physics || args.strict_physics,
             strict_physics: args.strict_physics,
             json: args.json,

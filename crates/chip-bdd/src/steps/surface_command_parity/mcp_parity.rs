@@ -50,6 +50,7 @@ pub fn register(reg: &mut StepRegistry) {
             w.execute_project_command(ProjectCommand::SetSetupPostProfile {
                 setup_idx: 1,
                 post_profile: "custom_proj_grbl".to_string(),
+                post_profile_file: None,
             })?;
             Ok(())
         },

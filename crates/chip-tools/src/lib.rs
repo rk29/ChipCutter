@@ -12,6 +12,7 @@ pub(crate) mod materials;
 pub(crate) mod model;
 #[cfg(feature = "user-config")]
 pub mod preset_store;
+pub mod profile_ref;
 pub(crate) mod storage;
 pub(crate) mod thread_tables;
 
@@ -59,6 +60,12 @@ pub use model::{
     DOVETAIL_SIDE_ANGLE_DEG_RANGE, DRILL_POINT_ANGLE_DEG_RANGE, SPINDLE_RPM_RANGE,
     SpindleDirection, TAPER_ANGLE_DEG_RANGE, THREAD_ANGLE_DEG_RANGE, Tool, ToolId,
     ToolValidationError, is_exact_tool_match, rank_replacement_tools,
+};
+pub use profile_ref::{
+    MACHINE_FILE_SUFFIX, MachineRef, POST_FILE_SUFFIX, PostProfileRef, ProfileRefError,
+    lexically_normalize_profile_path, resolve_contained_profile_path,
+    validate_explicit_profile_file_arg, validate_machine_relative_post_file_path,
+    validate_preset_id_not_path, validate_relative_profile_file_path,
 };
 pub use storage::{
     ToolLibrary, ToolStorageError, load_user_global_tool_library_from,

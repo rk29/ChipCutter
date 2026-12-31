@@ -104,9 +104,12 @@ pub struct SetupAddArgs {
     /// Optional work offset slot (`g54`..`g59`).
     #[arg(long)]
     pub wcs_slot: Option<String>,
-    /// Optional post-processor profile ID override.
-    #[arg(long)]
+    /// Optional post-processor preset ID override (mutually exclusive with `--post-file`).
+    #[arg(long, conflicts_with = "post_file")]
     pub post: Option<String>,
+    /// Optional explicit relative external `.post.toml` file path (mutually exclusive with `--post`).
+    #[arg(long = "post-file", conflicts_with = "post")]
+    pub post_file: Option<String>,
     /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
     #[arg(short, long)]
     pub output: Option<PathBuf>,
@@ -548,9 +551,12 @@ pub struct SetupSetPostArgs {
     /// Target Setup (0-based index, ID, or name; defaults to Setup 0).
     #[arg(long)]
     pub setup: Option<String>,
-    /// Target post-processor profile ID (e.g. `grbl`, `linuxcnc`, `fanuc`, `haas_ngc`).
-    #[arg(long)]
-    pub post: String,
+    /// Target post-processor preset ID (e.g. `grbl`, `linuxcnc`, `carvera`; mutually exclusive with `--post-file`).
+    #[arg(long, conflicts_with = "post_file")]
+    pub post: Option<String>,
+    /// Target external relative `.post.toml` file path (mutually exclusive with `--post`).
+    #[arg(long = "post-file", conflicts_with = "post")]
+    pub post_file: Option<String>,
     /// Optional output `.chip.toml` path (overwrites `project` in place if omitted).
     #[arg(short, long)]
     pub output: Option<PathBuf>,

@@ -12,14 +12,16 @@ pub use builtin_machines::{
     builtin_carvera_z1_machine, builtin_milo_1_5_machine,
 };
 pub use catalog::{GlobalToolCatalog, build_global_tool_catalog, builtin_global_tool_ids};
+pub use chip_tools::{MachineRef, PostProfileRef, ProfileRefError};
 pub use commands::{
     MachineLibraryCommand, MachineLibraryError, MachineLibraryOutcome, MachineLibrarySession,
 };
 pub use machine::{
     DEFAULT_MACHINE_ID, MachineDefinition, MachineKinematicsSpec, MachineLimitViolation,
     MachineLimitViolationKind, MachineRotaryDefaults, MachineSpindleSpec, MachineStorageError,
-    MachineToolChangeKind, allocate_unique_custom_machine_id, builtin_generic_machine,
-    builtin_machine_definitions, clone_machine_definition, delete_user_machine,
+    MachineToolChangeKind, PostSwitchGCodeDivergence, PostSwitchGCodePolicy,
+    allocate_unique_custom_machine_id, builtin_generic_machine, builtin_machine_definitions,
+    check_post_switch_gcode_divergence, clone_machine_definition, delete_user_machine,
     delete_user_machine_in, export_machine_to_path, import_machine_from_path,
     import_machine_from_path_in, is_builtin_machine_id, load_available_machines,
     load_available_machines_in, resolve_machine_definition,

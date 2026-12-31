@@ -3,12 +3,14 @@ use std::path::{Path, PathBuf};
 
 use chip_math::Aabb3;
 use chip_tools::{
-    Tool, ToolId, ToolLibrary, ToolValidationError,
+    MACHINE_FILE_SUFFIX, PostProfileRef, ProfileRefError, Tool, ToolId, ToolLibrary,
+    ToolValidationError,
     preset_store::{
         PresetStoreError, PresetStoreSpec, allocate_unique_custom_id, delete_user_preset_in,
         discover_presets_in, export_preset_to_path, import_preset_from_path_in, resolve_preset_in,
         save_user_preset_in, validate_slug_id,
     },
+    validate_explicit_profile_file_arg,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -86,6 +88,8 @@ pub enum MachineStorageError {
     UnknownMachine { id_or_path: String },
     #[error("could not determine OS user configuration directory for custom machines")]
     NoUserConfigDir,
+    #[error(transparent)]
+    ProfileRef(#[from] ProfileRefError),
 }
 
 fn map_preset_err(err: PresetStoreError<MachineStorageError>) -> MachineStorageError {
@@ -217,6 +221,140 @@ pub struct MachineRotaryDefaults {
     pub chuck_length_mm: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_post_profile_4axis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_post_profile_4axis_file: Option<String>,
+}
+
+impl MachineRotaryDefaults {
+    /// Returns the typed 4-axis default post-processor reference, rejecting ambiguous dual
+    /// `default_post_profile_4axis` + `default_post_profile_4axis_file` configurations.
+    pub fn default_post_profile_4axis_ref(
+        &self,
+    ) -> Result<Option<PostProfileRef>, ProfileRefError> {
+        PostProfileRef::from_raw_fields(
+            "machine.rotary",
+            self.default_post_profile_4axis.as_deref(),
+            self.default_post_profile_4axis_file.as_deref(),
+            true,
+        )
+    }
+
+    /// Sets the 4-axis default post-processor reference, clearing the opposite field immediately.
+    pub fn set_default_post_profile_4axis_ref(
+        &mut self,
+        post_ref: Option<PostProfileRef>,
+    ) -> Result<(), ProfileRefError> {
+        match post_ref {
+            None => {
+                self.default_post_profile_4axis = None;
+                self.default_post_profile_4axis_file = None;
+            }
+            Some(ref r) => {
+                r.validate_for_machine()?;
+                match r {
+                    PostProfileRef::PresetId(id) => {
+                        self.default_post_profile_4axis = Some(id.clone());
+                        self.default_post_profile_4axis_file = None;
+                    }
+                    PostProfileRef::File(path) => {
+                        self.default_post_profile_4axis = None;
+                        self.default_post_profile_4axis_file = Some(path.clone());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Resolution policy when switching a custom machine's default post-processor while custom
+/// preamble/postamble G-code lines diverge from the previous post-processor's defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PostSwitchGCodePolicy {
+    /// Preserve the machine's custom `program_header_override` / `program_footer_override`.
+    Keep,
+    /// Clear machine overrides so the machine inherits the newly linked post-processor's defaults.
+    Overwrite,
+}
+
+/// Structured report describing preamble/postamble divergence when switching a machine's default
+/// post-processor (kept 100% decoupled from `chip-post` by operating on `&[String]` slices).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostSwitchGCodeDivergence {
+    pub header_diverges: bool,
+    pub footer_diverges: bool,
+    pub current_header: Vec<String>,
+    pub current_footer: Vec<String>,
+    pub current_post_header: Vec<String>,
+    pub current_post_footer: Vec<String>,
+    pub new_post_header: Vec<String>,
+    pub new_post_footer: Vec<String>,
+}
+
+/// Compares `machine`'s effective preamble/postamble lines against its previous post-processor's
+/// default header/footer slices.
+///
+/// Returns `None` when the machine is uncustomized (inherits or identically matches the current
+/// post-processor's header and footer), or `Some(PostSwitchGCodeDivergence)` when custom machine
+/// G-code diverges and requires an explicit [`PostSwitchGCodePolicy`] decision.
+#[must_use]
+pub fn check_post_switch_gcode_divergence(
+    machine: &MachineDefinition,
+    current_post_header: &[String],
+    current_post_footer: &[String],
+    new_post_header: &[String],
+    new_post_footer: &[String],
+) -> Option<PostSwitchGCodeDivergence> {
+    let header_diverges = machine
+        .program_header_override
+        .as_deref()
+        .is_some_and(|h| h != current_post_header);
+    let footer_diverges = machine
+        .program_footer_override
+        .as_deref()
+        .is_some_and(|f| f != current_post_footer);
+    if !header_diverges && !footer_diverges {
+        return None;
+    }
+    let current_header = machine
+        .program_header_override
+        .as_deref()
+        .unwrap_or(current_post_header)
+        .to_vec();
+    let current_footer = machine
+        .program_footer_override
+        .as_deref()
+        .unwrap_or(current_post_footer)
+        .to_vec();
+    Some(PostSwitchGCodeDivergence {
+        header_diverges,
+        footer_diverges,
+        current_header,
+        current_footer,
+        current_post_header: current_post_header.to_vec(),
+        current_post_footer: current_post_footer.to_vec(),
+        new_post_header: new_post_header.to_vec(),
+        new_post_footer: new_post_footer.to_vec(),
+    })
+}
+
+fn validate_gcode_override_lines(
+    id: &str,
+    field: &str,
+    lines: &[String],
+) -> Result<(), MachineStorageError> {
+    for (idx, line) in lines.iter().enumerate() {
+        if line.chars().any(char::is_control) {
+            return Err(MachineStorageError::Validation {
+                id: id.to_string(),
+                message: format!(
+                    "{field}[{idx}] contains forbidden ASCII control characters (CR/LF/NUL)"
+                ),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn default_rotary_axis() -> String {
@@ -279,8 +417,14 @@ pub struct MachineDefinition {
     pub tool_change: MachineToolChangeKind,
     #[serde(default)]
     pub has_toolsetter: bool,
-    #[serde(default = "default_post_profile")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_post_profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_post_profile_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_header_override: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_footer_override: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotary: Option<MachineRotaryDefaults>,
     #[serde(default)]
@@ -289,6 +433,51 @@ pub struct MachineDefinition {
 
 impl MachineDefinition {
     pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+
+    /// Returns the typed default 3-axis post-processor reference for this machine, rejecting
+    /// ambiguous dual `default_post_profile` + `default_post_profile_file` configurations.
+    pub fn default_post_profile_ref(&self) -> Result<PostProfileRef, ProfileRefError> {
+        let preset_opt =
+            (!self.default_post_profile.is_empty()).then_some(self.default_post_profile.as_str());
+        match PostProfileRef::from_raw_fields(
+            "machine.default_post_profile",
+            preset_opt,
+            self.default_post_profile_file.as_deref(),
+            true,
+        )? {
+            Some(r) => Ok(r),
+            None => Err(ProfileRefError::InvalidPresetId {
+                kind: "post",
+                value: String::new(),
+                reason: "default_post_profile cannot be empty".to_string(),
+            }),
+        }
+    }
+
+    /// Sets this machine's default 3-axis post-processor reference, clearing the opposite field.
+    pub fn set_default_post_profile_ref(
+        &mut self,
+        post_ref: PostProfileRef,
+    ) -> Result<(), ProfileRefError> {
+        post_ref.validate_for_machine()?;
+        match post_ref {
+            PostProfileRef::PresetId(id) => {
+                self.default_post_profile = id;
+                self.default_post_profile_file = None;
+            }
+            PostProfileRef::File(path) => {
+                self.default_post_profile.clear();
+                self.default_post_profile_file = Some(path);
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns `true` when either custom preamble or custom postamble override lines are set.
+    #[must_use]
+    pub fn has_custom_program_gcode(&self) -> bool {
+        self.program_header_override.is_some() || self.program_footer_override.is_some()
+    }
 
     pub fn to_tool_library(&self) -> ToolLibrary {
         let mut lib = ToolLibrary {
@@ -529,13 +718,15 @@ impl MachineDefinition {
                     .to_string(),
             });
         }
-        if self.default_post_profile.trim().is_empty() {
-            return Err(MachineStorageError::Validation {
-                id: self.id.clone(),
-                message: "default_post_profile cannot be empty".to_string(),
-            });
+        let _ = self.default_post_profile_ref()?;
+        if let Some(ref hdr) = self.program_header_override {
+            validate_gcode_override_lines(&self.id, "program_header_override", hdr)?;
+        }
+        if let Some(ref ftr) = self.program_footer_override {
+            validate_gcode_override_lines(&self.id, "program_footer_override", ftr)?;
         }
         if let Some(rot) = &self.rotary {
+            let _ = rot.default_post_profile_4axis_ref()?;
             let axis = rot.axis.trim();
             if !axis.eq_ignore_ascii_case("A") && !axis.eq_ignore_ascii_case("B") {
                 return Err(MachineStorageError::Validation {
@@ -576,7 +767,51 @@ impl MachineDefinition {
     }
 
     pub fn from_toml_str(text: &str) -> Result<Self, MachineStorageError> {
+        let raw_val: toml::Value = toml::from_str(text)?;
+        let has_default_post_id = raw_val.get("default_post_profile").is_some();
+        let has_default_post_file = raw_val.get("default_post_profile_file").is_some();
+        if has_default_post_id && has_default_post_file {
+            return Err(MachineStorageError::ProfileRef(
+                ProfileRefError::AmbiguousPostReference {
+                    context: "machine.default_post_profile".to_string(),
+                    preset_id: raw_val
+                        .get("default_post_profile")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    file_path: raw_val
+                        .get("default_post_profile_file")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                },
+            ));
+        }
+        if let Some(rot_tbl) = raw_val.get("rotary").and_then(toml::Value::as_table)
+            && rot_tbl.contains_key("default_post_profile_4axis")
+            && rot_tbl.contains_key("default_post_profile_4axis_file")
+        {
+            return Err(MachineStorageError::ProfileRef(
+                ProfileRefError::AmbiguousPostReference {
+                    context: "machine.rotary".to_string(),
+                    preset_id: rot_tbl
+                        .get("default_post_profile_4axis")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    file_path: rot_tbl
+                        .get("default_post_profile_4axis_file")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                },
+            ));
+        }
+
         let mut def: Self = toml::from_str(text)?;
+        if !has_default_post_id && !has_default_post_file {
+            def.default_post_profile = default_post_profile();
+        }
         def.is_builtin = false;
         def.validate()?;
         def.sort_tools_deterministically();
@@ -593,6 +828,13 @@ impl MachineDefinition {
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), MachineStorageError> {
         export_preset_to_path(self, path, Self::to_toml_string).map_err(map_preset_err)
+    }
+
+    /// Saves a validated custom machine definition directly to an explicit `.machine.toml` path.
+    pub fn save_custom_to_file(&self, path: &Path) -> Result<(), MachineStorageError> {
+        let path_str = path.to_string_lossy();
+        let _ = validate_explicit_profile_file_arg(&path_str, MACHINE_FILE_SUFFIX, "machine")?;
+        self.save_to_path(path)
     }
 }
 

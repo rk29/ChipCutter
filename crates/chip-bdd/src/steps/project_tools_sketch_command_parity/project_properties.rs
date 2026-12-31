@@ -35,6 +35,7 @@ pub fn register(reg: &mut StepRegistry) {
             let _ = world.execute_project_command(ProjectCommand::SetSetupPostProfile {
                 setup_idx,
                 post_profile: CUSTOM_POST_OVERRIDE_ID.to_string(),
+                post_profile_file: None,
             })?;
             world.project_tools_sketch_commands.custom_post_profile_id =
                 Some(CUSTOM_POST_OVERRIDE_ID.to_string());
@@ -642,6 +643,7 @@ fn given_vcarve_with_vbit_and_flat_clearing(world: &mut BddWorld) -> Result<(), 
                 chip_tools::MILD_STEEL_1018_ID,
             )),
             machine_id: None,
+            machine_file: None,
             machine_definition: None,
             sync_setups: false,
             apply_matching_presets: false,

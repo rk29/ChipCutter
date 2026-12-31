@@ -4,7 +4,6 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use chip_cad::load_model_bytes_cad_doc;
-use chip_machines::resolve_machine_definition_cli_override_in;
 use chip_project::{
     CommandOutcome, ModelEntry, ModelRole, NewProjectSpec, NewProjectStockSpec, ProjectCommand,
     ProjectDocument, ProjectPresetMatchSummary, ProjectSession, QueryContext, SwapToolChoice,
@@ -64,9 +63,12 @@ pub struct ProjectNewArgs {
     /// Display units (`mm` or `in`).
     #[arg(long, default_value = "mm")]
     pub units: String,
-    /// Optional target CNC machine ID or `.machine.toml` path (embeds machine tools & applies post defaults).
-    #[arg(long)]
+    /// Optional target CNC machine preset ID (embeds machine tools & applies post defaults; mutually exclusive with `--machine-file`).
+    #[arg(long, conflicts_with = "machine_file")]
     pub machine: Option<String>,
+    /// Optional explicit external `.machine.toml` file path (mutually exclusive with `--machine`).
+    #[arg(long = "machine-file", conflicts_with = "machine")]
+    pub machine_file: Option<PathBuf>,
     /// Optional user configuration root directory for custom machine lookup.
     #[arg(long)]
     pub config_dir: Option<PathBuf>,
@@ -109,9 +111,12 @@ pub struct ProjectSetPropertiesArgs {
     /// Update display units (`mm` or `in`).
     #[arg(long)]
     pub units: Option<String>,
-    /// Associate project with a CNC machine ID or `.machine.toml` path.
-    #[arg(long)]
+    /// Associate project with a CNC machine preset ID (mutually exclusive with `--machine-file`).
+    #[arg(long, conflicts_with = "machine_file")]
     pub machine: Option<String>,
+    /// Associate project with an external `.machine.toml` file path (mutually exclusive with `--machine`).
+    #[arg(long = "machine-file", conflicts_with = "machine")]
+    pub machine_file: Option<PathBuf>,
     /// Also sync setup post-processor profiles & rotary chuck defaults when `--machine` is provided.
     #[arg(long)]
     pub sync_setups: bool,
@@ -136,9 +141,12 @@ pub struct ProjectSetPropertiesArgs {
 pub struct ProjectSwapMachineArgs {
     /// Path to `.chip.toml` project file.
     pub project: PathBuf,
-    /// Target CNC machine ID or `.machine.toml` path.
-    #[arg(long)]
-    pub machine: String,
+    /// Target CNC machine preset ID (mutually exclusive with `--machine-file`).
+    #[arg(long, conflicts_with = "machine_file")]
+    pub machine: Option<String>,
+    /// Target external `.machine.toml` file path (mutually exclusive with `--machine`).
+    #[arg(long = "machine-file", conflicts_with = "machine")]
+    pub machine_file: Option<PathBuf>,
     /// Optional user configuration root directory for custom machine lookup.
     #[arg(long)]
     pub config_dir: Option<PathBuf>,
@@ -286,6 +294,8 @@ struct SetupSummaryJson {
     name: String,
     wcs_slot: String,
     post_profile: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    post_profile_file: Option<String>,
     stock_kind: String,
     operation_count: usize,
     fixture_count: usize,
@@ -301,6 +311,8 @@ struct ProjectInfoJson {
     display_units: chip_math::DisplayUnit,
     #[serde(skip_serializing_if = "Option::is_none")]
     machine_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    machine_file: Option<String>,
     effective_machine_id: String,
     workpiece_material_id: String,
     workpiece_material_name: String,
@@ -370,7 +382,9 @@ fn build_project_info(
     let active_mid = proj.effective_machine_id();
     let catalog =
         crate::commands::tools::load_cli_global_tool_catalog(None, Some(active_mid), proj_dir);
-    let active_machine = chip_machines::resolve_machine_definition(active_mid, proj_dir).ok();
+    let active_machine = chip_project::resolve_project_machine_in(proj, proj_dir, None)
+        .ok()
+        .map(|resolved| resolved.machine);
     let drift =
         chip_project::detect_machine_library_drift(proj, &catalog.library, active_machine.as_ref());
     let machine_library_drift = (!drift.is_empty()).then_some(drift);
@@ -379,7 +393,11 @@ fn build_project_info(
         project_name: proj.project_name.clone(),
         display_units: proj.display_units,
         machine_id: proj.machine_id.clone(),
-        effective_machine_id: proj.effective_machine_id().to_string(),
+        machine_file: proj.machine_file.clone(),
+        effective_machine_id: active_machine
+            .as_ref()
+            .map(|m| m.id.clone())
+            .unwrap_or_else(|| proj.effective_machine_id().to_string()),
         workpiece_material_id: mat.id,
         workpiece_material_name: mat.name,
         preset_match_summary: proj.preset_match_summary(),
@@ -440,6 +458,7 @@ fn build_project_info(
                 name: s.name.clone(),
                 wcs_slot: s.wcs_slot.short_code().to_string(),
                 post_profile: s.post_profile.clone(),
+                post_profile_file: s.post_profile_file.clone(),
                 stock_kind: s.stock.kind_label().to_string(),
                 operation_count: s.operations.len(),
                 fixture_count: s.fixtures.len(),
@@ -464,15 +483,49 @@ pub fn run_project_new(args: ProjectNewArgs) -> Result<CliExitCode, Box<dyn std:
             .to_string()
     });
 
-    let machine_def = if let Some(ref m_id) = args.machine {
-        Some(resolve_machine_definition_cli_override_in(
-            m_id,
-            None,
-            args.config_dir.as_deref(),
-        )?)
-    } else {
-        None
-    };
+    let (machine_file_rel, machine_def) =
+        match (args.machine.as_deref(), args.machine_file.as_deref()) {
+            (Some(mid), Some(mfile)) => {
+                return Err(Box::new(
+                    chip_project::ProfileRefError::AmbiguousMachineReference {
+                        preset_id: mid.to_string(),
+                        file_path: mfile.display().to_string(),
+                    },
+                ));
+            }
+            (Some(m_id), None) => {
+                let mref = chip_project::MachineRef::preset_id(m_id)?;
+                let def = chip_machines::resolve_machine_definition_in(
+                    mref.as_str(),
+                    args.config_dir
+                        .as_deref()
+                        .map(|d| d.join("machines"))
+                        .as_deref(),
+                    args.output.parent(),
+                )?;
+                (None, Some(def))
+            }
+            (None, Some(mfile)) => {
+                let _ = chip_project::MachineRef::explicit_file_arg(mfile.to_string_lossy())?;
+                let disk_path = if mfile.is_absolute() {
+                    mfile.to_path_buf()
+                } else {
+                    args.output
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map_or_else(|| mfile.to_path_buf(), |p| p.join(mfile))
+                };
+                let def = chip_machines::MachineDefinition::load_from_path(&disk_path)?;
+                let stored_rel = if mfile.is_absolute() {
+                    portable_model_path(Some(&args.output), &disk_path)
+                } else {
+                    mfile.to_string_lossy().replace('\\', "/")
+                };
+                let _ = chip_project::MachineRef::file(&stored_rel)?;
+                (Some(stored_rel), Some(def))
+            }
+            (None, None) => (None, None),
+        };
 
     let stock = if args.pure_2d {
         match (args.stock_x, args.stock_y) {
@@ -498,6 +551,7 @@ pub fn run_project_new(args: ProjectNewArgs) -> Result<CliExitCode, Box<dyn std:
 
     let mut spec = NewProjectSpec::new(name);
     spec.display_units = units;
+    spec.machine_file = machine_file_rel;
     spec.machine_definition = machine_def.map(Box::new);
     spec.workpiece_material = args.material.as_deref().map(parse_material_selection);
     spec.pure_2d = args.pure_2d;
@@ -608,15 +662,47 @@ pub fn run_project_set_properties(
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let doc = ProjectDocument::load_from_path(&args.project)?;
     let display_units = args.units.as_deref().map(parse_display_unit).transpose()?;
-    let resolved_machine = if let Some(ref m_id) = args.machine {
-        Some(resolve_machine_definition_cli_override_in(
-            m_id,
-            None,
-            args.config_dir.as_deref(),
-        )?)
-    } else {
-        None
-    };
+    let (resolved_machine, resolved_machine_file) =
+        match (args.machine.as_deref(), args.machine_file.as_deref()) {
+            (Some(mid), Some(mfile)) => {
+                return Err(Box::new(
+                    chip_project::ProfileRefError::AmbiguousMachineReference {
+                        preset_id: mid.to_string(),
+                        file_path: mfile.display().to_string(),
+                    },
+                ));
+            }
+            (Some(m_id), None) => {
+                let mref = chip_project::MachineRef::preset_id(m_id)?;
+                let user_machines = args.config_dir.as_deref().map(|d| d.join("machines"));
+                let def = chip_machines::resolve_machine_definition_in(
+                    mref.as_str(),
+                    user_machines.as_deref(),
+                    args.project.parent(),
+                )?;
+                (Some(def), None)
+            }
+            (None, Some(mfile)) => {
+                let _ = chip_project::MachineRef::explicit_file_arg(mfile.to_string_lossy())?;
+                let disk_path = if mfile.is_absolute() {
+                    mfile.to_path_buf()
+                } else {
+                    args.project
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map_or_else(|| mfile.to_path_buf(), |p| p.join(mfile))
+                };
+                let def = chip_machines::MachineDefinition::load_from_path(&disk_path)?;
+                let stored_rel = if mfile.is_absolute() {
+                    portable_model_path(Some(&args.project), &disk_path)
+                } else {
+                    mfile.to_string_lossy().replace('\\', "/")
+                };
+                let _ = chip_project::MachineRef::file(&stored_rel)?;
+                (Some(def), Some(stored_rel))
+            }
+            (None, None) => (None, None),
+        };
     let workpiece_material = args.material.as_deref().map(parse_material_selection);
 
     let project_dir = args.project.parent();
@@ -669,7 +755,11 @@ pub fn run_project_set_properties(
             (0, Vec::new(), Vec::new())
         }
     } else {
-        let machine_id = resolved_machine.as_ref().map(|m| m.id.clone());
+        let machine_id = if resolved_machine_file.is_some() {
+            None
+        } else {
+            resolved_machine.as_ref().map(|m| m.id.clone())
+        };
         let machine_definition = resolved_machine.map(Box::new);
         match session.execute_with_context(
             ProjectCommand::UpdateProjectProperties {
@@ -677,6 +767,7 @@ pub fn run_project_set_properties(
                 display_units,
                 workpiece_material,
                 machine_id,
+                machine_file: resolved_machine_file,
                 machine_definition,
                 sync_setups: args.sync_setups,
                 apply_matching_presets: args.apply_presets,
@@ -737,11 +828,49 @@ pub fn run_project_swap_machine(
     args: ProjectSwapMachineArgs,
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let doc = ProjectDocument::load_from_path(&args.project)?;
-    let target_machine = resolve_machine_definition_cli_override_in(
-        &args.machine,
-        None,
-        args.config_dir.as_deref(),
-    )?;
+    let (target_machine, target_machine_file) =
+        match (args.machine.as_deref(), args.machine_file.as_deref()) {
+            (Some(mid), Some(mfile)) => {
+                return Err(Box::new(
+                    chip_project::ProfileRefError::AmbiguousMachineReference {
+                        preset_id: mid.to_string(),
+                        file_path: mfile.display().to_string(),
+                    },
+                ));
+            }
+            (Some(m_id), None) => {
+                let mref = chip_project::MachineRef::preset_id(m_id)?;
+                let user_machines = args.config_dir.as_deref().map(|d| d.join("machines"));
+                let def = chip_machines::resolve_machine_definition_in(
+                    mref.as_str(),
+                    user_machines.as_deref(),
+                    args.project.parent(),
+                )?;
+                (def, None)
+            }
+            (None, Some(mfile)) => {
+                let _ = chip_project::MachineRef::explicit_file_arg(mfile.to_string_lossy())?;
+                let disk_path = if mfile.is_absolute() {
+                    mfile.to_path_buf()
+                } else {
+                    args.project
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map_or_else(|| mfile.to_path_buf(), |p| p.join(mfile))
+                };
+                let def = chip_machines::MachineDefinition::load_from_path(&disk_path)?;
+                let stored_rel = if mfile.is_absolute() {
+                    portable_model_path(Some(&args.project), &disk_path)
+                } else {
+                    mfile.to_string_lossy().replace('\\', "/")
+                };
+                let _ = chip_project::MachineRef::file(&stored_rel)?;
+                (def, Some(stored_rel))
+            }
+            (None, None) => {
+                return Err("either --machine <ID> or --machine-file <PATH> is required".into());
+            }
+        };
     let plan = doc.plan_machine_tool_swap(&target_machine);
 
     let entries_json: Vec<SwapEntryJson> = plan
@@ -801,11 +930,16 @@ pub fn run_project_swap_machine(
             qctx = qctx.with_project_dir(dir);
         }
 
-        let target_machine_id = target_machine.id.clone();
+        let target_machine_id = if target_machine_file.is_some() {
+            String::new()
+        } else {
+            target_machine.id.clone()
+        };
         let mut session = ProjectSession::new(doc);
         let (s, inv_setups, inv_ops) = match session.execute_with_context(
             ProjectCommand::SwapProjectMachine {
                 target_machine_id,
+                target_machine_file,
                 target_machine_definition: Some(Box::new(target_machine)),
                 sync_setups: !args.no_sync_setups,
                 choices,

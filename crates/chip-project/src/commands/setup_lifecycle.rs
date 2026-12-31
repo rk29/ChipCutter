@@ -23,6 +23,7 @@ pub(crate) fn handle_add_setup(
     work_offset: Option<WorkOffsetSlot>,
     explicit_id: Option<String>,
     post_profile: Option<String>,
+    post_profile_file: Option<String>,
 ) -> Result<CommandOutcome, CommandError> {
     let custom_name = validate_optional_name(name, "setup")?;
     let custom_id = validate_optional_id(explicit_id, "setup")?;
@@ -34,7 +35,23 @@ pub(crate) fn handle_add_setup(
             id: id.clone(),
         });
     }
-    let custom_post = validate_optional_name(post_profile, "post profile")?;
+    let custom_post_ref = match (post_profile, post_profile_file) {
+        (Some(id), Some(file)) => {
+            return Err(CommandError::ProfileRef(
+                chip_tools::ProfileRefError::AmbiguousPostReference {
+                    context: "AddSetup".to_string(),
+                    preset_id: id,
+                    file_path: file,
+                },
+            ));
+        }
+        (Some(id), None) => {
+            let trimmed = validate_trimmed_name(&id, "post profile")?;
+            Some(chip_tools::PostProfileRef::preset_id(&trimmed)?)
+        }
+        (None, Some(file)) => Some(chip_tools::PostProfileRef::file(&file)?),
+        (None, None) => None,
+    };
 
     history.record_before_edit("Add Setup", None, doc);
     let (setup_idx, _) = add_setup_in_project(doc);
@@ -47,8 +64,8 @@ pub(crate) fn handle_add_setup(
     if let Some(slot) = work_offset {
         doc.setups[setup_idx].wcs_slot = slot;
     }
-    if let Some(post) = custom_post {
-        doc.setups[setup_idx].post_profile = post;
+    if let Some(post_ref) = custom_post_ref {
+        doc.setups[setup_idx].set_post_profile_ref(post_ref)?;
     }
     let s = &doc.setups[setup_idx];
     Ok(CommandOutcome::SetupAdded {

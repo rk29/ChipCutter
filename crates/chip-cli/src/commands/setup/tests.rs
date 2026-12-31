@@ -745,6 +745,7 @@ fn setup_rename_duplicate_wcs_and_remove_carryover_unit() {
         id: None,
         wcs_slot: None,
         post: None,
+        post_file: None,
         output: None,
         json: true,
     })
@@ -807,6 +808,7 @@ fn setup_config_validation_carryover_cycles_and_post_clean_preservation() {
         id: Some("setup_custom".to_string()),
         wcs_slot: Some("g56".to_string()),
         post: Some("  linuxcnc  ".to_string()),
+        post_file: None,
         output: None,
         json: true,
     })
@@ -830,6 +832,7 @@ fn setup_config_validation_carryover_cycles_and_post_clean_preservation() {
             id,
             wcs_slot: None,
             post,
+            post_file: None,
             output: None,
             json: false,
         });
@@ -1033,7 +1036,8 @@ fn setup_config_validation_carryover_cycles_and_post_clean_preservation() {
     let bad_post = run_setup_set_post(SetupSetPostArgs {
         project: proj_path.clone(),
         setup: Some("setup_1".to_string()),
-        post: "   ".to_string(),
+        post: Some("   ".to_string()),
+        post_file: None,
         output: None,
         json: false,
     });
@@ -1043,7 +1047,8 @@ fn setup_config_validation_carryover_cycles_and_post_clean_preservation() {
     let post_ok = run_setup_set_post(SetupSetPostArgs {
         project: proj_path.clone(),
         setup: Some("setup_1".to_string()),
-        post: "  haas_ngc  ".to_string(),
+        post: Some("  haas_ngc  ".to_string()),
+        post_file: None,
         output: None,
         json: true,
     })

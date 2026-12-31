@@ -1846,6 +1846,7 @@ impl PaneBehavior<'_> {
                         let _ = tab.execute_command(ProjectCommand::SetSetupPostProfile {
                             setup_idx,
                             post_profile: profile_id,
+                            post_profile_file: None,
                         });
                         tab.gcode_panel.invalidate_preview();
                     }

@@ -191,31 +191,55 @@ pub fn run_setup_set_post(
 ) -> Result<CliExitCode, Box<dyn std::error::Error>> {
     let proj = ProjectDocument::load_from_path(&args.project)?;
     let idx = find_setup_index(&proj, args.setup.as_deref())?;
+    let (post_profile, post_profile_file) = match (args.post, args.post_file) {
+        (Some(id), Some(file)) => {
+            return Err(Box::new(
+                chip_project::ProfileRefError::AmbiguousPostReference {
+                    context: "setup set-post".to_string(),
+                    preset_id: id,
+                    file_path: file,
+                },
+            ));
+        }
+        (Some(id), None) => (id, None),
+        (None, Some(file)) => (String::new(), Some(file)),
+        (None, None) => {
+            return Err("either --post <ID> or --post-file <PATH> is required".into());
+        }
+    };
     let mut session = ProjectSession::new(proj);
     session.execute(ProjectCommand::SetSetupPostProfile {
         setup_idx: idx,
-        post_profile: args.post,
+        post_profile,
+        post_profile_file,
     })?;
     let proj = session.into_document();
     let dest = save_project_to_dest(&proj, &args.project, args.output)?;
+    let effective_label = proj.setups[idx]
+        .post_profile_file
+        .clone()
+        .unwrap_or_else(|| proj.setups[idx].post_profile.clone());
 
     if args.json {
         #[derive(Serialize)]
         struct Resp {
             setup_id: String,
             post_profile: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            post_profile_file: Option<String>,
             output_path: String,
         }
         print_json(&Resp {
             setup_id: proj.setups[idx].id.clone(),
             post_profile: proj.setups[idx].post_profile.clone(),
+            post_profile_file: proj.setups[idx].post_profile_file.clone(),
             output_path: dest.display().to_string(),
         })?;
     } else {
         crate::cli_println!(
             "Set post profile for setup '{}' to '{}' -> {}",
             proj.setups[idx].id,
-            proj.setups[idx].post_profile,
+            effective_label,
             dest.display()
         );
     }

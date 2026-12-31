@@ -109,6 +109,7 @@ macro_rules! delegate_bdd_driver_core {
             fn query_tool_profile => query_tool_profile_impl(env: &crate::driver::measurement_queries_types::DriverQueryEnv<'_>, tool_id: &str, probe_dz_mm: &[f64]) -> Result< Result< crate::driver::measurement_queries_types::ToolProfileReport, crate::driver::measurement_queries_types::QueryError, >, crate::registry::StepError, >;
             fn apply_measured_operation_bottom_height => apply_measured_operation_bottom_height_impl(project: &mut chip_project::ProjectDocument, cad_doc: Option<&chip_cad::CadDocument>, cad_revision: u64, cache: &chip_project::ToolpathCache, req: crate::driver::measurement_queries_types::SetOperationBottomHeightRequest) -> Result< Result< crate::driver::measurement_queries_types::CommandOutcome, crate::driver::measurement_queries_types::CommandError, >, crate::registry::StepError, >;
             fn undo_measured_operation_bottom_height => undo_measured_operation_bottom_height_impl(project: &mut chip_project::ProjectDocument) -> Result<Option<String>, crate::registry::StepError>;
+            fn portable_profiles_execute => portable_profiles_execute_impl(req: crate::driver::portable_profiles_types::PortableProfilesRequest) -> Result<crate::driver::portable_profiles_types::PortableProfilesOutcome, crate::registry::StepError>;
         }
     };
 }

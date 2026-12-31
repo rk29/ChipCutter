@@ -53,6 +53,7 @@ pub(crate) struct UpdateProjectPropertiesArgs {
     pub display_units: Option<DisplayUnit>,
     pub workpiece_material: Option<ProjectMaterialSelection>,
     pub machine_id: Option<String>,
+    pub machine_file: Option<String>,
     pub machine_definition: Option<Box<MachineDefinition>>,
     pub sync_setups: bool,
     pub apply_matching_presets: bool,
@@ -62,6 +63,7 @@ pub(crate) struct UpdateProjectPropertiesArgs {
 
 pub(crate) struct SwapProjectMachineArgs {
     pub target_machine_id: String,
+    pub target_machine_file: Option<String>,
     pub target_machine_definition: Option<Box<MachineDefinition>>,
     pub sync_setups: bool,
     pub choices: BTreeMap<ToolId, SwapToolChoice>,
@@ -401,6 +403,7 @@ pub(crate) fn handle_update_project_properties(
         && args.display_units.is_none()
         && args.workpiece_material.is_none()
         && args.machine_id.is_none()
+        && args.machine_file.is_none()
         && args.machine_definition.is_none()
         && !args.sync_setups
         && !args.apply_matching_presets
@@ -409,6 +412,23 @@ pub(crate) fn handle_update_project_properties(
             command: "UpdateProjectProperties",
         });
     }
+
+    let explicit_machine_ref = match (args.machine_id.as_deref(), args.machine_file.as_deref()) {
+        (Some(id), Some(file)) => {
+            return Err(CommandError::ProfileRef(
+                chip_tools::ProfileRefError::AmbiguousMachineReference {
+                    preset_id: id.to_string(),
+                    file_path: file.to_string(),
+                },
+            ));
+        }
+        (Some(id), None) => {
+            let trimmed = validate_trimmed_id(id, "machine")?;
+            Some(chip_tools::MachineRef::preset_id(&trimmed)?)
+        }
+        (None, Some(file)) => Some(chip_tools::MachineRef::file(file)?),
+        (None, None) => None,
+    };
 
     let validated_name = args
         .name
@@ -420,17 +440,75 @@ pub(crate) fn handle_update_project_properties(
         .map(validate_material_selection)
         .transpose()?;
 
-    let resolved_machine =
-        if args.machine_definition.is_some() || args.machine_id.is_some() || args.sync_setups {
-            Some(resolve_target_machine(
-                args.machine_id.as_deref(),
-                args.machine_definition.as_deref(),
-                doc.effective_machine_id(),
-                ctx,
-            )?)
-        } else {
-            None
-        };
+    let resolved_machine: Option<(MachineDefinition, chip_tools::MachineRef)> = if let Some(mref) =
+        explicit_machine_ref
+    {
+        let def = match (&mref, args.machine_definition.as_deref()) {
+                (_, Some(explicit_def)) => {
+                    explicit_def
+                        .validate()
+                        .map_err(|e| CommandError::InvalidProperty {
+                            field: "machine_definition",
+                            reason: e.to_string(),
+                        })?;
+                    if let chip_tools::MachineRef::PresetId(ref id) = mref
+                        && !explicit_def.id.eq_ignore_ascii_case(id)
+                    {
+                        return Err(CommandError::InvalidProperty {
+                            field: "machine_id",
+                            reason: format!(
+                                "requested machine_id '{id}' does not match provided machine_definition '{}'",
+                                explicit_def.id
+                            ),
+                        });
+                    }
+                    explicit_def.clone()
+                }
+                (chip_tools::MachineRef::PresetId(id), None) => resolve_target_machine(
+                    Some(id),
+                    None,
+                    doc.effective_machine_id(),
+                    ctx,
+                )?,
+                (chip_tools::MachineRef::File(_), None) => {
+                    crate::profile_resolution::resolve_machine_ref_in(
+                        &mref,
+                        ctx.project_dir,
+                        None,
+                        false,
+                    )
+                    .map_err(|e| match e {
+                        crate::profile_resolution::ProfileResolutionError::ProfileRef(pr) => {
+                            CommandError::ProfileRef(pr)
+                        }
+                        crate::profile_resolution::ProfileResolutionError::MissingExternalProfileFile {
+                            kind,
+                            path,
+                            ..
+                        } => CommandError::MissingExternalProfileFile { kind, path },
+                        other => CommandError::InvalidProperty {
+                            field: "machine_file",
+                            reason: other.to_string(),
+                        },
+                    })?
+                    .machine
+                }
+            };
+        Some((def, mref))
+    } else if args.machine_definition.is_some() || args.sync_setups {
+        let def = resolve_target_machine(
+            None,
+            args.machine_definition.as_deref(),
+            doc.effective_machine_id(),
+            ctx,
+        )?;
+        let mref = doc
+            .machine_ref()?
+            .unwrap_or_else(|| chip_tools::MachineRef::PresetId(def.id.clone()));
+        Some((def, mref))
+    } else {
+        None
+    };
 
     let mut candidate = doc.clone();
     let mut inv_setups = Vec::new();
@@ -452,19 +530,19 @@ pub(crate) fn handle_update_project_properties(
     }
 
     let mut setups_synced = false;
-    if let Some(machine) = resolved_machine {
+    if let Some((machine, machine_ref)) = resolved_machine {
         let before_dims = snapshot_rotary_chuck_dims(&candidate);
-        let before_posts: Vec<String> = candidate
+        let before_posts: Vec<(String, Option<String>)> = candidate
             .setups
             .iter()
-            .map(|s| s.post_profile.clone())
+            .map(|s| (s.post_profile.clone(), s.post_profile_file.clone()))
             .collect();
-        candidate.apply_machine_defaults(&machine, args.sync_setups);
+        candidate.apply_machine_defaults_with_ref(&machine, machine_ref, args.sync_setups);
         if args.sync_setups {
-            let after_posts: Vec<String> = candidate
+            let after_posts: Vec<(String, Option<String>)> = candidate
                 .setups
                 .iter()
-                .map(|s| s.post_profile.clone())
+                .map(|s| (s.post_profile.clone(), s.post_profile_file.clone()))
                 .collect();
             let after_dims = snapshot_rotary_chuck_dims(&candidate);
             setups_synced = before_posts != after_posts || before_dims != after_dims;
@@ -576,12 +654,63 @@ pub(crate) fn handle_swap_project_machine(
     args: SwapProjectMachineArgs,
     ctx: &QueryContext<'_>,
 ) -> Result<CommandOutcome, CommandError> {
-    let target_machine = resolve_target_machine(
-        Some(&args.target_machine_id),
-        args.target_machine_definition.as_deref(),
-        doc.effective_machine_id(),
-        ctx,
-    )?;
+    let (target_machine, target_ref) = match args.target_machine_file {
+        Some(file_path) => {
+            if !args.target_machine_id.trim().is_empty() {
+                return Err(CommandError::ProfileRef(
+                    chip_tools::ProfileRefError::AmbiguousMachineReference {
+                        preset_id: args.target_machine_id,
+                        file_path,
+                    },
+                ));
+            }
+            let mref = chip_tools::MachineRef::file(&file_path)?;
+            let def = if let Some(explicit_def) = args.target_machine_definition.as_deref() {
+                explicit_def
+                    .validate()
+                    .map_err(|e| CommandError::InvalidProperty {
+                        field: "target_machine_definition",
+                        reason: e.to_string(),
+                    })?;
+                explicit_def.clone()
+            } else {
+                crate::profile_resolution::resolve_machine_ref_in(
+                    &mref,
+                    ctx.project_dir,
+                    None,
+                    false,
+                )
+                .map_err(|e| {
+                    match e {
+                    crate::profile_resolution::ProfileResolutionError::ProfileRef(pr) => {
+                        CommandError::ProfileRef(pr)
+                    }
+                    crate::profile_resolution::ProfileResolutionError::MissingExternalProfileFile {
+                        kind,
+                        path,
+                        ..
+                    } => CommandError::MissingExternalProfileFile { kind, path },
+                    other => CommandError::InvalidProperty {
+                        field: "target_machine_file",
+                        reason: other.to_string(),
+                    },
+                }
+                })?
+                .machine
+            };
+            (def, mref)
+        }
+        None => {
+            let def = resolve_target_machine(
+                Some(&args.target_machine_id),
+                args.target_machine_definition.as_deref(),
+                doc.effective_machine_id(),
+                ctx,
+            )?;
+            let mref = chip_tools::MachineRef::PresetId(def.id.clone());
+            (def, mref)
+        }
+    };
 
     // Pre-validate every swap choice & replacement tool before mutating or recording Undo.
     let mut resolved_replacements: BTreeMap<ToolId, Tool> = BTreeMap::new();
@@ -634,7 +763,7 @@ pub(crate) fn handle_swap_project_machine(
 
     let mut candidate = doc.clone();
     let before_dims = snapshot_rotary_chuck_dims(&candidate);
-    candidate.apply_machine_defaults(&target_machine, args.sync_setups);
+    candidate.apply_machine_defaults_with_ref(&target_machine, target_ref, args.sync_setups);
 
     for new_tool in resolved_replacements.values() {
         if let Some(existing) = candidate.tool_mut(&new_tool.id) {

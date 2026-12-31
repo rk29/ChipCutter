@@ -135,6 +135,7 @@ fn clone_setup_draft_without_ops(setup: &Setup) -> Setup {
         sheet_nest: setup.sheet_nest.clone(),
         wcs_slot: setup.wcs_slot,
         post_profile: setup.post_profile.clone(),
+        post_profile_file: setup.post_profile_file.clone(),
         wcs: setup.wcs.clone(),
         stock: setup.stock.clone(),
         stock_transform: setup.stock_transform,
@@ -925,6 +926,7 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
             pending_cmds.push(ProjectCommand::SetSetupPostProfile {
                 setup_idx,
                 post_profile: draft_setup.post_profile.clone(),
+                post_profile_file: draft_setup.post_profile_file.clone(),
             });
         }
         if target_bodies_changed {

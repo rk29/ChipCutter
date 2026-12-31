@@ -7,13 +7,14 @@
 
 use std::path::{Path, PathBuf};
 
-use chip_tools::Tool;
+use chip_tools::{MACHINE_FILE_SUFFIX, PostProfileRef, Tool, validate_explicit_profile_file_arg};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::builtin_machines::CARVERA_Z1_MACHINE_ID;
 use crate::machine::{
-    MachineDefinition, MachineStorageError, allocate_unique_custom_machine_id,
+    MachineDefinition, MachineStorageError, PostSwitchGCodeDivergence, PostSwitchGCodePolicy,
+    allocate_unique_custom_machine_id, check_post_switch_gcode_divergence,
     clone_machine_definition, delete_user_machine_in, import_machine_from_path_in,
     is_builtin_machine_id, load_available_machines_in, save_user_machine_in, validate_machine_id,
 };
@@ -33,6 +34,10 @@ pub enum MachineLibraryError {
     MachineNotFound { id: String },
     #[error("custom machine '{id}' already exists")]
     MachineAlreadyExists { id: String },
+    #[error(
+        "switching default post-processor requires confirmation because custom machine preamble/postamble diverges from the previous post-processor defaults"
+    )]
+    PostSwitchGCodeDivergence(Box<PostSwitchGCodeDivergence>),
     #[error(transparent)]
     Storage(#[from] MachineStorageError),
 }
@@ -74,6 +79,28 @@ pub enum MachineLibraryCommand {
         machine_id: String,
         tools: Vec<Tool>,
     },
+    /// Validates and saves a machine definition directly to an explicit `.machine.toml` path.
+    SaveMachineToFile {
+        machine: Box<MachineDefinition>,
+        target_path: PathBuf,
+    },
+    /// Updates or resets (`None`) custom preamble/postamble G-code override lines on a custom machine.
+    UpdateProgramGCode {
+        machine_id: String,
+        program_header_override: Option<Vec<String>>,
+        program_footer_override: Option<Vec<String>>,
+    },
+    /// Switches the default post-processor reference on a custom machine with explicit divergence
+    /// checking against the previous post-processor's header/footer lines.
+    SwitchDefaultPostProfile {
+        machine_id: String,
+        new_post: PostProfileRef,
+        current_post_header: Vec<String>,
+        current_post_footer: Vec<String>,
+        new_post_header: Vec<String>,
+        new_post_footer: Vec<String>,
+        policy: Option<PostSwitchGCodePolicy>,
+    },
 }
 
 /// Structured result produced by [`MachineLibrarySession::execute`].
@@ -100,6 +127,19 @@ pub enum MachineLibraryOutcome {
     PreferredToolsUpdated {
         machine_id: String,
         tool_count: usize,
+        persisted_path: Option<PathBuf>,
+    },
+    MachineSavedToFile {
+        machine: Box<MachineDefinition>,
+        target_path: PathBuf,
+    },
+    ProgramGCodeUpdated {
+        machine: Box<MachineDefinition>,
+        persisted_path: Option<PathBuf>,
+    },
+    DefaultPostProfileSwitched {
+        machine: Box<MachineDefinition>,
+        policy_applied: Option<PostSwitchGCodePolicy>,
         persisted_path: Option<PathBuf>,
     },
 }
@@ -368,6 +408,140 @@ impl MachineLibrarySession {
                     persisted_path,
                 })
             }
+            MachineLibraryCommand::SaveMachineToFile {
+                machine,
+                target_path,
+            } => {
+                let mut candidate = *machine;
+                candidate.is_builtin = false;
+                candidate.sort_tools_deterministically();
+                let path_str = target_path.to_string_lossy();
+                let _ =
+                    validate_explicit_profile_file_arg(&path_str, MACHINE_FILE_SUFFIX, "machine")
+                        .map_err(|e| MachineLibraryError::Storage(e.into()))?;
+                candidate
+                    .validate()
+                    .map_err(MachineLibraryError::from_storage)?;
+                candidate
+                    .save_to_path(&target_path)
+                    .map_err(MachineLibraryError::from_storage)?;
+                Ok(MachineLibraryOutcome::MachineSavedToFile {
+                    machine: Box::new(candidate),
+                    target_path,
+                })
+            }
+            MachineLibraryCommand::UpdateProgramGCode {
+                machine_id,
+                program_header_override,
+                program_footer_override,
+            } => {
+                validate_machine_id(&machine_id).map_err(MachineLibraryError::from_storage)?;
+                if is_builtin_machine_id(&machine_id) {
+                    return Err(MachineLibraryError::BuiltInReadOnly { id: machine_id });
+                }
+                let Some(existing) = self
+                    .machines
+                    .iter()
+                    .find(|m| m.id.eq_ignore_ascii_case(&machine_id))
+                    .cloned()
+                else {
+                    return Err(MachineLibraryError::MachineNotFound { id: machine_id });
+                };
+                if existing.is_builtin {
+                    return Err(MachineLibraryError::BuiltInReadOnly { id: existing.id });
+                }
+                let mut candidate = existing;
+                candidate.program_header_override = program_header_override;
+                candidate.program_footer_override = program_footer_override;
+                candidate
+                    .validate()
+                    .map_err(MachineLibraryError::from_storage)?;
+                let persisted_path = if let Some(dir) = &self.user_dir {
+                    Some(
+                        save_user_machine_in(&candidate, dir)
+                            .map_err(MachineLibraryError::from_storage)?,
+                    )
+                } else {
+                    None
+                };
+                let _ = self.upsert_in_memory(candidate.clone());
+                Ok(MachineLibraryOutcome::ProgramGCodeUpdated {
+                    machine: Box::new(candidate),
+                    persisted_path,
+                })
+            }
+            MachineLibraryCommand::SwitchDefaultPostProfile {
+                machine_id,
+                new_post,
+                current_post_header,
+                current_post_footer,
+                new_post_header,
+                new_post_footer,
+                policy,
+            } => {
+                validate_machine_id(&machine_id).map_err(MachineLibraryError::from_storage)?;
+                if is_builtin_machine_id(&machine_id) {
+                    return Err(MachineLibraryError::BuiltInReadOnly { id: machine_id });
+                }
+                let Some(existing) = self
+                    .machines
+                    .iter()
+                    .find(|m| m.id.eq_ignore_ascii_case(&machine_id))
+                    .cloned()
+                else {
+                    return Err(MachineLibraryError::MachineNotFound { id: machine_id });
+                };
+                if existing.is_builtin {
+                    return Err(MachineLibraryError::BuiltInReadOnly { id: existing.id });
+                }
+                new_post
+                    .validate_for_machine()
+                    .map_err(|e| MachineLibraryError::Storage(e.into()))?;
+
+                let divergence = check_post_switch_gcode_divergence(
+                    &existing,
+                    &current_post_header,
+                    &current_post_footer,
+                    &new_post_header,
+                    &new_post_footer,
+                );
+                if let Some(div) = divergence
+                    && policy.is_none()
+                {
+                    return Err(MachineLibraryError::PostSwitchGCodeDivergence(Box::new(
+                        div,
+                    )));
+                }
+
+                let mut candidate = existing;
+                candidate
+                    .set_default_post_profile_ref(new_post)
+                    .map_err(|e| MachineLibraryError::Storage(e.into()))?;
+                match policy {
+                    Some(PostSwitchGCodePolicy::Keep) => {}
+                    Some(PostSwitchGCodePolicy::Overwrite) | None => {
+                        candidate.program_header_override = None;
+                        candidate.program_footer_override = None;
+                    }
+                }
+                candidate
+                    .validate()
+                    .map_err(MachineLibraryError::from_storage)?;
+                let persisted_path = if let Some(dir) = &self.user_dir {
+                    Some(
+                        save_user_machine_in(&candidate, dir)
+                            .map_err(MachineLibraryError::from_storage)?,
+                    )
+                } else {
+                    None
+                };
+                let _ = self.upsert_in_memory(candidate.clone());
+                Ok(MachineLibraryOutcome::DefaultPostProfileSwitched {
+                    machine: Box::new(candidate),
+                    policy_applied: policy,
+                    persisted_path,
+                })
+            }
         }
     }
 }
@@ -502,6 +676,138 @@ mod tests {
             })
             .unwrap();
         assert!(session.find("generic-custom").is_none());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn machine_preamble_override_post_switch_divergence_and_save_to_file() {
+        let tmp = std::env::temp_dir().join(format!(
+            "chip_machines_preamble_div_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let user_dir = tmp.join("machines");
+
+        let mut session = MachineLibrarySession::load(Some(user_dir.clone()), None);
+        session
+            .execute(MachineLibraryCommand::CloneMachine {
+                source_id: "generic".to_string(),
+                new_id: Some("shop-preamble".to_string()),
+                new_name: Some("Shop Preamble Mill".to_string()),
+            })
+            .unwrap();
+
+        // Built-in machine rejects preamble edits
+        let err = session
+            .execute(MachineLibraryCommand::UpdateProgramGCode {
+                machine_id: "generic".to_string(),
+                program_header_override: Some(vec!["G90 G17".to_string()]),
+                program_footer_override: None,
+            })
+            .unwrap_err();
+        assert!(matches!(err, MachineLibraryError::BuiltInReadOnly { .. }));
+
+        // Control chars in preamble override rejected
+        let ctrl_err = session
+            .execute(MachineLibraryCommand::UpdateProgramGCode {
+                machine_id: "shop-preamble".to_string(),
+                program_header_override: Some(vec!["G90\nM30".to_string()]),
+                program_footer_override: None,
+            })
+            .unwrap_err();
+        assert!(matches!(ctrl_err, MachineLibraryError::Storage(_)));
+
+        // Custom preamble/postamble update persists
+        session
+            .execute(MachineLibraryCommand::UpdateProgramGCode {
+                machine_id: "shop-preamble".to_string(),
+                program_header_override: Some(vec!["G90 G17 G40".to_string(), "M7".to_string()]),
+                program_footer_override: Some(vec!["M9".to_string(), "M30".to_string()]),
+            })
+            .unwrap();
+
+        let grbl_hdr = vec!["G90 G94 G17".to_string()];
+        let grbl_ftr = vec!["M5".to_string(), "M30".to_string()];
+        let lcnc_hdr = vec!["G90 G94 G17 G40 G49 G80".to_string()];
+        let lcnc_ftr = vec!["M5".to_string(), "M2".to_string()];
+
+        // Switch without policy -> PostSwitchGCodeDivergence, machine unchanged
+        let div_err = session
+            .execute(MachineLibraryCommand::SwitchDefaultPostProfile {
+                machine_id: "shop-preamble".to_string(),
+                new_post: chip_tools::PostProfileRef::PresetId("linuxcnc".to_string()),
+                current_post_header: grbl_hdr.clone(),
+                current_post_footer: grbl_ftr.clone(),
+                new_post_header: lcnc_hdr.clone(),
+                new_post_footer: lcnc_ftr.clone(),
+                policy: None,
+            })
+            .unwrap_err();
+        assert!(matches!(
+            div_err,
+            MachineLibraryError::PostSwitchGCodeDivergence(_)
+        ));
+        assert_eq!(
+            session.find("shop-preamble").unwrap().default_post_profile,
+            "grbl"
+        );
+
+        // Switch with Keep -> updates default post and preserves overrides
+        session
+            .execute(MachineLibraryCommand::SwitchDefaultPostProfile {
+                machine_id: "shop-preamble".to_string(),
+                new_post: chip_tools::PostProfileRef::PresetId("linuxcnc".to_string()),
+                current_post_header: grbl_hdr.clone(),
+                current_post_footer: grbl_ftr.clone(),
+                new_post_header: lcnc_hdr.clone(),
+                new_post_footer: lcnc_ftr.clone(),
+                policy: Some(crate::PostSwitchGCodePolicy::Keep),
+            })
+            .unwrap();
+        let after_keep = session.find("shop-preamble").unwrap();
+        assert_eq!(after_keep.default_post_profile, "linuxcnc");
+        assert!(after_keep.program_header_override.is_some());
+
+        // Switch with OverwriteWithNewPost -> clears overrides
+        session
+            .execute(MachineLibraryCommand::SwitchDefaultPostProfile {
+                machine_id: "shop-preamble".to_string(),
+                new_post: chip_tools::PostProfileRef::PresetId("grbl".to_string()),
+                current_post_header: lcnc_hdr,
+                current_post_footer: lcnc_ftr,
+                new_post_header: grbl_hdr,
+                new_post_footer: grbl_ftr,
+                policy: Some(crate::PostSwitchGCodePolicy::Overwrite),
+            })
+            .unwrap();
+        let after_overwrite = session.find("shop-preamble").unwrap().clone();
+        assert_eq!(after_overwrite.default_post_profile, "grbl");
+        assert!(after_overwrite.program_header_override.is_none());
+        assert!(after_overwrite.program_footer_override.is_none());
+
+        // SaveMachineToFile validates suffix and writes portable TOML
+        let ext_path = tmp.join("portable.machine.toml");
+        session
+            .execute(MachineLibraryCommand::SaveMachineToFile {
+                machine: Box::new(after_overwrite.clone()),
+                target_path: ext_path.clone(),
+            })
+            .unwrap();
+        assert!(ext_path.exists());
+        let bad_ext = session.execute(MachineLibraryCommand::SaveMachineToFile {
+            machine: Box::new(after_overwrite.clone()),
+            target_path: tmp.join("bad.toml"),
+        });
+        assert!(bad_ext.is_err());
+
+        // Raw TOML dual default_post_profile + default_post_profile_file at root table rejected
+        let dual_toml = format!(
+            "default_post_profile_file = \"posts/custom.post.toml\"\n{}",
+            after_overwrite.to_toml_string().unwrap()
+        );
+        let dual_err = MachineDefinition::from_toml_str(&dual_toml).unwrap_err();
+        assert!(dual_err.to_string().contains("ambiguous post-processor"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

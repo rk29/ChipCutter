@@ -1222,6 +1222,7 @@ fn run_project_command_case(
             let _ = sess
                 .execute(ProjectCommand::SwapProjectMachine {
                     target_machine_id: target_m.id.clone(),
+                    target_machine_file: None,
                     target_machine_definition: Some(Box::new(target_m)),
                     sync_setups: true,
                     choices,

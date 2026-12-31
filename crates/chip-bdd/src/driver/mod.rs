@@ -31,6 +31,7 @@ pub mod mesh_features_vcarve_types;
 pub mod models_persistence_commands_types;
 pub mod nesting_patterns_types;
 pub mod part_placement_types;
+pub mod portable_profiles_types;
 pub mod project_tools_sketch_commands_types;
 pub mod sim_playback_types;
 pub mod surface_command_parity_types;
@@ -904,6 +905,7 @@ pub trait BddDriver {
         fn gui_desktop_safety_drift_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _cad_doc: Option<&CadDocument>, _cad_revision: u64, _cache: &mut ToolpathCache, _req: surface_command_parity_types::DesktopSafetyDriftRequest) -> Result<surface_command_parity_types::SurfaceCommandParityOutcome, StepError> = not_applicable("desktop_gui_only");
         #[allow(clippy::too_many_arguments)]
         fn surface_command_parity_execute(&mut self, _project: &mut ProjectDocument, _model_files: &BTreeMap<String, Vec<u8>>, _cad_doc: Option<&CadDocument>, _cad_revision: u64, _cache: &mut ToolpathCache, _req: surface_command_parity_types::SurfaceCommandParityRequest) -> Result<surface_command_parity_types::SurfaceCommandParityOutcome, StepError> = unsupported("surface_command_parity_execute");
+        fn portable_profiles_execute(&mut self, _req: portable_profiles_types::PortableProfilesRequest) -> Result<portable_profiles_types::PortableProfilesOutcome, StepError> = unsupported("portable_profiles_execute");
         fn apply_invalid_sim_config(&mut self, _project: &ProjectDocument, _setup_idx: usize, _model_bytes: Option<(&str, &[u8])>, _extra_model_files: Option<&BTreeMap<String, Vec<u8>>>, _fault: crate::steps::params::InvalidSimConfigFault) -> Result<Result<(), (String, String)>, StepError> = unsupported("apply_invalid_sim_config");
         // MCP-specific authoring, measurement, tool-preset/calc/resources, and boundary/setup-mode actions
         fn mcp_create_face_anchored_sketch(&mut self, _env: &cli_mcp_authoring_types::SurfaceProjectEnv<'_>, _origin_mode: crate::steps::params::McpFaceOriginMode) -> Result<cli_mcp_authoring_types::McpFaceAnchoredSketchObs, StepError> = not_applicable("MCP-only face-anchored sketch authoring");

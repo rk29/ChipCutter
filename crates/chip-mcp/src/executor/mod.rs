@@ -984,6 +984,15 @@ pub(crate) fn resolve_machine_for_session(
         )
         .map_err(|e| format!("failed to resolve machine '{id_or_path}': {e}"));
     }
+    if project.machine_file.is_some() {
+        return chip_project::resolve_project_machine_in(
+            project,
+            ctx.project_dir.as_deref(),
+            user_dir.as_deref(),
+        )
+        .map(|rm| rm.machine)
+        .map_err(|e| e.to_string());
+    }
     let mid = project.effective_machine_id();
     Ok(
         resolve_machine_definition_in(mid, user_dir.as_deref(), ctx.project_dir.as_deref())
@@ -1128,7 +1137,7 @@ pub(crate) fn project_summary_json(project: &ProjectDocument, ctx: &McpSessionCo
         .setups
         .iter()
         .map(|s| {
-            json!({
+            let mut setup_json = json!({
                 "id": s.id,
                 "name": s.name,
                 "wcs_slot": s.wcs_slot.label(),
@@ -1137,7 +1146,13 @@ pub(crate) fn project_summary_json(project: &ProjectDocument, ctx: &McpSessionCo
                 "fixture_count": s.fixtures.len(),
                 "rotary_mode": format!("{:?}", s.rotary.mode),
                 "carryover_from_setup_id": s.carryover_from_setup_id,
-            })
+            });
+            if let Some(pf) = s.post_profile_file.as_deref()
+                && let Some(obj) = setup_json.as_object_mut()
+            {
+                obj.insert("post_profile_file".to_string(), json!(pf));
+            }
+            setup_json
         })
         .collect();
     let models: Vec<Value> = project
@@ -1191,7 +1206,10 @@ pub(crate) fn project_summary_json(project: &ProjectDocument, ctx: &McpSessionCo
         "project_name": project.project_name,
         "project_path": ctx.project_path.as_ref().map(|p| p.display().to_string()),
         "display_units": format!("{:?}", project.display_units),
-        "effective_machine_id": active_mid,
+        "effective_machine_id": active_machine
+            .as_ref()
+            .map(|m| m.id.as_str())
+            .unwrap_or(active_mid),
         "workpiece_material_id": mat.id,
         "workpiece_material_name": mat.name,
         "preset_match_summary": preset_match,
@@ -1202,6 +1220,11 @@ pub(crate) fn project_summary_json(project: &ProjectDocument, ctx: &McpSessionCo
         "tools": tools,
         "setups": setups,
     });
+    if let Some(mf) = project.machine_file.as_deref()
+        && let Some(obj) = payload.as_object_mut()
+    {
+        obj.insert("machine_file".to_string(), json!(mf));
+    }
     if !drift.is_empty()
         && let Some(obj) = payload.as_object_mut()
     {

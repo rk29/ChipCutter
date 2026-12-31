@@ -7,23 +7,18 @@ use crate::io::CliExitCode;
 
 use chip_cad::{CadDocument, encode_binary_stl};
 use chip_cam::{FixtureKind, MachinabilitySeverity, resolve_setup_fixtures};
-use chip_machines::{
-    builtin_generic_machine, resolve_machine_definition, resolve_machine_definition_cli_override,
-};
+use chip_machines::{MachineDefinition, builtin_generic_machine, resolve_machine_definition};
 use chip_math::DVec3;
-use chip_post::{
-    PostProfileSource, resolve_post_profile, resolve_post_profile_cli_override,
-    validate_safe_output_filename,
-};
+use chip_post::{PostProfileSource, validate_safe_output_filename};
 use chip_project::{
-    AllSetupsSimRequest, DiagnosticSeverity, ProjectDocument, ProjectMachinabilityReport,
-    ProjectQuery, ProjectSession, QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest,
-    ToolpathCache, ValidationDiagnostic, analyze_project_machinability,
-    collect_ready_setup_operations, compose_setup_cad_document, compute_operation_input_hash,
-    kinematics_for_post_profile, post_process_project_setup, resolve_setup_kinematics,
-    setup_requires_volumetric_sim, simulate_all_setups_with_parts,
-    simulate_project_setup_with_parts, validate_project_with_machine_and_parts,
-    validate_project_with_parts,
+    AllSetupsSimRequest, DiagnosticSeverity, MachineRef, PostProfileRef, ProjectDocument,
+    ProjectMachinabilityReport, ProjectQuery, ProjectSession, QueryContext, QueryOutcome,
+    SetupPostRequest, SetupSimRequest, ToolpathCache, ValidationDiagnostic,
+    analyze_project_machinability, collect_ready_setup_operations, compose_setup_cad_document,
+    compute_operation_input_hash, kinematics_for_post_profile, post_process_project_setup,
+    resolve_project_machine, resolve_setup_kinematics, setup_requires_volumetric_sim,
+    simulate_all_setups_with_parts, simulate_project_setup_with_parts,
+    validate_project_with_machine_and_parts, validate_project_with_parts,
 };
 use chip_sim::{
     SetupSimulationInput, SetupSimulationResult, SimComputeBackendChoice, SimEngineKind,
@@ -47,6 +42,7 @@ pub struct ValidateOptions {
     pub project: PathBuf,
     pub generate: bool,
     pub machine_override: Option<String>,
+    pub machine_file: Option<PathBuf>,
     pub physics: bool,
     pub strict_physics: bool,
     pub json: bool,
@@ -85,9 +81,27 @@ pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::e
                 .map(|c| c.doc)
         }
     });
-    let explicit_machine = match opts.machine_override.as_deref() {
-        Some(mid) => Some(resolve_machine_definition_cli_override(mid, proj_dir)?),
-        None => None,
+    let explicit_machine = match (
+        opts.machine_override.as_deref(),
+        opts.machine_file.as_deref(),
+    ) {
+        (Some(mid), Some(mfile)) => {
+            return Err(Box::new(
+                chip_project::ProfileRefError::AmbiguousMachineReference {
+                    preset_id: mid.to_string(),
+                    file_path: mfile.display().to_string(),
+                },
+            ));
+        }
+        (Some(mid), None) => {
+            let mref = MachineRef::preset_id(mid)?;
+            Some(resolve_machine_definition(mref.as_str(), proj_dir)?)
+        }
+        (None, Some(mfile)) => {
+            let _ = MachineRef::explicit_file_arg(mfile.to_string_lossy())?;
+            Some(MachineDefinition::load_from_path(mfile)?)
+        }
+        (None, None) => None,
     };
 
     let report = validate_project_with_machine_and_parts(
@@ -171,7 +185,9 @@ pub fn run_validate(opts: ValidateOptions) -> Result<CliExitCode, Box<dyn std::e
     let proj_doc = opened.session.doc();
     let resolved_machine_for_drift = match explicit_machine.as_ref() {
         Some(m) => Some(m.clone()),
-        None => resolve_machine_definition(proj_doc.effective_machine_id(), proj_dir).ok(),
+        None => resolve_project_machine(proj_doc, proj_dir)
+            .ok()
+            .map(|rm| rm.machine),
     };
     let drift_catalog = crate::commands::tools::load_cli_global_tool_catalog(
         None,
@@ -1122,15 +1138,21 @@ pub struct BuildArgs {
     /// Optional filter to build only a specific Setup (by Setup name or ID).
     #[arg(long = "setup")]
     pub setup_filter: Option<String>,
-    /// Optional post-processor profile ID (`grbl`, `grblhal_atc`, `linuxcnc`) or `.post.toml` file path override.
-    #[arg(long = "post")]
+    /// Optional post-processor preset ID override (e.g. `grbl`, `grblhal_atc`, `linuxcnc`; mutually exclusive with `--post-file`).
+    #[arg(long = "post", conflicts_with = "post_file")]
     pub post_override: Option<String>,
+    /// Optional explicit external `.post.toml` file path override (mutually exclusive with `--post`).
+    #[arg(long = "post-file", conflicts_with = "post_override")]
+    pub post_file: Option<PathBuf>,
     /// Simulation compute backend (`auto` GPU with CPU fallback, `gpu`, or `cpu`).
     #[arg(long, default_value = "auto")]
     pub backend: String,
     /// Allow non-critical simulation warnings (critical crashes/gouges still block build!).
     #[arg(long)]
     pub allow_warnings: bool,
+    /// Override user configuration root directory (`<dir>/machines` and `<dir>/posts`).
+    #[arg(long)]
+    pub config_dir: Option<PathBuf>,
 }
 
 #[inline(never)]
@@ -1211,11 +1233,42 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
         }
         matched_any_setup = true;
 
-        let post_profile = if let Some(cli_post) = args.post_override.as_deref() {
-            resolve_post_profile_cli_override(cli_post, proj_dir)?
-        } else {
-            resolve_post_profile(&setup.post_profile, proj_dir)?
-        };
+        let explicit_post_override =
+            match (args.post_override.as_deref(), args.post_file.as_deref()) {
+                (Some(pid), Some(pfile)) => {
+                    return Err(Box::new(
+                        chip_project::ProfileRefError::AmbiguousPostReference {
+                            context: "build".to_string(),
+                            preset_id: pid.to_string(),
+                            file_path: pfile.display().to_string(),
+                        },
+                    ));
+                }
+                (Some(pid), None) => Some(PostProfileRef::preset_id(pid)?),
+                (None, Some(pfile)) => {
+                    Some(PostProfileRef::explicit_file_arg(pfile.to_string_lossy())?)
+                }
+                (None, None) => None,
+            };
+        let user_machines_dir = args
+            .config_dir
+            .as_deref()
+            .map(|d| d.join("machines"))
+            .or_else(chip_machines::user_machines_dir);
+        let user_posts_dir = args
+            .config_dir
+            .as_deref()
+            .map(|d| d.join("posts"))
+            .or_else(chip_post::user_post_profiles_dir);
+        let resolved_post = chip_project::resolve_setup_post_profile_in(
+            proj_doc,
+            s_idx,
+            proj_dir,
+            user_machines_dir.as_deref(),
+            user_posts_dir.as_deref(),
+            explicit_post_override.as_ref(),
+        )?;
+        let post_profile = resolved_post.profile;
         if post_profile.source == PostProfileSource::ProjectOrBundle {
             let msg = format!(
                 "Setup '{}' uses custom post profile '{}' loaded from project/bundle directory; review emitted header/footer G-code before machining.",
@@ -1224,7 +1277,7 @@ pub fn run_build(args: BuildArgs) -> Result<CliExitCode, Box<dyn std::error::Err
             crate::cli_eprintln!("  [POST WARN] {msg}");
             build_warnings.push(msg);
         }
-        let kin = if proj_doc.machine_id.is_some() {
+        let kin = if proj_doc.machine_id.is_some() || proj_doc.machine_file.is_some() {
             resolve_setup_kinematics(proj_doc, s_idx, proj_dir)
         } else {
             kinematics_for_post_profile(&post_profile)

@@ -56,6 +56,7 @@ pub(crate) fn build_p57_swap_machine_cmd(
         .collect();
     Ok(ProjectCommand::SwapProjectMachine {
         target_machine_id: target_machine.id.clone(),
+        target_machine_file: None,
         target_machine_definition: Some(Box::new(target_machine)),
         sync_setups,
         choices,
@@ -75,6 +76,7 @@ pub(crate) fn build_p57_project_property_fault_cmd(
             display_units: None,
             workpiece_material: None,
             machine_id: None,
+            machine_file: None,
             machine_definition: None,
             sync_setups: false,
             apply_matching_presets: false,
@@ -87,6 +89,7 @@ pub(crate) fn build_p57_project_property_fault_cmd(
                 display_units: None,
                 workpiece_material: None,
                 machine_id: Some("nonexistent_machine_profile_p57".to_string()),
+                machine_file: None,
                 machine_definition: None,
                 sync_setups: false,
                 apply_matching_presets: false,
@@ -101,6 +104,7 @@ pub(crate) fn build_p57_project_property_fault_cmd(
         }
         ProjectPropertyFault::InvalidSwapTargetMachine => Ok(ProjectCommand::SwapProjectMachine {
             target_machine_id: "nonexistent_swap_machine_p57".to_string(),
+            target_machine_file: None,
             target_machine_definition: None,
             sync_setups: true,
             choices: BTreeMap::new(),
@@ -122,6 +126,7 @@ pub(crate) fn build_p57_project_property_fault_cmd(
             );
             Ok(ProjectCommand::SwapProjectMachine {
                 target_machine_id: chip_machines::CARVERA_MACHINE_ID.to_string(),
+                target_machine_file: None,
                 target_machine_definition: None,
                 sync_setups: true,
                 choices,
@@ -311,6 +316,7 @@ impl InProcessDriver {
                     display_units,
                     workpiece_material: None,
                     machine_id,
+                    machine_file: None,
                     machine_definition,
                     sync_setups,
                     apply_matching_presets: false,

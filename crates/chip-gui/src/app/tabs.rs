@@ -1410,6 +1410,7 @@ impl ChipCutterApp {
             name: tab_name.to_string(),
             display_units: prefs.default_units,
             machine_id: None,
+            machine_file: None,
             machine_definition: non_default_machine,
             workpiece_material: None,
             pure_2d: false,

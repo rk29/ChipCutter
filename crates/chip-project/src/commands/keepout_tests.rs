@@ -17,6 +17,7 @@ fn keepout_session() -> ProjectSession {
         work_offset: None,
         explicit_id: Some("setup_2".into()),
         post_profile: None,
+        post_profile_file: None,
     })
     .unwrap();
     let (mut doc, hist) = s.into_parts();

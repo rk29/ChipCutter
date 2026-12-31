@@ -17,9 +17,10 @@ use chip_machines::{DEFAULT_MACHINE_ID, MachineDefinition};
 use chip_math::{DisplayUnit, ParamLength};
 use chip_sketch::{CustomFontMap, SketchEntity, SketchFontSource, SketchLayer};
 use chip_tools::{
-    AUTO_MATERIAL_PRESET_ID, PresetMatchQuality, ProjectMaterialSelection, Tool, ToolId,
-    WorkpieceMaterialProfile, derive_preset_for_material, evaluate_preset_match,
-    is_auto_material_preset_id, match_best_preset_with_quality, resolve_workpiece_material,
+    AUTO_MATERIAL_PRESET_ID, MachineRef, PresetMatchQuality, ProfileRefError,
+    ProjectMaterialSelection, Tool, ToolId, WorkpieceMaterialProfile, derive_preset_for_material,
+    evaluate_preset_match, is_auto_material_preset_id, match_best_preset_with_quality,
+    resolve_workpiece_material,
 };
 use serde::{Deserialize, Serialize};
 
@@ -208,6 +209,10 @@ pub struct ProjectDocument {
     /// omitted when `None` (defaults cleanly to `"generic"` for full backward compatibility).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
+    /// Optional explicit relative external `.machine.toml` path (mutually exclusive with
+    /// `machine_id`, resolved relative to `.chip.toml`'s parent directory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_file: Option<String>,
     /// Optional project-level workpiece stock material selection (`chip_tools::materials`);
     /// omitted when `None` (defaults cleanly to Aluminum 6061-T6 via
     /// [`Self::effective_workpiece_material`] for 100% backward compatibility).
@@ -244,6 +249,7 @@ impl ProjectDocument {
             project_name: project_name.into(),
             display_units: DisplayUnit::Millimeter,
             machine_id: None,
+            machine_file: None,
             workpiece_material: None,
             models: Vec::new(),
             sketches: Vec::new(),
@@ -605,6 +611,40 @@ impl ProjectDocument {
         Some(new_id)
     }
 
+    /// Returns this project's typed [`MachineRef`], rejecting ambiguous dual `machine_id` +
+    /// `machine_file` configurations and path-vs-preset boundary violations.
+    pub fn machine_ref(&self) -> Result<Option<MachineRef>, ProfileRefError> {
+        MachineRef::from_raw_fields(self.machine_id.as_deref(), self.machine_file.as_deref())
+    }
+
+    /// Sets this project's typed [`MachineRef`], clearing the opposite field immediately so
+    /// serialization stays unambiguous.
+    pub fn set_machine_ref(
+        &mut self,
+        machine_ref: Option<MachineRef>,
+    ) -> Result<(), ProfileRefError> {
+        match machine_ref {
+            None => {
+                self.machine_id = None;
+                self.machine_file = None;
+            }
+            Some(ref r) => {
+                r.validate()?;
+                match r {
+                    MachineRef::PresetId(id) => {
+                        self.machine_id = Some(id.clone());
+                        self.machine_file = None;
+                    }
+                    MachineRef::File(path) => {
+                        self.machine_id = None;
+                        self.machine_file = Some(path.clone());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Associates this project with `machine` and optionally syncs each setup's
     /// default post-processor (and 4th-axis chuck defaults when rotary is enabled)
     /// without removing already-embedded project tools.
@@ -613,19 +653,52 @@ impl ProjectDocument {
         machine: &MachineDefinition,
         sync_setups: bool,
     ) {
-        self.machine_id = Some(machine.id.clone());
+        self.apply_machine_defaults_with_ref(
+            machine,
+            MachineRef::PresetId(machine.id.clone()),
+            sync_setups,
+        );
+    }
+
+    /// Associates this project with `machine` via an explicit [`MachineRef`] (`PresetId` or
+    /// relative `File`) and optionally syncs each setup's default post-processor and rotary
+    /// chuck dimensions.
+    pub(crate) fn apply_machine_defaults_with_ref(
+        &mut self,
+        machine: &MachineDefinition,
+        machine_ref: MachineRef,
+        sync_setups: bool,
+    ) {
+        match machine_ref {
+            MachineRef::PresetId(id) => {
+                self.machine_id = Some(id);
+                self.machine_file = None;
+            }
+            MachineRef::File(path) => {
+                self.machine_id = None;
+                self.machine_file = Some(path);
+            }
+        }
         if sync_setups {
             for setup in &mut self.setups {
                 if !setup.rotary.is_disabled() {
                     if let Some(rot) = &machine.rotary {
-                        if let Some(post4) = &rot.default_post_profile_4axis {
+                        if let Some(post4_file) = &rot.default_post_profile_4axis_file {
+                            setup.post_profile.clear();
+                            setup.post_profile_file = Some(post4_file.clone());
+                        } else if let Some(post4) = &rot.default_post_profile_4axis {
                             setup.post_profile = post4.clone();
+                            setup.post_profile_file = None;
                         }
                         setup.rotary.chuck_diameter = ParamLength::from_mm(rot.chuck_diameter_mm);
                         setup.rotary.chuck_length = ParamLength::from_mm(rot.chuck_length_mm);
                     }
-                } else {
+                } else if let Some(post_file) = &machine.default_post_profile_file {
+                    setup.post_profile.clear();
+                    setup.post_profile_file = Some(post_file.clone());
+                } else if !machine.default_post_profile.is_empty() {
                     setup.post_profile = machine.default_post_profile.clone();
+                    setup.post_profile_file = None;
                 }
             }
         }

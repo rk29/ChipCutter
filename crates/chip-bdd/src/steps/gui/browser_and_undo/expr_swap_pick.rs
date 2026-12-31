@@ -437,6 +437,7 @@ pub(super) fn when_confirm_machine_switch_tool_swap(world: &mut BddWorld) -> Res
         .collect();
     let res = session.execute(ProjectCommand::SwapProjectMachine {
         target_machine_id: commit.target_machine.id.clone(),
+        target_machine_file: None,
         target_machine_definition: Some(Box::new(commit.target_machine.clone())),
         sync_setups: commit.sync_setups,
         choices: cmd_choices,

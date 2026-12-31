@@ -205,6 +205,7 @@ fn all_eleven_d7_commands_toml_serde_roundtrip() {
             display_units: Some(DisplayUnit::Inch),
             workpiece_material: Some(ProjectMaterialSelection::builtin(ALUMINUM_6063_T5_ID)),
             machine_id: Some(custom_machine.id.clone()),
+            machine_file: None,
             machine_definition: Some(Box::new(custom_machine.clone())),
             sync_setups: true,
             apply_matching_presets: true,
@@ -217,6 +218,7 @@ fn all_eleven_d7_commands_toml_serde_roundtrip() {
         },
         Cmd::SwapProjectMachine {
             target_machine_id: custom_machine.id.clone(),
+            target_machine_file: None,
             target_machine_definition: Some(Box::new(custom_machine)),
             sync_setups: true,
             choices,
@@ -288,6 +290,7 @@ fn update_project_properties_validation_rotary_preservation_and_unit_sketch_reev
             display_units: None,
             workpiece_material: None,
             machine_id: None,
+            machine_file: None,
             machine_definition: None,
             sync_setups: false,
             apply_matching_presets: false,
@@ -304,6 +307,7 @@ fn update_project_properties_validation_rotary_preservation_and_unit_sketch_reev
             display_units: None,
             workpiece_material: None,
             machine_id: None,
+            machine_file: None,
             machine_definition: None,
             sync_setups: false,
             apply_matching_presets: false,
@@ -318,6 +322,7 @@ fn update_project_properties_validation_rotary_preservation_and_unit_sketch_reev
             display_units: None,
             workpiece_material: None,
             machine_id: Some("definitely_not_a_real_machine_xyz".into()),
+            machine_file: None,
             machine_definition: None,
             sync_setups: false,
             apply_matching_presets: false,
@@ -337,6 +342,7 @@ fn update_project_properties_validation_rotary_preservation_and_unit_sketch_reev
             display_units: None,
             workpiece_material: None,
             machine_id: None,
+            machine_file: None,
             machine_definition: None,
             sync_setups: false,
             apply_matching_presets: false,
@@ -370,6 +376,7 @@ fn update_project_properties_validation_rotary_preservation_and_unit_sketch_reev
             display_units: None,
             workpiece_material: None,
             machine_id: Some(carvera.id.clone()),
+            machine_file: None,
             machine_definition: None,
             sync_setups: false,
             apply_matching_presets: false,
@@ -395,6 +402,7 @@ fn update_project_properties_validation_rotary_preservation_and_unit_sketch_reev
             display_units: None,
             workpiece_material: None,
             machine_id: Some(carvera.id.clone()),
+            machine_file: None,
             machine_definition: None,
             sync_setups: true,
             apply_matching_presets: false,
@@ -471,6 +479,7 @@ fn update_project_properties_validation_rotary_preservation_and_unit_sketch_reev
                 display_units: Some(DisplayUnit::Inch),
                 workpiece_material: None,
                 machine_id: None,
+                machine_file: None,
                 machine_definition: None,
                 sync_setups: false,
                 apply_matching_presets: false,
@@ -610,6 +619,7 @@ fn swap_project_machine_remaps_primary_and_clearing_prunes_validates_and_undoes(
     assert_eq!(
         s.execute(Cmd::SwapProjectMachine {
             target_machine_id: "bogus-machine-id".into(),
+            target_machine_file: None,
             target_machine_definition: None,
             sync_setups: true,
             choices: BTreeMap::new(),
@@ -630,6 +640,7 @@ fn swap_project_machine_remaps_primary_and_clearing_prunes_validates_and_undoes(
     assert_eq!(
         s.execute(Cmd::SwapProjectMachine {
             target_machine_id: target.id.clone(),
+            target_machine_file: None,
             target_machine_definition: None,
             sync_setups: true,
             choices: bad_choices,
@@ -655,6 +666,7 @@ fn swap_project_machine_remaps_primary_and_clearing_prunes_validates_and_undoes(
         .execute_with_context(
             Cmd::SwapProjectMachine {
                 target_machine_id: target.id.clone(),
+                target_machine_file: None,
                 target_machine_definition: None,
                 sync_setups: true,
                 choices,
@@ -735,6 +747,7 @@ fn swap_project_machine_remaps_primary_and_clearing_prunes_validates_and_undoes(
         .execute_with_context(
             Cmd::SwapProjectMachine {
                 target_machine_id: custom_machine.id.clone(),
+                target_machine_file: None,
                 target_machine_definition: Some(Box::new(custom_machine)),
                 sync_setups: true,
                 choices: lib_choices,
@@ -1149,6 +1162,7 @@ fn update_project_properties_builder_defaults_optional_fields_cleanly() {
             display_units: Some(DisplayUnit::Inch),
             workpiece_material: None,
             machine_id: None,
+            machine_file: None,
             machine_definition: None,
             sync_setups: false,
             apply_matching_presets: false,

@@ -4,6 +4,7 @@
 mod dialects_and_datum;
 mod dialects_and_split;
 mod extended_controls;
+pub(crate) mod portable_profiles;
 mod posting;
 mod profile_guards;
 mod state;
@@ -48,4 +49,5 @@ pub fn register(reg: &mut StepRegistry) {
     thread_mill::register(reg);
     extended_controls::register(reg);
     dialects_and_datum::register(reg);
+    portable_profiles::register(reg);
 }

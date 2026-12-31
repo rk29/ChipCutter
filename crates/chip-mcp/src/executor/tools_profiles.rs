@@ -4,16 +4,22 @@
 use std::path::PathBuf;
 
 use chip_machines::{
-    MachineLibraryCommand, MachineLibraryOutcome, MachineLibrarySession, export_machine_to_path,
-    is_builtin_machine_id, load_available_machines_in, resolve_machine_definition_in,
+    MachineDefinition, MachineLibraryCommand, MachineLibraryError, MachineLibraryOutcome,
+    MachineLibrarySession, PostSwitchGCodePolicy, check_post_switch_gcode_divergence,
+    export_machine_to_path, is_builtin_machine_id, load_available_machines_in,
+    resolve_machine_definition_in,
 };
 use chip_math::DisplayUnit;
 use chip_post::{
-    PostProfileCommand, PostProfileOutcome, PostProfileSession, PostUnits,
-    export_post_profile_to_path, is_builtin_post_id, load_available_post_profiles_in,
+    PostProfile, PostProfileCommand, PostProfileOutcome, PostProfileSession, PostProfileSource,
+    PostUnits, export_post_profile_to_path, is_builtin_post_id, load_available_post_profiles_in,
     resolve_post_profile,
 };
-use chip_project::{CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession};
+use chip_project::{
+    CommandOutcome, MachineRef, PostProfileRef, ProjectCommand, ProjectDocument, ProjectSession,
+    resolve_effective_machine_gcode_in, resolve_machine_default_post_profile_in,
+    resolve_post_profile_ref_in,
+};
 use chip_tools::{
     CutterGeometry, CutterKind, CuttingPreset, Tool, ToolId, ToolLibraryCommand,
     ToolLibraryOutcome, ToolLibrarySession, builtin_workpiece_material_by_id,
@@ -1603,9 +1609,33 @@ pub(crate) fn tool_materials_list() -> Result<Value, String> {
     Ok(json!({ "count": mats.len(), "materials": mats }))
 }
 
+fn parse_optional_gcode_override_arg(
+    args: &Value,
+    key: &str,
+) -> Result<Option<Option<Vec<String>>>, String> {
+    let Some(val) = args.get(key) else {
+        return Ok(None);
+    };
+    if val.is_null() {
+        return Ok(Some(None));
+    }
+    let arr = val
+        .as_array()
+        .ok_or_else(|| format!("'{key}' must be an array of G-code line strings or null"))?;
+    let mut lines = Vec::with_capacity(arr.len());
+    for item in arr {
+        let s = item
+            .as_str()
+            .ok_or_else(|| format!("'{key}' elements must be strings"))?;
+        lines.push(s.to_string());
+    }
+    Ok(Some(Some(lines)))
+}
+
 pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Result<Value, String> {
     let action = req_str(args, "action")?;
     let user_dir = ctx.user_machines_dir();
+    let user_posts_dir = ctx.user_posts_dir();
     match action {
         "list" => {
             let machines =
@@ -1618,6 +1648,7 @@ pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Res
                         "name": m.name,
                         "is_builtin": m.is_builtin,
                         "default_post_profile": m.default_post_profile,
+                        "default_post_profile_file": m.default_post_profile_file,
                         "travel_mm": [m.travel_mm.x_mm, m.travel_mm.y_mm, m.travel_mm.z_mm],
                         "spindle_rpm": [m.spindle.min_rpm, m.spindle.max_rpm],
                         "spindle_power_watts": m.spindle.power_watts,
@@ -1628,11 +1659,68 @@ pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Res
             Ok(json!({ "count": items.len(), "machines": items }))
         }
         "inspect" => {
-            let id = req_str(args, "id")?;
-            let m =
-                resolve_machine_definition_in(id, user_dir.as_deref(), ctx.project_dir.as_deref())
+            let id_opt = arg_str(args, "id");
+            let file_opt = arg_str(args, "file");
+            let (m, file_path) = match (id_opt, file_opt) {
+                (Some(id), Some(file)) => {
+                    return Err(chip_project::ProfileRefError::AmbiguousMachineReference {
+                        preset_id: id.to_string(),
+                        file_path: file.to_string(),
+                    }
+                    .to_string());
+                }
+                (Some(id), None) => {
+                    let mref = MachineRef::preset_id(id).map_err(|e| e.to_string())?;
+                    let def = resolve_machine_definition_in(
+                        mref.as_str(),
+                        user_dir.as_deref(),
+                        ctx.project_dir.as_deref(),
+                    )
                     .map_err(|e| format!("failed to resolve machine '{id}': {e}"))?;
-            Ok(serde_json::to_value(&m).map_err(|e| e.to_string())?)
+                    (def, None)
+                }
+                (None, Some(file)) => {
+                    let _ = MachineRef::explicit_file_arg(file).map_err(|e| e.to_string())?;
+                    let p = PathBuf::from(file);
+                    let def = MachineDefinition::load_from_path(&p)
+                        .map_err(|e| format!("failed to load machine file '{file}': {e}"))?;
+                    (def, Some(p))
+                }
+                (None, None) => {
+                    return Err("missing required string argument 'id' (or 'file')".to_string());
+                }
+            };
+            let effective = resolve_effective_machine_gcode_in(
+                &m,
+                file_path.as_deref(),
+                ctx.project_dir.as_deref(),
+                user_posts_dir.as_deref(),
+            )
+            .ok();
+            let mut val = serde_json::to_value(&m).map_err(|e| e.to_string())?;
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("is_builtin".to_string(), json!(m.is_builtin));
+                if let Some(eff) = effective {
+                    obj.insert(
+                        "effective_program_header".to_string(),
+                        json!(eff.program_header),
+                    );
+                    obj.insert(
+                        "effective_program_footer".to_string(),
+                        json!(eff.program_footer),
+                    );
+                    obj.insert("preamble_source".to_string(), json!(eff.source.slug()));
+                    obj.insert(
+                        "header_customized".to_string(),
+                        json!(eff.header_customized),
+                    );
+                    obj.insert(
+                        "footer_customized".to_string(),
+                        json!(eff.footer_customized),
+                    );
+                }
+            }
+            Ok(val)
         }
         "clone" => {
             let src_id = req_str(args, "id")?;
@@ -1655,19 +1743,214 @@ pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Res
             Ok(json!({ "cloned_id": machine.id, "name": machine.name }))
         }
         "edit" => {
-            let id = req_str(args, "id")?;
-            if is_builtin_machine_id(id) {
-                return Err(format!(
-                    "built-in machine '{id}' is strictly read-only; clone it first"
-                ));
-            }
+            let id_opt = arg_str(args, "id");
+            let file_opt = arg_str(args, "file");
+            let save_file_opt = arg_str(args, "save_file").map(PathBuf::from);
+            let new_default_post_ref = match (
+                arg_str(args, "default_post_profile"),
+                arg_str(args, "default_post_profile_file"),
+            ) {
+                (Some(pid), Some(pfile)) => {
+                    return Err(chip_project::ProfileRefError::AmbiguousPostReference {
+                        context: "machines_manage(edit).default_post_profile".to_string(),
+                        preset_id: pid.to_string(),
+                        file_path: pfile.to_string(),
+                    }
+                    .to_string());
+                }
+                (Some(pid), None) => {
+                    Some(PostProfileRef::preset_id(pid).map_err(|e| e.to_string())?)
+                }
+                (None, Some(pfile)) => {
+                    Some(PostProfileRef::file_from_machine(pfile).map_err(|e| e.to_string())?)
+                }
+                (None, None) => None,
+            };
+            let new_default_post_4axis_ref = match (
+                arg_str(args, "default_post_profile_4axis"),
+                arg_str(args, "default_post_profile_4axis_file"),
+            ) {
+                (Some(pid), Some(pfile)) => {
+                    return Err(chip_project::ProfileRefError::AmbiguousPostReference {
+                        context: "machines_manage(edit).default_post_profile_4axis".to_string(),
+                        preset_id: pid.to_string(),
+                        file_path: pfile.to_string(),
+                    }
+                    .to_string());
+                }
+                (Some(pid), None) => {
+                    Some(PostProfileRef::preset_id(pid).map_err(|e| e.to_string())?)
+                }
+                (None, Some(pfile)) => {
+                    Some(PostProfileRef::file_from_machine(pfile).map_err(|e| e.to_string())?)
+                }
+                (None, None) => None,
+            };
+
+            let policy: Option<PostSwitchGCodePolicy> = match arg_str(args, "gcode_conflict_policy")
+            {
+                None => None,
+                Some("keep") => Some(PostSwitchGCodePolicy::Keep),
+                Some("overwrite") => Some(PostSwitchGCodePolicy::Overwrite),
+                Some(other) => {
+                    return Err(format!(
+                        "invalid gcode_conflict_policy '{other}'; expected 'keep' or 'overwrite'"
+                    ));
+                }
+            };
+
             let dir = user_dir
                 .clone()
                 .ok_or_else(|| "cannot resolve user machines directory".to_string())?;
             let mut lib_session =
                 MachineLibrarySession::load(Some(dir.clone()), ctx.project_dir.as_deref());
-            let mut m = resolve_machine_definition_in(id, Some(&dir), ctx.project_dir.as_deref())
-                .map_err(|e| format!("machine '{id}' not found: {e}"))?;
+
+            let (mut m, editing_file_path) = match (id_opt, file_opt) {
+                (Some(id), Some(file)) => {
+                    return Err(chip_project::ProfileRefError::AmbiguousMachineReference {
+                        preset_id: id.to_string(),
+                        file_path: file.to_string(),
+                    }
+                    .to_string());
+                }
+                (Some(id), None) => {
+                    let mref = MachineRef::preset_id(id).map_err(|e| e.to_string())?;
+                    if is_builtin_machine_id(mref.as_str()) {
+                        return Err(format!(
+                            "built-in machine '{}' is strictly read-only; clone it first",
+                            mref.as_str()
+                        ));
+                    }
+                    let loaded = resolve_machine_definition_in(
+                        mref.as_str(),
+                        Some(&dir),
+                        ctx.project_dir.as_deref(),
+                    )
+                    .map_err(|e| format!("machine '{id}' not found: {e}"))?;
+                    if loaded.is_builtin {
+                        return Err(format!(
+                            "built-in machine '{}' is strictly read-only; clone it first",
+                            loaded.id
+                        ));
+                    }
+                    (loaded, None)
+                }
+                (None, Some(file)) => {
+                    let _ = MachineRef::explicit_file_arg(file).map_err(|e| e.to_string())?;
+                    let p = PathBuf::from(file);
+                    let loaded = MachineDefinition::load_from_path(&p)
+                        .map_err(|e| format!("machine file '{file}' failed to load: {e}"))?;
+                    (loaded, Some(p))
+                }
+                (None, None) => {
+                    return Err("missing required string argument 'id' (or 'file')".to_string());
+                }
+            };
+
+            if let Some(new_post_ref) = new_default_post_ref {
+                let (current_post, _) = resolve_machine_default_post_profile_in(
+                    &m,
+                    editing_file_path.as_deref(),
+                    ctx.project_dir.as_deref(),
+                    user_posts_dir.as_deref(),
+                    false,
+                )
+                .map_err(|e| e.to_string())?;
+                let base_dir = editing_file_path
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .or(ctx.project_dir.as_deref());
+                let (new_post, _) = resolve_post_profile_ref_in(
+                    &new_post_ref,
+                    base_dir,
+                    ctx.project_dir.as_deref(),
+                    user_posts_dir.as_deref(),
+                    true,
+                    false,
+                )
+                .map_err(|e| e.to_string())?;
+
+                if editing_file_path.is_none() && save_file_opt.is_none() {
+                    match lib_session.execute(MachineLibraryCommand::SwitchDefaultPostProfile {
+                        machine_id: m.id.clone(),
+                        new_post: new_post_ref,
+                        current_post_header: current_post.program_header,
+                        current_post_footer: current_post.program_footer,
+                        new_post_header: new_post.program_header,
+                        new_post_footer: new_post.program_footer,
+                        policy,
+                    }) {
+                        Ok(MachineLibraryOutcome::DefaultPostProfileSwitched {
+                            machine: updated,
+                            ..
+                        }) => {
+                            m = *updated;
+                        }
+                        Err(MachineLibraryError::PostSwitchGCodeDivergence(div)) => {
+                            return Ok(json!({
+                                "confirmation_required": true,
+                                "machine_id": m.id,
+                                "divergence": div,
+                            }));
+                        }
+                        Err(e) => return Err(format!("switch default post failed: {e}")),
+                        Ok(_) => unreachable!(
+                            "SwitchDefaultPostProfile yields DefaultPostProfileSwitched"
+                        ),
+                    }
+                } else {
+                    if let Some(div) = check_post_switch_gcode_divergence(
+                        &m,
+                        &current_post.program_header,
+                        &current_post.program_footer,
+                        &new_post.program_header,
+                        &new_post.program_footer,
+                    ) && policy.is_none()
+                    {
+                        return Ok(json!({
+                            "confirmation_required": true,
+                            "machine_id": m.id,
+                            "divergence": div,
+                        }));
+                    }
+                    m.set_default_post_profile_ref(new_post_ref)
+                        .map_err(|e| e.to_string())?;
+                    match policy {
+                        Some(PostSwitchGCodePolicy::Keep) => {}
+                        Some(PostSwitchGCodePolicy::Overwrite) | None => {
+                            m.program_header_override = None;
+                            m.program_footer_override = None;
+                        }
+                    }
+                }
+            }
+
+            if let Some(post4_ref) = new_default_post_4axis_ref {
+                let rot = m.rotary.as_mut().ok_or_else(|| {
+                    "cannot set default_post_profile_4axis on a 3-axis machine without rotary"
+                        .to_string()
+                })?;
+                rot.set_default_post_profile_4axis_ref(Some(post4_ref))
+                    .map_err(|e| e.to_string())?;
+            }
+
+            if let Some(hdr_patch) =
+                parse_optional_gcode_override_arg(args, "program_header_override")?
+            {
+                m.program_header_override = hdr_patch;
+            }
+            if arg_bool(args, "clear_preamble").unwrap_or(false) {
+                m.program_header_override = None;
+            }
+            if let Some(ftr_patch) =
+                parse_optional_gcode_override_arg(args, "program_footer_override")?
+            {
+                m.program_footer_override = ftr_patch;
+            }
+            if arg_bool(args, "clear_postamble").unwrap_or(false) {
+                m.program_footer_override = None;
+            }
             if let Some(name) = arg_str(args, "name") {
                 m.name = name.to_string();
             }
@@ -1694,18 +1977,48 @@ pub(crate) fn tool_machines_manage(ctx: &McpSessionContext, args: &Value) -> Res
             if let Some(tz) = arg_f64(args, "travel_z_mm") {
                 m.travel_mm.z_mm = tz;
             }
-            let out = lib_session
-                .execute(MachineLibraryCommand::SaveUserMachine {
-                    machine: Box::new(m),
-                })
-                .map_err(|e| format!("save machine failed: {e}"))?;
-            let MachineLibraryOutcome::MachineSaved { machine, .. } = out else {
-                unreachable!("SaveUserMachine always yields MachineSaved");
+
+            let target_file = save_file_opt.or(editing_file_path);
+            let (machine, saved_path) = if let Some(dest) = target_file {
+                let out = lib_session
+                    .execute(MachineLibraryCommand::SaveMachineToFile {
+                        machine: Box::new(m),
+                        target_path: dest,
+                    })
+                    .map_err(|e| format!("save machine file failed: {e}"))?;
+                let MachineLibraryOutcome::MachineSavedToFile {
+                    machine,
+                    target_path,
+                } = out
+                else {
+                    unreachable!("SaveMachineToFile always yields MachineSavedToFile");
+                };
+                (*machine, Some(target_path))
+            } else {
+                let out = lib_session
+                    .execute(MachineLibraryCommand::SaveUserMachine {
+                        machine: Box::new(m),
+                    })
+                    .map_err(|e| format!("save machine failed: {e}"))?;
+                let MachineLibraryOutcome::MachineSaved {
+                    machine,
+                    persisted_path,
+                    ..
+                } = out
+                else {
+                    unreachable!("SaveUserMachine always yields MachineSaved");
+                };
+                (*machine, persisted_path)
             };
             Ok(json!({
                 "updated_machine_id": machine.id,
                 "name": machine.name,
+                "default_post_profile": machine.default_post_profile,
+                "default_post_profile_file": machine.default_post_profile_file,
+                "program_header_override": machine.program_header_override,
+                "program_footer_override": machine.program_footer_override,
                 "travel_mm": [machine.travel_mm.x_mm, machine.travel_mm.y_mm, machine.travel_mm.z_mm],
+                "path": saved_path.map(|p| p.display().to_string()),
             }))
         }
         "delete" => {
@@ -1773,15 +2086,47 @@ pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result
             Ok(json!({ "count": items.len(), "posts": items }))
         }
         "inspect" => {
-            let id = req_str(args, "id")?;
-            let all =
-                load_available_post_profiles_in(user_dir.as_deref(), ctx.project_dir.as_deref());
-            let found = all
-                .into_iter()
-                .find(|p| p.id.eq_ignore_ascii_case(id))
-                .or_else(|| resolve_post_profile(id, ctx.project_dir.as_deref()).ok())
-                .ok_or_else(|| format!("post profile '{id}' not found"))?;
-            Ok(serde_json::to_value(&found).map_err(|e| e.to_string())?)
+            let id_opt = arg_str(args, "id");
+            let file_opt = arg_str(args, "file");
+            let found = match (id_opt, file_opt) {
+                (Some(id), Some(file)) => {
+                    return Err(chip_project::ProfileRefError::AmbiguousPostReference {
+                        context: "posts_manage(inspect)".to_string(),
+                        preset_id: id.to_string(),
+                        file_path: file.to_string(),
+                    }
+                    .to_string());
+                }
+                (Some(id), None) => {
+                    let pref = PostProfileRef::preset_id(id).map_err(|e| e.to_string())?;
+                    let all = load_available_post_profiles_in(
+                        user_dir.as_deref(),
+                        ctx.project_dir.as_deref(),
+                    );
+                    all.into_iter()
+                        .find(|p| p.id.eq_ignore_ascii_case(pref.as_str()))
+                        .or_else(|| {
+                            resolve_post_profile(pref.as_str(), ctx.project_dir.as_deref()).ok()
+                        })
+                        .ok_or_else(|| format!("post profile '{id}' not found"))?
+                }
+                (None, Some(file)) => {
+                    let _ = PostProfileRef::explicit_file_arg(file).map_err(|e| e.to_string())?;
+                    let mut prof = PostProfile::load_from_path(&PathBuf::from(file))
+                        .map_err(|e| format!("failed to load post file '{file}': {e}"))?;
+                    prof.is_builtin = false;
+                    prof.source = PostProfileSource::ExplicitFile;
+                    prof
+                }
+                (None, None) => {
+                    return Err("missing required string argument 'id' (or 'file')".to_string());
+                }
+            };
+            let mut val = serde_json::to_value(&found).map_err(|e| e.to_string())?;
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("is_builtin".to_string(), json!(found.is_builtin));
+            }
+            Ok(val)
         }
         "clone" => {
             let src_id = req_str(args, "id")?;
@@ -1803,20 +2148,49 @@ pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result
             Ok(json!({ "cloned_post_id": profile.id, "name": profile.name }))
         }
         "edit" => {
-            let id = req_str(args, "id")?;
-            if is_builtin_post_id(id) {
-                return Err(format!(
-                    "built-in post profile '{id}' is strictly read-only; clone it first"
-                ));
-            }
+            let id_opt = arg_str(args, "id");
+            let file_opt = arg_str(args, "file");
+            let save_file_opt = arg_str(args, "save_file").map(PathBuf::from);
             let dir = user_dir
                 .clone()
                 .ok_or_else(|| "cannot resolve user posts directory".to_string())?;
             let mut lib_session = PostProfileSession::load(Some(dir), ctx.project_dir.as_deref());
-            let mut p = lib_session
-                .find(id)
-                .cloned()
-                .ok_or_else(|| format!("custom post '{id}' not found"))?;
+            let (mut p, editing_file_path) = match (id_opt, file_opt) {
+                (Some(id), Some(file)) => {
+                    return Err(chip_project::ProfileRefError::AmbiguousPostReference {
+                        context: "posts_manage(edit)".to_string(),
+                        preset_id: id.to_string(),
+                        file_path: file.to_string(),
+                    }
+                    .to_string());
+                }
+                (Some(id), None) => {
+                    let pref = PostProfileRef::preset_id(id).map_err(|e| e.to_string())?;
+                    if is_builtin_post_id(pref.as_str()) {
+                        return Err(format!(
+                            "built-in post profile '{}' is strictly read-only; clone it first",
+                            pref.as_str()
+                        ));
+                    }
+                    let loaded = lib_session
+                        .find(pref.as_str())
+                        .cloned()
+                        .ok_or_else(|| format!("custom post '{id}' not found"))?;
+                    (loaded, None)
+                }
+                (None, Some(file)) => {
+                    let _ = PostProfileRef::explicit_file_arg(file).map_err(|e| e.to_string())?;
+                    let path = PathBuf::from(file);
+                    let mut loaded = PostProfile::load_from_path(&path)
+                        .map_err(|e| format!("failed to load post file '{file}': {e}"))?;
+                    loaded.is_builtin = false;
+                    loaded.source = PostProfileSource::ExplicitFile;
+                    (loaded, Some(path))
+                }
+                (None, None) => {
+                    return Err("missing required string argument 'id' (or 'file')".to_string());
+                }
+            };
             if let Some(name) = arg_str(args, "name") {
                 p.name = name.to_string();
             }
@@ -1835,18 +2209,43 @@ pub(crate) fn tool_posts_manage(ctx: &McpSessionContext, args: &Value) -> Result
                 }
                 p.coord_decimals = dec;
             }
-            let out = lib_session
-                .execute(PostProfileCommand::SaveUserPostProfile {
-                    profile: Box::new(p),
-                })
-                .map_err(|e| format!("save post failed: {e}"))?;
-            let PostProfileOutcome::ProfileSaved { profile, .. } = out else {
-                unreachable!("SaveUserPostProfile always yields ProfileSaved");
+            let target_file = save_file_opt.or(editing_file_path);
+            let (profile, saved_path) = if let Some(dest) = target_file {
+                let out = lib_session
+                    .execute(PostProfileCommand::SavePostProfileToFile {
+                        profile: Box::new(p),
+                        target_path: dest,
+                    })
+                    .map_err(|e| format!("save post file failed: {e}"))?;
+                let PostProfileOutcome::ProfileSavedToFile {
+                    profile,
+                    target_path,
+                } = out
+                else {
+                    unreachable!("SavePostProfileToFile always yields ProfileSavedToFile");
+                };
+                (*profile, Some(target_path))
+            } else {
+                let out = lib_session
+                    .execute(PostProfileCommand::SaveUserPostProfile {
+                        profile: Box::new(p),
+                    })
+                    .map_err(|e| format!("save post failed: {e}"))?;
+                let PostProfileOutcome::ProfileSaved {
+                    profile,
+                    persisted_path,
+                    ..
+                } = out
+                else {
+                    unreachable!("SaveUserPostProfile always yields ProfileSaved");
+                };
+                (*profile, persisted_path)
             };
             Ok(json!({
                 "updated_post_id": profile.id,
                 "name": profile.name,
                 "coord_decimals": profile.coord_decimals,
+                "path": saved_path.map(|p| p.display().to_string()),
             }))
         }
         "delete" => {

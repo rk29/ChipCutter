@@ -567,8 +567,10 @@ pub struct Setup {
     pub sheet_nest: Option<crate::nesting::SheetNestSpec>,
     #[serde(default)]
     pub wcs_slot: WorkOffsetSlot,
-    #[serde(default = "default_post_profile")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub post_profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_profile_file: Option<String>,
     #[serde(default)]
     pub wcs: WcsConfig,
     #[serde(default)]
@@ -603,6 +605,7 @@ impl Setup {
             sheet_nest: None,
             wcs_slot,
             post_profile: default_post_profile(),
+            post_profile_file: None,
             wcs: WcsConfig::default(),
             stock: StockConfig::default(),
             stock_transform: StockTransform::IDENTITY,
@@ -614,6 +617,55 @@ impl Setup {
             emit_probe_datum_macro: false,
             operations: Vec::new(),
         }
+    }
+
+    /// Returns this setup's typed [`chip_tools::PostProfileRef`], rejecting ambiguous dual
+    /// `post_profile` + `post_profile_file` configurations.
+    ///
+    /// Returns `Ok(None)` when neither `post_profile` nor `post_profile_file` is explicitly set
+    /// (allowing the project's linked machine default post to take effect, or falling back to
+    /// `"grbl"` for legacy projects).
+    pub fn explicit_post_profile_ref(
+        &self,
+    ) -> Result<Option<chip_tools::PostProfileRef>, chip_tools::ProfileRefError> {
+        let preset_opt = (!self.post_profile.is_empty()).then_some(self.post_profile.as_str());
+        chip_tools::PostProfileRef::from_raw_fields(
+            &format!("setup '{}'", self.id),
+            preset_opt,
+            self.post_profile_file.as_deref(),
+            false,
+        )
+    }
+
+    /// Returns this setup's effective typed [`chip_tools::PostProfileRef`], defaulting to
+    /// `PostProfileRef::PresetId("grbl")` when neither `post_profile` nor `post_profile_file` is
+    /// specified.
+    pub fn post_profile_ref(
+        &self,
+    ) -> Result<chip_tools::PostProfileRef, chip_tools::ProfileRefError> {
+        Ok(self
+            .explicit_post_profile_ref()?
+            .unwrap_or_else(|| chip_tools::PostProfileRef::PresetId(default_post_profile())))
+    }
+
+    /// Sets this setup's post-processor reference, clearing the opposite field immediately so
+    /// serialization remains unambiguous.
+    pub fn set_post_profile_ref(
+        &mut self,
+        post_ref: chip_tools::PostProfileRef,
+    ) -> Result<(), chip_tools::ProfileRefError> {
+        post_ref.validate()?;
+        match post_ref {
+            chip_tools::PostProfileRef::PresetId(id) => {
+                self.post_profile = id;
+                self.post_profile_file = None;
+            }
+            chip_tools::PostProfileRef::File(path) => {
+                self.post_profile.clear();
+                self.post_profile_file = Some(path);
+            }
+        }
+        Ok(())
     }
 
     /// Syncs `self.rotary` parameters (`axis`, `chuck_end_positive`, `center_offset_wcs`,

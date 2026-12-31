@@ -682,7 +682,7 @@ layout: null
 
   <section class="cli-hero">
     <div class="cli-shell">
-      <span class="hero-badge">chipcutter v0.63.0 · Auto-Generated from clap · 155 Commands · 1404 Arguments &amp; Flags</span>
+      <span class="hero-badge">chipcutter v0.63.0 · Auto-Generated from clap · 155 Commands · 1429 Arguments &amp; Flags</span>
       <h1>ChipCutter Headless CLI Reference</h1>
       <p class="cli-lead">ChipCutter headless CAM CLI (project/setup/sketch/op/keepout authoring, STEP inspection, measurement, reach, advisor, generation, validation, simulation, G-code build, &amp; profile libraries)</p>
       <div class="cli-hero-links">
@@ -976,12 +976,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-project-new" data-cmd-slug="cmd-project-new" data-category="authoring" data-search="chipcutter project new cmd-project-new authoring create a new `.chip.toml` project (3d or pure-2d sheet) with optional machine &amp; material defaults destination `.chip.toml` file path --name project display name (defaults to output file stem) --units mm display units (`mm` or `in`) --machine optional target cnc machine id or `.machine.toml` path (embeds machine tools &amp; applies post defaults) --config-dir optional user configuration root directory for custom machine lookup --material optional workpiece material id (e.g. `aluminum-6061-t6`, `brass-c360`, `mild-steel-1018`) --pure-2d initialize a pure-2d sheet job (`models = []`) --stock-x explicit stock width along x (`mm`, creates fixedbox stock when combined with `--stock-y`) --stock-y explicit stock depth along y (`mm`, creates fixedbox stock when combined with `--stock-x`) --stock-z explicit stock/sheet thickness along z (`mm`, default `12.0` for `--pure-2d`) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-project-new" data-cmd-slug="cmd-project-new" data-category="authoring" data-search="chipcutter project new cmd-project-new authoring create a new `.chip.toml` project (3d or pure-2d sheet) with optional machine &amp; material defaults destination `.chip.toml` file path --name project display name (defaults to output file stem) --units mm display units (`mm` or `in`) --machine optional target cnc machine preset id (embeds machine tools &amp; applies post defaults; mutually exclusive with `--machine-file`) --machine-file optional explicit external `.machine.toml` file path (mutually exclusive with `--machine`) --config-dir optional user configuration root directory for custom machine lookup --material optional workpiece material id (e.g. `aluminum-6061-t6`, `brass-c360`, `mild-steel-1018`) --pure-2d initialize a pure-2d sheet job (`models = []`) --stock-x explicit stock width along x (`mm`, creates fixedbox stock when combined with `--stock-y`) --stock-y explicit stock depth along y (`mm`, creates fixedbox stock when combined with `--stock-x`) --stock-z explicit stock/sheet thickness along z (`mm`, default `12.0` for `--pure-2d`) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter project new</code>
-                <span class="badge badge-muted">11 args</span>
+                <span class="badge badge-muted">12 args</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -1029,7 +1029,13 @@ chipcutter --version</code></pre>
                       <td class="col-flag"><code>--machine &lt;MACHINE&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Optional target CNC machine ID or <code>.machine.toml</code> path (embeds machine tools &amp; applies post defaults)</td>
+                      <td class="col-desc">Optional target CNC machine preset ID (embeds machine tools &amp; applies post defaults; mutually exclusive with <code>--machine-file</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--machine-file &lt;MACHINE_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional explicit external <code>.machine.toml</code> file path (mutually exclusive with <code>--machine</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--config-dir &lt;CONFIG_DIR&gt;</code></td>
@@ -1128,12 +1134,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-project-set-properties" data-cmd-slug="cmd-project-set-properties" data-category="authoring" data-search="chipcutter project set-properties cmd-project-set-properties authoring edit project-level properties (name, units, machine, workpiece material) and optionally auto-match presets path to `.chip.toml` project file --name update project display name --units update display units (`mm` or `in`) --machine associate project with a cnc machine id or `.machine.toml` path --sync-setups also sync setup post-processor profiles &amp; rotary chuck defaults when `--machine` is provided --config-dir optional user configuration root directory for custom machine lookup --material set project workpiece material id (or custom material name) --apply-presets auto-match cutting presets across existing operations for the project material (preserving manual overrides) --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-project-set-properties" data-cmd-slug="cmd-project-set-properties" data-category="authoring" data-search="chipcutter project set-properties cmd-project-set-properties authoring edit project-level properties (name, units, machine, workpiece material) and optionally auto-match presets path to `.chip.toml` project file --name update project display name --units update display units (`mm` or `in`) --machine associate project with a cnc machine preset id (mutually exclusive with `--machine-file`) --machine-file associate project with an external `.machine.toml` file path (mutually exclusive with `--machine`) --sync-setups also sync setup post-processor profiles &amp; rotary chuck defaults when `--machine` is provided --config-dir optional user configuration root directory for custom machine lookup --material set project workpiece material id (or custom material name) --apply-presets auto-match cutting presets across existing operations for the project material (preserving manual overrides) --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter project set-properties</code>
-                <span class="badge badge-muted">10 args</span>
+                <span class="badge badge-muted">11 args</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -1181,7 +1187,13 @@ chipcutter --version</code></pre>
                       <td class="col-flag"><code>--machine &lt;MACHINE&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Associate project with a CNC machine ID or <code>.machine.toml</code> path</td>
+                      <td class="col-desc">Associate project with a CNC machine preset ID (mutually exclusive with <code>--machine-file</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--machine-file &lt;MACHINE_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Associate project with an external <code>.machine.toml</code> file path (mutually exclusive with <code>--machine</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--sync-setups</code></td>
@@ -1225,12 +1237,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-project-swap-machine" data-cmd-slug="cmd-project-swap-machine" data-category="authoring" data-search="chipcutter project swap-machine cmd-project-swap-machine authoring preview or atomically apply a machine switch with compatible tool replacement &amp; optional unused-tool pruning path to `.chip.toml` project file --machine target cnc machine id or `.machine.toml` path --config-dir optional user configuration root directory for custom machine lookup --no-sync-setups skip syncing setup post-processor profiles and rotary chuck defaults --prune-unused prune embedded project tools that are no longer referenced by any operation --dry-run preview the tool swap plan without modifying or saving the project --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-project-swap-machine" data-cmd-slug="cmd-project-swap-machine" data-category="authoring" data-search="chipcutter project swap-machine cmd-project-swap-machine authoring preview or atomically apply a machine switch with compatible tool replacement &amp; optional unused-tool pruning path to `.chip.toml` project file --machine target cnc machine preset id (mutually exclusive with `--machine-file`) --machine-file target external `.machine.toml` file path (mutually exclusive with `--machine`) --config-dir optional user configuration root directory for custom machine lookup --no-sync-setups skip syncing setup post-processor profiles and rotary chuck defaults --prune-unused prune embedded project tools that are no longer referenced by any operation --dry-run preview the tool swap plan without modifying or saving the project --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter project swap-machine</code>
-                <span class="badge badge-muted">8 args</span>
+                <span class="badge badge-muted">9 args</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -1264,9 +1276,15 @@ chipcutter --version</code></pre>
                   <tbody>
                     <tr>
                       <td class="col-flag"><code>--machine &lt;MACHINE&gt;</code></td>
-                      <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Target CNC machine ID or <code>.machine.toml</code> path</td>
+                      <td class="col-desc">Target CNC machine preset ID (mutually exclusive with <code>--machine-file</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--machine-file &lt;MACHINE_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target external <code>.machine.toml</code> file path (mutually exclusive with <code>--machine</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--config-dir &lt;CONFIG_DIR&gt;</code></td>
@@ -1831,12 +1849,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-setup-add" data-cmd-slug="cmd-setup-add" data-category="authoring" data-search="chipcutter setup add cmd-setup-add authoring add a new clamping setup to a project path to `.chip.toml` project file --name optional explicit setup display name --id optional explicit unique setup id --wcs-slot optional work offset slot (`g54`..`g59`) --post optional post-processor profile id override --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-setup-add" data-cmd-slug="cmd-setup-add" data-category="authoring" data-search="chipcutter setup add cmd-setup-add authoring add a new clamping setup to a project path to `.chip.toml` project file --name optional explicit setup display name --id optional explicit unique setup id --wcs-slot optional work offset slot (`g54`..`g59`) --post optional post-processor preset id override (mutually exclusive with `--post-file`) --post-file optional explicit relative external `.post.toml` file path (mutually exclusive with `--post`) --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter setup add</code>
-                <span class="badge badge-muted">7 args</span>
+                <span class="badge badge-muted">8 args</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -1890,7 +1908,13 @@ chipcutter --version</code></pre>
                       <td class="col-flag"><code>--post &lt;POST&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Optional post-processor profile ID override</td>
+                      <td class="col-desc">Optional post-processor preset ID override (mutually exclusive with <code>--post-file</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--post-file &lt;POST_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional explicit relative external <code>.post.toml</code> file path (mutually exclusive with <code>--post</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>
@@ -3507,12 +3531,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-setup-set-post" data-cmd-slug="cmd-setup-set-post" data-category="authoring" data-search="chipcutter setup set-post cmd-setup-set-post authoring set a setup&#39;s target post-processor profile id path to `.chip.toml` project file --setup target setup (0-based index, id, or name; defaults to setup 0) --post target post-processor profile id (e.g. `grbl`, `linuxcnc`, `fanuc`, `haas_ngc`) --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-setup-set-post" data-cmd-slug="cmd-setup-set-post" data-category="authoring" data-search="chipcutter setup set-post cmd-setup-set-post authoring set a setup&#39;s target post-processor profile id path to `.chip.toml` project file --setup target setup (0-based index, id, or name; defaults to setup 0) --post target post-processor preset id (e.g. `grbl`, `linuxcnc`, `carvera`; mutually exclusive with `--post-file`) --post-file target external relative `.post.toml` file path (mutually exclusive with `--post`) --output -o optional output `.chip.toml` path (overwrites `project` in place if omitted) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter setup set-post</code>
-                <span class="badge badge-muted">5 args</span>
+                <span class="badge badge-muted">6 args</span>
                 <span class="badge badge-cat">Authoring</span>
               </div>
               <div class="cmd-summary-actions">
@@ -3552,9 +3576,15 @@ chipcutter --version</code></pre>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--post &lt;POST&gt;</code></td>
-                      <td class="col-type"><span class="badge badge-req">required</span> <span class="badge badge-muted">value</span></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Target post-processor profile ID (e.g. <code>grbl</code>, <code>linuxcnc</code>, <code>fanuc</code>, <code>haas_ngc</code>)</td>
+                      <td class="col-desc">Target post-processor preset ID (e.g. <code>grbl</code>, <code>linuxcnc</code>, <code>carvera</code>; mutually exclusive with <code>--post-file</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--post-file &lt;POST_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Target external relative <code>.post.toml</code> file path (mutually exclusive with <code>--post</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>-o</code>, <code>--output &lt;OUTPUT&gt;</code></td>
@@ -11634,12 +11664,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-validate" data-cmd-slug="cmd-validate" data-category="pipeline" data-search="chipcutter validate cmd-validate pipeline validate a `.chip.toml` project&#39;s step hashes, tools, setups, wcs, selections, z heights, and machine limits path to `.chip.toml` project file (or `.chipz` bundle) --generate also generate all enabled 2.5d toolpaths in parallel and verify non-empty cl-data output --machine optional target machine definition id or `.machine.toml` path override for validation --physics run physics-backed spindle power, mrr, tool deflection, and machinability advisories --strict-physics exit non-zero if any critical machinability finding is detected (implies `--physics`) --json emit structured json validation (and optional physics) report to stdout">
+        <article class="cmd-card cmd-depth-0" id="cmd-validate" data-cmd-slug="cmd-validate" data-category="pipeline" data-search="chipcutter validate cmd-validate pipeline validate a `.chip.toml` project&#39;s step hashes, tools, setups, wcs, selections, z heights, and machine limits path to `.chip.toml` project file (or `.chipz` bundle) --generate also generate all enabled 2.5d toolpaths in parallel and verify non-empty cl-data output --machine optional target machine definition preset id override for validation (mutually exclusive with `--machine-file`) --machine-file optional explicit external `.machine.toml` file path override for validation (mutually exclusive with `--machine`) --physics run physics-backed spindle power, mrr, tool deflection, and machinability advisories --strict-physics exit non-zero if any critical machinability finding is detected (implies `--physics`) --json emit structured json validation (and optional physics) report to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter validate</code>
-                <span class="badge badge-muted">6 args</span>
+                <span class="badge badge-muted">7 args</span>
                 <span class="badge badge-cat">Pipeline</span>
               </div>
               <div class="cmd-summary-actions">
@@ -11681,7 +11711,13 @@ chipcutter --version</code></pre>
                       <td class="col-flag"><code>--machine &lt;MACHINE&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Optional target machine definition ID or <code>.machine.toml</code> path override for validation</td>
+                      <td class="col-desc">Optional target machine definition preset ID override for validation (mutually exclusive with <code>--machine-file</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--machine-file &lt;MACHINE_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional explicit external <code>.machine.toml</code> file path override for validation (mutually exclusive with <code>--machine</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--physics</code></td>
@@ -12015,12 +12051,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-0" id="cmd-build" data-cmd-slug="cmd-build" data-category="pipeline" data-search="chipcutter build cmd-build pipeline generate toolpaths in parallel, verify zero critical crashes/gouges, and post-process g-code (`07-post-processor.md`) path to `.chip.toml` project file (or `.chipz` bundle) --output-dir -o out output directory for emitted `.nc`/`.ngc` g-code files and `build_summary.json` --setup optional filter to build only a specific setup (by setup name or id) --post optional post-processor profile id (`grbl`, `grblhal_atc`, `linuxcnc`) or `.post.toml` file path override --backend auto simulation compute backend (`auto` gpu with cpu fallback, `gpu`, or `cpu`) --allow-warnings allow non-critical simulation warnings (critical crashes/gouges still block build!)">
+        <article class="cmd-card cmd-depth-0" id="cmd-build" data-cmd-slug="cmd-build" data-category="pipeline" data-search="chipcutter build cmd-build pipeline generate toolpaths in parallel, verify zero critical crashes/gouges, and post-process g-code (`07-post-processor.md`) path to `.chip.toml` project file (or `.chipz` bundle) --output-dir -o out output directory for emitted `.nc`/`.ngc` g-code files and `build_summary.json` --setup optional filter to build only a specific setup (by setup name or id) --post optional post-processor preset id override (e.g. `grbl`, `grblhal_atc`, `linuxcnc`; mutually exclusive with `--post-file`) --post-file optional explicit external `.post.toml` file path override (mutually exclusive with `--post`) --backend auto simulation compute backend (`auto` gpu with cpu fallback, `gpu`, or `cpu`) --allow-warnings allow non-critical simulation warnings (critical crashes/gouges still block build!) --config-dir override user configuration root directory (`&lt;dir&gt;/machines` and `&lt;dir&gt;/posts`)">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter build</code>
-                <span class="badge badge-muted">6 args</span>
+                <span class="badge badge-muted">8 args</span>
                 <span class="badge badge-cat">Pipeline</span>
               </div>
               <div class="cmd-summary-actions">
@@ -12068,7 +12104,13 @@ chipcutter --version</code></pre>
                       <td class="col-flag"><code>--post &lt;POST_OVERRIDE&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Optional post-processor profile ID (<code>grbl</code>, <code>grblhal_atc</code>, <code>linuxcnc</code>) or <code>.post.toml</code> file path override</td>
+                      <td class="col-desc">Optional post-processor preset ID override (e.g. <code>grbl</code>, <code>grblhal_atc</code>, <code>linuxcnc</code>; mutually exclusive with <code>--post-file</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--post-file &lt;POST_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional explicit external <code>.post.toml</code> file path override (mutually exclusive with <code>--post</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--backend &lt;BACKEND&gt;</code></td>
@@ -12081,6 +12123,12 @@ chipcutter --version</code></pre>
                       <td class="col-type"><span class="badge badge-flag">flag</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Allow non-critical simulation warnings (critical crashes/gouges still block build!)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--config-dir &lt;CONFIG_DIR&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Override user configuration root directory (<code>&lt;dir&gt;/machines</code> and <code>&lt;dir&gt;/posts</code>)</td>
                     </tr>
                   </tbody>
                 </table>
@@ -13601,12 +13649,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-machines-list" data-cmd-slug="cmd-machines-list" data-category="libraries-profiles" data-search="chipcutter machines list cmd-machines-list libraries &amp; profiles list all built-in (read-only) and custom user machine definitions --config-dir override user configuration root directory (searches `&lt;dir&gt;/machines`) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-machines-list" data-cmd-slug="cmd-machines-list" data-category="libraries-profiles" data-search="chipcutter machines list cmd-machines-list libraries &amp; profiles list all built-in (read-only) and custom user machine definitions --config-dir override user configuration root directory (searches `&lt;dir&gt;/machines`) --project-dir optional project directory for project-local custom machine precedence --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter machines list</code>
-                <span class="badge badge-muted">2 args</span>
+                <span class="badge badge-muted">3 args</span>
                 <span class="badge badge-cat">Libraries &amp; Profiles</span>
               </div>
               <div class="cmd-summary-actions">
@@ -13631,6 +13679,12 @@ chipcutter --version</code></pre>
                       <td class="col-desc">Override user configuration root directory (searches <code>&lt;dir&gt;/machines</code>)</td>
                     </tr>
                     <tr>
+                      <td class="col-flag"><code>--project-dir &lt;PROJECT_DIR&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional project directory for project-local custom machine precedence</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--json</code></td>
                       <td class="col-type"><span class="badge badge-flag">flag</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
@@ -13642,12 +13696,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-machines-inspect" data-cmd-slug="cmd-machines-inspect" data-category="libraries-profiles" data-search="chipcutter machines inspect cmd-machines-inspect libraries &amp; profiles print full specifications and tool library for a machine id or `.machine.toml` path machine id (e.g. `generic`, `milo-1.5`, `milo-2.0`, `voron-cascade`, `carvera`, `carvera-air`, `carvera-z1`) or `.machine.toml` path --config-dir override user configuration root directory (searches `&lt;dir&gt;/machines`) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-machines-inspect" data-cmd-slug="cmd-machines-inspect" data-category="libraries-profiles" data-search="chipcutter machines inspect cmd-machines-inspect libraries &amp; profiles print full specifications and tool library for a machine id or `.machine.toml` path machine preset id (e.g. `generic`, `milo-1.5`, `carvera`, `carvera-air`, `carvera-z1`; mutually exclusive with `--file`) --file explicit external `.machine.toml` file path to inspect (mutually exclusive with positional `&lt;id&gt;`) --config-dir override user configuration root directory (searches `&lt;dir&gt;/machines`) --project-dir optional project directory for project-local custom machine precedence --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter machines inspect</code>
-                <span class="badge badge-muted">3 args</span>
+                <span class="badge badge-muted">5 args</span>
                 <span class="badge badge-cat">Libraries &amp; Profiles</span>
               </div>
               <div class="cmd-summary-actions">
@@ -13657,7 +13711,7 @@ chipcutter --version</code></pre>
             <div class="cmd-body">
               <p class="cmd-about">Print full specifications and tool library for a machine ID or <code>.machine.toml</code> path</p>
               <div class="cli-code-wrap">
-                <pre><code>chipcutter machines inspect [OPTIONS] &lt;ID&gt;</code></pre>
+                <pre><code>chipcutter machines inspect [OPTIONS] [ID]</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter machines inspect">Copy</button>
               </div>
               <div class="cmd-subheading">Positional Arguments</div>
@@ -13667,9 +13721,9 @@ chipcutter --version</code></pre>
                   <tbody>
                     <tr>
                       <td class="col-flag"><code>&lt;ID&gt;</code></td>
-                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-type"><span class="badge badge-muted">optional</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Machine ID (e.g. <code>generic</code>, <code>milo-1.5</code>, <code>milo-2.0</code>, <code>voron-cascade</code>, <code>carvera</code>, <code>carvera-air</code>, <code>carvera-z1</code>) or <code>.machine.toml</code> path</td>
+                      <td class="col-desc">Machine preset ID (e.g. <code>generic</code>, <code>milo-1.5</code>, <code>carvera</code>, <code>carvera-air</code>, <code>carvera-z1</code>; mutually exclusive with <code>--file</code>)</td>
                     </tr>
                   </tbody>
                 </table>
@@ -13680,10 +13734,22 @@ chipcutter --version</code></pre>
                   <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
                   <tbody>
                     <tr>
+                      <td class="col-flag"><code>--file &lt;FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Explicit external <code>.machine.toml</code> file path to inspect (mutually exclusive with positional <code>&lt;ID&gt;</code>)</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--config-dir &lt;CONFIG_DIR&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Override user configuration root directory (searches <code>&lt;dir&gt;/machines</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--project-dir &lt;PROJECT_DIR&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional project directory for project-local custom machine precedence</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--json</code></td>
@@ -13764,12 +13830,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-machines-edit" data-cmd-slug="cmd-machines-edit" data-category="libraries-profiles" data-search="chipcutter machines edit cmd-machines-edit libraries &amp; profiles edit a custom user machine definition (built-in machines are strictly read-only) custom machine id to edit (built-in ids are rejected with builtinreadonly) --from-file replace machine fields from an existing `.machine.toml` file before applying field overrides --name update display name --manufacturer update manufacturer label --description update description --travel-x update x-axis travel (`mm`) --travel-y update y-axis travel (`mm`) --travel-z update z-axis travel (`mm`) --min-rpm update minimum spindle speed (`rpm`) --max-rpm update maximum spindle speed (`rpm`) --power-watts update spindle motor rated power (`w`) --default-post update default post-processor profile id --max-rapid-xy update maximum xy rapid rate (`mm/min`) --max-rapid-z update maximum z rapid rate (`mm/min`) --max-cut-xy update maximum xy cutting feedrate (`mm/min`) --max-cut-z update maximum z cutting feedrate (`mm/min`) --accel update axis acceleration (`mm/s^2`) --config-dir override user configuration root directory (stores machines under `&lt;dir&gt;/machines`) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-machines-edit" data-cmd-slug="cmd-machines-edit" data-category="libraries-profiles" data-search="chipcutter machines edit cmd-machines-edit libraries &amp; profiles edit a custom user machine definition (built-in machines are strictly read-only) custom machine preset id to edit (built-in ids are rejected with builtinreadonly; mutually exclusive with `--file`) --file explicit external `.machine.toml` file path to edit in place (mutually exclusive with positional `&lt;id&gt;`) --from-file replace machine fields from an existing `.machine.toml` file before applying field overrides --save-file save the edited machine definition to an explicit `.machine.toml` file path instead of user config space --name update display name --manufacturer update manufacturer label --description update description --travel-x update x-axis travel (`mm`) --travel-y update y-axis travel (`mm`) --travel-z update z-axis travel (`mm`) --min-rpm update minimum spindle speed (`rpm`) --max-rpm update maximum spindle speed (`rpm`) --power-watts update spindle motor rated power (`w`) --default-post update default 3-axis post-processor preset id (mutually exclusive with `--default-post-file`) --default-post-file update default 3-axis post-processor to an external `.post.toml` path (mutually exclusive with `--default-post`) --default-post-4axis update default 4-axis post-processor preset id (mutually exclusive with `--default-post-4axis-file`) --default-post-4axis-file update default 4-axis post-processor to an external `.post.toml` path (mutually exclusive with `--default-post-4axis`) --preamble set custom program preamble g-code lines (repeatable; mutually exclusive with `--clear-preamble`) --clear-preamble clear custom preamble override so the machine inherits its linked post-processor&#39;s header --postamble set custom program postamble g-code lines (repeatable; mutually exclusive with `--clear-postamble`) --clear-postamble clear custom postamble override so the machine inherits its linked post-processor&#39;s footer --on-preamble-divergence error policy when switching default post-processor with customized preamble/postamble (`keep`, `overwrite`, or `error`) --max-rapid-xy update maximum xy rapid rate (`mm/min`) --max-rapid-z update maximum z rapid rate (`mm/min`) --max-cut-xy update maximum xy cutting feedrate (`mm/min`) --max-cut-z update maximum z cutting feedrate (`mm/min`) --accel update axis acceleration (`mm/s^2`) --config-dir override user configuration root directory (stores machines under `&lt;dir&gt;/machines`) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter machines edit</code>
-                <span class="badge badge-muted">19 args</span>
+                <span class="badge badge-muted">29 args</span>
                 <span class="badge badge-cat">Libraries &amp; Profiles</span>
               </div>
               <div class="cmd-summary-actions">
@@ -13779,7 +13845,7 @@ chipcutter --version</code></pre>
             <div class="cmd-body">
               <p class="cmd-about">Edit a custom user machine definition (built-in machines are strictly read-only)</p>
               <div class="cli-code-wrap">
-                <pre><code>chipcutter machines edit [OPTIONS] &lt;ID&gt;</code></pre>
+                <pre><code>chipcutter machines edit [OPTIONS] [ID]</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter machines edit">Copy</button>
               </div>
               <div class="cmd-subheading">Positional Arguments</div>
@@ -13789,9 +13855,9 @@ chipcutter --version</code></pre>
                   <tbody>
                     <tr>
                       <td class="col-flag"><code>&lt;ID&gt;</code></td>
-                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-type"><span class="badge badge-muted">optional</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Custom machine ID to edit (built-in IDs are rejected with BuiltInReadOnly)</td>
+                      <td class="col-desc">Custom machine preset ID to edit (built-in IDs are rejected with BuiltInReadOnly; mutually exclusive with <code>--file</code>)</td>
                     </tr>
                   </tbody>
                 </table>
@@ -13802,10 +13868,22 @@ chipcutter --version</code></pre>
                   <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
                   <tbody>
                     <tr>
+                      <td class="col-flag"><code>--file &lt;FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Explicit external <code>.machine.toml</code> file path to edit in place (mutually exclusive with positional <code>&lt;ID&gt;</code>)</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--from-file &lt;FROM_FILE&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Replace machine fields from an existing <code>.machine.toml</code> file before applying field overrides</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--save-file &lt;SAVE_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Save the edited machine definition to an explicit <code>.machine.toml</code> file path instead of user config space</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--name &lt;NAME&gt;</code></td>
@@ -13865,7 +13943,55 @@ chipcutter --version</code></pre>
                       <td class="col-flag"><code>--default-post &lt;DEFAULT_POST&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Update default post-processor profile ID</td>
+                      <td class="col-desc">Update default 3-axis post-processor preset ID (mutually exclusive with <code>--default-post-file</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--default-post-file &lt;DEFAULT_POST_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Update default 3-axis post-processor to an external <code>.post.toml</code> path (mutually exclusive with <code>--default-post</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--default-post-4axis &lt;DEFAULT_POST_4AXIS&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Update default 4-axis post-processor preset ID (mutually exclusive with <code>--default-post-4axis-file</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--default-post-4axis-file &lt;DEFAULT_POST_4AXIS_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Update default 4-axis post-processor to an external <code>.post.toml</code> path (mutually exclusive with <code>--default-post-4axis</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--preamble &lt;PREAMBLE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-sub">repeatable</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Set custom program preamble G-code lines (repeatable; mutually exclusive with <code>--clear-preamble</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--clear-preamble</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Clear custom preamble override so the machine inherits its linked post-processor&#39;s header</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--postamble &lt;POSTAMBLE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-sub">repeatable</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Set custom program postamble G-code lines (repeatable; mutually exclusive with <code>--clear-postamble</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--clear-postamble</code></td>
+                      <td class="col-type"><span class="badge badge-flag">flag</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Clear custom postamble override so the machine inherits its linked post-processor&#39;s footer</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--on-preamble-divergence &lt;ON_PREAMBLE_DIVERGENCE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><div class="meta-line"><span class="meta-label">Default:</span> <code>error</code></div></td>
+                      <td class="col-desc">Policy when switching default post-processor with customized preamble/postamble (<code>keep</code>, <code>overwrite</code>, or <code>error</code>)</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--max-rapid-xy &lt;MAX_RAPID_XY&gt;</code></td>
@@ -14166,12 +14292,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-posts-inspect" data-cmd-slug="cmd-posts-inspect" data-category="libraries-profiles" data-search="chipcutter posts inspect cmd-posts-inspect libraries &amp; profiles inspect full dialect settings for a post profile id or `.post.toml` file path post-processor profile id (e.g. `grbl`, `grblhal_atc`, `linuxcnc`) or `.post.toml` path --config-dir override user configuration root directory (searches `&lt;dir&gt;/posts`) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-posts-inspect" data-cmd-slug="cmd-posts-inspect" data-category="libraries-profiles" data-search="chipcutter posts inspect cmd-posts-inspect libraries &amp; profiles inspect full dialect settings for a post profile id or `.post.toml` file path post-processor preset id (e.g. `grbl`, `grblhal_atc`, `linuxcnc`; mutually exclusive with `--file`) --file explicit external `.post.toml` file path to inspect (mutually exclusive with positional `&lt;id&gt;`) --config-dir override user configuration root directory (searches `&lt;dir&gt;/posts`) --project-dir optional project directory for project-local custom post-processor precedence --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter posts inspect</code>
-                <span class="badge badge-muted">3 args</span>
+                <span class="badge badge-muted">5 args</span>
                 <span class="badge badge-cat">Libraries &amp; Profiles</span>
               </div>
               <div class="cmd-summary-actions">
@@ -14181,7 +14307,7 @@ chipcutter --version</code></pre>
             <div class="cmd-body">
               <p class="cmd-about">Inspect full dialect settings for a post profile ID or <code>.post.toml</code> file path</p>
               <div class="cli-code-wrap">
-                <pre><code>chipcutter posts inspect [OPTIONS] &lt;ID&gt;</code></pre>
+                <pre><code>chipcutter posts inspect [OPTIONS] [ID]</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter posts inspect">Copy</button>
               </div>
               <div class="cmd-subheading">Positional Arguments</div>
@@ -14191,9 +14317,9 @@ chipcutter --version</code></pre>
                   <tbody>
                     <tr>
                       <td class="col-flag"><code>&lt;ID&gt;</code></td>
-                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-type"><span class="badge badge-muted">optional</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Post-processor profile ID (e.g. <code>grbl</code>, <code>grblhal_atc</code>, <code>linuxcnc</code>) or <code>.post.toml</code> path</td>
+                      <td class="col-desc">Post-processor preset ID (e.g. <code>grbl</code>, <code>grblhal_atc</code>, <code>linuxcnc</code>; mutually exclusive with <code>--file</code>)</td>
                     </tr>
                   </tbody>
                 </table>
@@ -14204,10 +14330,22 @@ chipcutter --version</code></pre>
                   <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
                   <tbody>
                     <tr>
+                      <td class="col-flag"><code>--file &lt;FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Explicit external <code>.post.toml</code> file path to inspect (mutually exclusive with positional <code>&lt;ID&gt;</code>)</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--config-dir &lt;CONFIG_DIR&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Override user configuration root directory (searches <code>&lt;dir&gt;/posts</code>)</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--project-dir &lt;PROJECT_DIR&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Optional project directory for project-local custom post-processor precedence</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--json</code></td>
@@ -14288,12 +14426,12 @@ chipcutter --version</code></pre>
             </div>
           </details>
         </article>
-        <article class="cmd-card cmd-depth-1" id="cmd-posts-edit" data-cmd-slug="cmd-posts-edit" data-category="libraries-profiles" data-search="chipcutter posts edit cmd-posts-edit libraries &amp; profiles edit a custom user post-processor profile (built-in profiles are strictly read-only) custom post-processor profile id to edit (built-in ids are rejected with builtinreadonly) --from-file replace profile fields from an existing `.post.toml` file before applying field overrides --name update display name --description update description --extension update output file extension (e.g. `nc`, `ngc`, `gcode`) --units update output units (`mm` or `in`) --coord-decimals update coordinate decimal places --feed-decimals update feedrate decimal places --comment-style update comment syntax (`parentheses` or `semicolon`) --arc-mode update arc center mode (`incremental_ijk`, `absolute_ijk`, or `radius`) --tool-change-mode update tool change mode (`m6`, `split_files_by_tool`, or `ignore_if_single_tool`) --expand-drill-cycles true false update whether canned drill cycles are expanded to g0/g1 moves (`true` or `false`) --rapid-rate update assumed rapid traverse rate (`mm/min`) --accel update assumed axis acceleration (`mm/s^2`) --tool-change-time update assumed tool change duration (`sec`) --max-line-length update maximum g-code line length (`0` clears limit) --config-dir override user configuration root directory (stores posts under `&lt;dir&gt;/posts`) --json emit structured json output to stdout">
+        <article class="cmd-card cmd-depth-1" id="cmd-posts-edit" data-cmd-slug="cmd-posts-edit" data-category="libraries-profiles" data-search="chipcutter posts edit cmd-posts-edit libraries &amp; profiles edit a custom user post-processor profile (built-in profiles are strictly read-only) custom post-processor preset id to edit (built-in ids are rejected with builtinreadonly; mutually exclusive with `--file`) --file explicit external `.post.toml` file path to edit in place (mutually exclusive with positional `&lt;id&gt;`) --from-file replace profile fields from an existing `.post.toml` file before applying field overrides --save-file save the edited post-processor profile to an explicit `.post.toml` file path instead of user config space --name update display name --description update description --extension update output file extension (e.g. `nc`, `ngc`, `gcode`) --units update output units (`mm` or `in`) --coord-decimals update coordinate decimal places --feed-decimals update feedrate decimal places --comment-style update comment syntax (`parentheses` or `semicolon`) --arc-mode update arc center mode (`incremental_ijk`, `absolute_ijk`, or `radius`) --tool-change-mode update tool change mode (`m6`, `split_files_by_tool`, or `ignore_if_single_tool`) --expand-drill-cycles true false update whether canned drill cycles are expanded to g0/g1 moves (`true` or `false`) --rapid-rate update assumed rapid traverse rate (`mm/min`) --accel update assumed axis acceleration (`mm/s^2`) --tool-change-time update assumed tool change duration (`sec`) --max-line-length update maximum g-code line length (`0` clears limit) --config-dir override user configuration root directory (stores posts under `&lt;dir&gt;/posts`) --json emit structured json output to stdout">
           <details class="cmd-details" open>
             <summary class="cmd-summary">
               <div class="cmd-title-row">
                 <code class="cmd-invocation">chipcutter posts edit</code>
-                <span class="badge badge-muted">18 args</span>
+                <span class="badge badge-muted">20 args</span>
                 <span class="badge badge-cat">Libraries &amp; Profiles</span>
               </div>
               <div class="cmd-summary-actions">
@@ -14303,7 +14441,7 @@ chipcutter --version</code></pre>
             <div class="cmd-body">
               <p class="cmd-about">Edit a custom user post-processor profile (built-in profiles are strictly read-only)</p>
               <div class="cli-code-wrap">
-                <pre><code>chipcutter posts edit [OPTIONS] &lt;ID&gt;</code></pre>
+                <pre><code>chipcutter posts edit [OPTIONS] [ID]</code></pre>
                 <button type="button" class="cli-copy-btn" data-copy="chipcutter posts edit">Copy</button>
               </div>
               <div class="cmd-subheading">Positional Arguments</div>
@@ -14313,9 +14451,9 @@ chipcutter --version</code></pre>
                   <tbody>
                     <tr>
                       <td class="col-flag"><code>&lt;ID&gt;</code></td>
-                      <td class="col-type"><span class="badge badge-req">required</span> </td>
+                      <td class="col-type"><span class="badge badge-muted">optional</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
-                      <td class="col-desc">Custom post-processor profile ID to edit (built-in IDs are rejected with BuiltInReadOnly)</td>
+                      <td class="col-desc">Custom post-processor preset ID to edit (built-in IDs are rejected with BuiltInReadOnly; mutually exclusive with <code>--file</code>)</td>
                     </tr>
                   </tbody>
                 </table>
@@ -14326,10 +14464,22 @@ chipcutter --version</code></pre>
                   <thead><tr><th>Flag</th><th>Type</th><th>Default / Values</th><th>Description</th></tr></thead>
                   <tbody>
                     <tr>
+                      <td class="col-flag"><code>--file &lt;FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Explicit external <code>.post.toml</code> file path to edit in place (mutually exclusive with positional <code>&lt;ID&gt;</code>)</td>
+                    </tr>
+                    <tr>
                       <td class="col-flag"><code>--from-file &lt;FROM_FILE&gt;</code></td>
                       <td class="col-type"><span class="badge badge-muted">value</span></td>
                       <td class="col-meta"><span class="meta-empty">—</span></td>
                       <td class="col-desc">Replace profile fields from an existing <code>.post.toml</code> file before applying field overrides</td>
+                    </tr>
+                    <tr>
+                      <td class="col-flag"><code>--save-file &lt;SAVE_FILE&gt;</code></td>
+                      <td class="col-type"><span class="badge badge-muted">value</span></td>
+                      <td class="col-meta"><span class="meta-empty">—</span></td>
+                      <td class="col-desc">Save the edited post-processor profile to an explicit <code>.post.toml</code> file path instead of user config space</td>
                     </tr>
                     <tr>
                       <td class="col-flag"><code>--name &lt;NAME&gt;</code></td>

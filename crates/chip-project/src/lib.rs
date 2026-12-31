@@ -14,6 +14,7 @@ pub(crate) mod nesting;
 pub(crate) mod patterns;
 pub(crate) mod pipeline;
 pub(crate) mod placement;
+pub mod profile_resolution;
 pub mod query;
 pub(crate) mod reload;
 pub mod reports;
@@ -30,9 +31,10 @@ pub use backplot::{
 pub use bundle::{
     BundleError, ChipzExportSummary, ChipzPackOptions, MAX_CHIPZ_ENTRIES, TempExtractGuard,
     compose_setup_cad_document, create_private_temp_extract_dir, export_chipz_bundle,
-    external_or_suspicious_assets_referenced, is_chipz_path, load_primary_cad_for_project,
-    load_project_or_chipz, load_project_part_cads, pack_chipz_bundle_bytes,
-    pack_chipz_bundle_with_options, unpack_chipz_bundle, unpack_chipz_bytes,
+    external_or_suspicious_assets_referenced, is_chipz_path, list_chipz_entry_names,
+    load_primary_cad_for_project, load_project_or_chipz, load_project_part_cads,
+    pack_chipz_bundle_bytes, pack_chipz_bundle_with_options, unpack_chipz_bundle,
+    unpack_chipz_bytes,
 };
 pub use cache::{
     OperationInputHash, ToolpathCache, compute_operation_input_hash,
@@ -45,6 +47,7 @@ pub use chip_fixtures::{
     is_builtin_sample_uri, is_valid_builtin_sample_uri, parse_builtin_sample_uri,
     resolve_builtin_sample_asset_bytes,
 };
+pub use chip_tools::{MachineRef, PostProfileRef, ProfileRefError};
 pub use dispatcher::{
     BatchGenerationReport, GenerationProgressSnapshot, GenerationScope, JobDispatcher,
     format_exec_duration,
@@ -79,6 +82,15 @@ pub use pipeline::{
 pub use placement::{
     AlignPartsReport, ArrangePartsOptions, ArrangePartsReport, ArrangedPartSummary, PartAlignMode,
     PlacementError, SetupArrangeMode, ZGroundMode, parse_part_key_selector, parse_part_selector,
+};
+pub use profile_resolution::{
+    DivergenceStatus, EffectiveMachineGCode, MachineOrigin, PreambleDivergenceReport,
+    PreambleSource, ProfileResolutionError, ResolvedMachine, ResolvedPostProfile,
+    detect_machine_post_preamble_divergence, resolve_effective_machine_gcode,
+    resolve_effective_machine_gcode_in, resolve_effective_post_profile,
+    resolve_machine_default_post_profile_in, resolve_machine_ref_in, resolve_post_profile_ref_in,
+    resolve_project_machine, resolve_project_machine_in, resolve_setup_post_profile,
+    resolve_setup_post_profile_in,
 };
 pub use query::{
     Block123ClearanceReadout, ClampClearanceReadout, FlipJigDowelReadout,

@@ -38,6 +38,7 @@ pub(crate) fn seed_setup_post_profile(
     let _ = app.execute_project_command_headless(ProjectCommand::SetSetupPostProfile {
         setup_idx,
         post_profile: post_profile.into(),
+        post_profile_file: None,
     });
 }
 
@@ -139,6 +140,7 @@ pub(crate) fn seed_workpiece_material(
         display_units: None,
         workpiece_material: Some(workpiece_material),
         machine_id: None,
+        machine_file: None,
         machine_definition: None,
         sync_setups: false,
         apply_matching_presets: false,

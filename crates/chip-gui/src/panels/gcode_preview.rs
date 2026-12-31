@@ -14,7 +14,8 @@ use chip_post::{
 pub use chip_project::{BatchExportSummary, BatchSetupExportItem, export_all_setups_to_dir};
 use chip_project::{
     ProjectDocument, SetupPostRequest, ToolpathCache, build_post_fixture_datum,
-    collect_ready_setup_operations, post_process_project_setup,
+    collect_ready_setup_operations, post_process_project_setup, resolve_project_machine,
+    resolve_setup_post_profile,
 };
 use chip_sim::SimDiagnostic;
 
@@ -151,10 +152,13 @@ impl GCodePreviewPanelState {
         cad_revision.hash(&mut h);
         setup_idx.hash(&mut h);
         project.project_name.hash(&mut h);
+        project.machine_id.hash(&mut h);
+        project.machine_file.hash(&mut h);
         if let Some(setup) = project.setups.get(setup_idx) {
             let hash_snap = cache.snapshot_hashes(project, cad_revision);
             setup.name.hash(&mut h);
             setup.post_profile.hash(&mut h);
+            setup.post_profile_file.hash(&mut h);
             format!("{:?}", setup.wcs_slot).hash(&mut h);
             for (o_idx, op) in setup.operations.iter().enumerate() {
                 op.suppressed.hash(&mut h);
@@ -197,15 +201,32 @@ impl GCodePreviewPanelState {
             return;
         };
 
-        let profile = self
-            .available_profiles
-            .iter()
-            .find(|p| p.id.eq_ignore_ascii_case(&setup.post_profile))
-            .or_else(|| self.available_profiles.first())
-            .cloned();
-        let Some(post_profile) = profile else {
-            self.last_error = Some("No post-processor profile available.".to_string());
-            return;
+        let proj_dir = project_file_path.and_then(Path::parent);
+        let post_profile = match resolve_setup_post_profile(project, setup_idx, proj_dir, None) {
+            Ok(resolved) => resolved.profile,
+            Err(_) => {
+                let mut fallback = self
+                    .available_profiles
+                    .iter()
+                    .find(|p| p.id.eq_ignore_ascii_case(&setup.post_profile))
+                    .or_else(|| self.available_profiles.first())
+                    .cloned();
+                if let Some(ref mut prof) = fallback
+                    && let Ok(rm) = resolve_project_machine(project, proj_dir)
+                {
+                    if let Some(ref hdr) = rm.machine.program_header_override {
+                        prof.program_header = hdr.clone();
+                    }
+                    if let Some(ref ftr) = rm.machine.program_footer_override {
+                        prof.program_footer = ftr.clone();
+                    }
+                }
+                let Some(prof) = fallback else {
+                    self.last_error = Some("No post-processor profile available.".to_string());
+                    return;
+                };
+                prof
+            }
         };
 
         let proj_label = project_file_path
@@ -271,14 +292,34 @@ impl GCodePreviewPanelState {
         } else {
             let proj_dir = project_file_path.and_then(Path::parent);
             self.ensure_profiles_loaded(proj_dir);
-            owned_profile = self
-                .available_profiles
-                .iter()
-                .find(|p| p.id.eq_ignore_ascii_case(&setup.post_profile))
-                .cloned()
-                .ok_or_else(|| PostError::UnknownProfile {
-                    id_or_path: setup.post_profile.clone(),
-                })?;
+            owned_profile = match resolve_setup_post_profile(project, setup_idx, proj_dir, None) {
+                Ok(resolved) => resolved.profile,
+                Err(err) => {
+                    if setup.post_profile_file.is_some() || project.machine_file.is_some() {
+                        return Err(PostError::Parse {
+                            source_name: setup.name.clone(),
+                            message: err.to_string(),
+                        });
+                    }
+                    let mut fallback = self
+                        .available_profiles
+                        .iter()
+                        .find(|p| p.id.eq_ignore_ascii_case(&setup.post_profile))
+                        .cloned()
+                        .ok_or_else(|| PostError::UnknownProfile {
+                            id_or_path: setup.post_profile.clone(),
+                        })?;
+                    if let Ok(rm) = resolve_project_machine(project, proj_dir) {
+                        if let Some(ref hdr) = rm.machine.program_header_override {
+                            fallback.program_header = hdr.clone();
+                        }
+                        if let Some(ref ftr) = rm.machine.program_footer_override {
+                            fallback.program_footer = ftr.clone();
+                        }
+                    }
+                    fallback
+                }
+            };
             &owned_profile
         };
 

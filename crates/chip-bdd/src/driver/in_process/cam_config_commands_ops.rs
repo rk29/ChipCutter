@@ -173,6 +173,7 @@ impl InProcessDriver {
                     ProjectCommand::SetSetupPostProfile {
                         setup_idx,
                         post_profile,
+                        post_profile_file: None,
                     },
                 )?;
                 Ok(CamConfigCommandOutcome::SetupUpdated)
@@ -213,6 +214,7 @@ impl InProcessDriver {
                     SetupConfigFault::BlankPostProfile => ProjectCommand::SetSetupPostProfile {
                         setup_idx,
                         post_profile: "   ".to_string(),
+                        post_profile_file: None,
                     },
                     SetupConfigFault::NonFiniteStockTransform => {
                         ProjectCommand::ConfigureSetupStock {

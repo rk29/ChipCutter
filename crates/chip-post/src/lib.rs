@@ -11,6 +11,7 @@ pub(crate) mod partition;
 pub(crate) mod profile;
 pub(crate) mod rotary;
 
+pub use chip_tools::{PostProfileRef, ProfileRefError};
 pub use commands::{PostProfileCommand, PostProfileError, PostProfileOutcome, PostProfileSession};
 pub use emitter::post_process_setup;
 pub use partition::{

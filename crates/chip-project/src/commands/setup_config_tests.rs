@@ -21,6 +21,7 @@ fn three_setup_carryover_session() -> ProjectSession {
         work_offset: None,
         explicit_id: Some("setup_2".into()),
         post_profile: None,
+        post_profile_file: None,
     })
     .unwrap();
     s.execute(Cmd::AddSetup {
@@ -28,6 +29,7 @@ fn three_setup_carryover_session() -> ProjectSession {
         work_offset: None,
         explicit_id: Some("setup_3".into()),
         post_profile: None,
+        post_profile_file: None,
     })
     .unwrap();
     s.execute(Cmd::AddSetup {
@@ -35,6 +37,7 @@ fn three_setup_carryover_session() -> ProjectSession {
         work_offset: None,
         explicit_id: Some("setup_ind".into()),
         post_profile: None,
+        post_profile_file: None,
     })
     .unwrap();
     let (mut doc, hist) = s.into_parts();
@@ -282,6 +285,7 @@ fn configure_rotary_post_target_bodies_and_carryover_cycles() {
         s.execute(Cmd::SetSetupPostProfile {
             setup_idx: 0,
             post_profile: "   ".into(),
+            post_profile_file: None,
         }),
         Err(ErrKind::EmptyName {
             entity: "post profile"
@@ -291,6 +295,7 @@ fn configure_rotary_post_target_bodies_and_carryover_cycles() {
         .execute(Cmd::SetSetupPostProfile {
             setup_idx: 0,
             post_profile: "  linuxcnc  ".into(),
+            post_profile_file: None,
         })
         .unwrap();
     assert_eq!(

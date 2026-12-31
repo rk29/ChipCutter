@@ -479,6 +479,7 @@ impl ChipCutterApp {
                             work_offset: None,
                             explicit_id: None,
                             post_profile: None,
+                            post_profile_file: None,
                         })
                 {
                     tab.selection.active_setup_idx = setup_idx;
@@ -897,6 +898,7 @@ impl ChipCutterApp {
                                 .execute_command(ProjectCommand::SetSetupPostProfile {
                                     setup_idx: s_idx,
                                     post_profile: pid,
+                                    post_profile_file: None,
                                 })
                                 .is_ok()
                             {

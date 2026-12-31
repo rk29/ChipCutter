@@ -9,21 +9,20 @@ use std::{
 use chip_demos::SAMPLE_CATALOG;
 use chip_machines::load_available_machines_in;
 use chip_post::{
-    PostProfileSource, load_available_post_profiles_in, resolve_post_profile_cli_override,
-    validate_safe_output_filename,
+    PostProfileSource, load_available_post_profiles_in, validate_safe_output_filename,
 };
 use chip_project::{
-    AllSetupsSimRequest, BatchGenerationReport, GenerationScope, ProjectDocument, ProjectQuery,
-    ProjectSession, QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest, ToolpathCache,
-    analyze_project_machinability, compute_operation_input_hash, export_chipz_bundle,
-    post_process_project_setup,
+    AllSetupsSimRequest, BatchGenerationReport, GenerationScope, PostProfileRef, ProjectDocument,
+    ProjectQuery, ProjectSession, QueryContext, QueryOutcome, SetupPostRequest, SetupSimRequest,
+    ToolpathCache, analyze_project_machinability, compute_operation_input_hash,
+    export_chipz_bundle, post_process_project_setup,
     reports::{
         BuildFileSummaryJson, BuildSummaryJson, ClExportBundle, ClExportOperation, ClExportSetup,
         GenerateErrorJson, GenerateOpSummaryJson, GenerateReportJson, ProjectSimReportJson,
         SetupSimReportJson, build_gcode_file_stem,
     },
-    resolve_setup_kinematics, setup_requires_volumetric_sim, simulate_all_setups_with_parts,
-    simulate_project_setup_with_parts, unpack_chipz_bundle,
+    resolve_setup_kinematics, resolve_setup_post_profile_in, setup_requires_volumetric_sim,
+    simulate_all_setups_with_parts, simulate_project_setup_with_parts, unpack_chipz_bundle,
     validate_project_with_machine_and_parts,
 };
 use chip_sim::{
@@ -116,7 +115,15 @@ pub(crate) fn tool_validate(
     ctx: &McpSessionContext,
     args: &Value,
 ) -> Result<Value, String> {
-    let explicit_machine_arg = arg_str(args, "machine");
+    let explicit_machine_id = arg_str(args, "machine");
+    let explicit_machine_file = arg_str(args, "machine_file");
+    if explicit_machine_id.is_some() && explicit_machine_file.is_some() {
+        return Err(
+            "ambiguous machine reference: provide either `machine` or `machine_file`, not both"
+                .to_string(),
+        );
+    }
+    let explicit_machine_arg = explicit_machine_file.or(explicit_machine_id);
     let machine = resolve_machine_for_session(session.doc(), ctx, explicit_machine_arg)?;
     let report = validate_project_with_machine_and_parts(
         session.doc(),
@@ -986,7 +993,23 @@ pub(crate) fn tool_build_gcode(
 ) -> Result<Value, String> {
     let out_dir = PathBuf::from(req_str(args, "output_dir")?);
     let allow_warnings = arg_bool(args, "allow_warnings").unwrap_or(false);
-    let post_override = arg_str(args, "post");
+    let post_id_arg = arg_str(args, "post").or_else(|| arg_str(args, "post_profile"));
+    let post_file_arg = arg_str(args, "post_profile_file");
+    let explicit_post_override = match (post_id_arg, post_file_arg) {
+        (Some(id), Some(file)) => {
+            return Err(chip_project::ProfileRefError::AmbiguousPostReference {
+                context: "build_gcode".to_string(),
+                preset_id: id.to_string(),
+                file_path: file.to_string(),
+            }
+            .to_string());
+        }
+        (Some(id), None) => Some(PostProfileRef::preset_id(id).map_err(|e| e.to_string())?),
+        (None, Some(file)) => {
+            Some(PostProfileRef::explicit_file_arg(file).map_err(|e| e.to_string())?)
+        }
+        (None, None) => None,
+    };
     let backend_choice = match arg_str(args, "backend") {
         Some(raw) => SimComputeBackendChoice::from_str_loose(raw)?,
         None => SimComputeBackendChoice::Auto,
@@ -1102,23 +1125,23 @@ pub(crate) fn tool_build_gcode(
             ));
         }
 
-        // 4. Post-process verified CL-data to G-code files
-        let post_key = post_override.unwrap_or(&project.setups[si].post_profile);
-        let profile = {
-            let user_posts = load_available_post_profiles_in(
-                ctx.user_posts_dir().as_deref(),
-                ctx.project_dir.as_deref(),
-            );
-            if let Some(found) = user_posts
-                .into_iter()
-                .find(|p| p.id.eq_ignore_ascii_case(post_key))
-            {
-                found
-            } else {
-                resolve_post_profile_cli_override(post_key, ctx.project_dir.as_deref())
-                    .map_err(|e| format!("failed to resolve post profile '{post_key}': {e}"))?
-            }
-        };
+        // 4. Post-process verified CL-data to G-code files (applying machine preamble/postamble
+        //    overrides unless an explicit post / post_profile_file override was supplied)
+        let resolved_post = resolve_setup_post_profile_in(
+            project,
+            si,
+            ctx.project_dir.as_deref(),
+            ctx.user_machines_dir().as_deref(),
+            ctx.user_posts_dir().as_deref(),
+            explicit_post_override.as_ref(),
+        )
+        .map_err(|e| {
+            format!(
+                "failed to resolve post profile for setup '{}': {e}",
+                project.setups[si].name
+            )
+        })?;
+        let profile = resolved_post.profile;
 
         if profile.source == PostProfileSource::ProjectOrBundle {
             build_warnings.push(format!(

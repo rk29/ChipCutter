@@ -259,6 +259,7 @@ impl ChipCutterApp {
         let cmd = ProjectCommand::SetSetupPostProfile {
             setup_idx,
             post_profile,
+            post_profile_file: None,
         };
         self.run_setup_tab_cmd(ctx, setup_idx, SetupTab::Wcs, false, cmd)
             .map(|_| ())
@@ -691,6 +692,7 @@ impl ChipCutterApp {
             display_units,
             workpiece_material,
             machine_id,
+            machine_file: None,
             machine_definition,
             sync_setups,
             apply_matching_presets,
@@ -727,6 +729,7 @@ impl ChipCutterApp {
     ) -> Result<(), String> {
         let cmd = ProjectCommand::SwapProjectMachine {
             target_machine_id,
+            target_machine_file: None,
             target_machine_definition,
             sync_setups,
             choices,

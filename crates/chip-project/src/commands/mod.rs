@@ -125,6 +125,8 @@ pub enum ProjectCommand {
         explicit_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         post_profile: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post_profile_file: Option<String>,
     },
     /// Duplicates `doc.setups[setup_idx]` directly below it with a unique ID, the first unused
     /// `G54..=G59` work offset slot, and all cloned operations marked `Dirty`.
@@ -221,11 +223,15 @@ pub enum ProjectCommand {
         setup_idx: usize,
         rotary: RotaryConfig,
     },
-    /// Updates `doc.setups[setup_idx].post_profile` to a trimmed non-empty post profile ID
-    /// without marking existing `Clean` toolpaths `Dirty`.
+    /// Updates `doc.setups[setup_idx]` post-processor reference (mutually exclusive `post_profile`
+    /// preset ID vs. `post_profile_file` relative `.post.toml` path) without marking existing
+    /// `Clean` toolpaths `Dirty`.
     SetSetupPostProfile {
         setup_idx: usize,
+        #[serde(default)]
         post_profile: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post_profile_file: Option<String>,
     },
     /// Sets canonicalized (sorted & deduplicated) `target_bodies` on `doc.setups[setup_idx]`
     /// with transitive carryover invalidation.
@@ -631,6 +637,8 @@ pub enum ProjectCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine_file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         machine_definition: Option<Box<MachineDefinition>>,
         #[serde(default)]
         sync_setups: bool,
@@ -655,7 +663,10 @@ pub enum ProjectCommand {
     /// unused cutters (sparing active clearing tools), and invalidating affected ops + Rest +
     /// transitive carryover dependents.
     SwapProjectMachine {
+        #[serde(default)]
         target_machine_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_machine_file: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_machine_definition: Option<Box<MachineDefinition>>,
         #[serde(default = "default_true_bool")]
@@ -942,6 +953,7 @@ pub struct UpdateProjectPropertiesBuilder {
     display_units: Option<DisplayUnit>,
     workpiece_material: Option<ProjectMaterialSelection>,
     machine_id: Option<String>,
+    machine_file: Option<String>,
     machine_definition: Option<Box<MachineDefinition>>,
     sync_setups: bool,
     apply_matching_presets: bool,
@@ -975,6 +987,13 @@ impl UpdateProjectPropertiesBuilder {
     #[must_use]
     pub fn with_machine_id(mut self, machine_id: impl Into<String>) -> Self {
         self.machine_id = Some(machine_id.into());
+        self
+    }
+
+    /// Sets the target relative external `.machine.toml` path.
+    #[must_use]
+    pub fn with_machine_file(mut self, machine_file: impl Into<String>) -> Self {
+        self.machine_file = Some(machine_file.into());
         self
     }
 
@@ -1021,6 +1040,7 @@ impl UpdateProjectPropertiesBuilder {
             display_units: self.display_units,
             workpiece_material: self.workpiece_material,
             machine_id: self.machine_id,
+            machine_file: self.machine_file,
             machine_definition: self.machine_definition,
             sync_setups: self.sync_setups,
             apply_matching_presets: self.apply_matching_presets,

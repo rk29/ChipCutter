@@ -88,6 +88,10 @@ pub struct NewProjectSpec {
     /// Optional target CNC machine ID resolved when `machine_definition` is `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
+    /// Optional explicit relative external `.machine.toml` path (mutually exclusive with
+    /// `machine_id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_file: Option<String>,
     /// Optional pre-resolved [`MachineDefinition`] (e.g., loaded via custom `.machine.toml` path
     /// or GUI machine catalog).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,6 +129,7 @@ impl NewProjectSpec {
             name: name.into(),
             display_units: DisplayUnit::Millimeter,
             machine_id: None,
+            machine_file: None,
             machine_definition: None,
             workpiece_material: None,
             pure_2d: false,
@@ -267,20 +272,39 @@ impl ProjectSession {
     pub fn create_new(spec: NewProjectSpec) -> Result<Self, CommandError> {
         let name = validate_trimmed_name(&spec.name, "project")?;
 
+        let explicit_machine_ref = chip_tools::MachineRef::from_raw_fields(
+            spec.machine_id.as_deref(),
+            spec.machine_file.as_deref(),
+        )?;
         let resolved_machine: Option<MachineDefinition> = match spec.machine_definition {
             Some(m) => Some(*m),
-            None => match spec.machine_id {
-                Some(raw_id) => {
-                    let trimmed = raw_id.trim();
-                    if trimmed.is_empty() {
-                        return Err(CommandError::UnknownMachine { machine_id: raw_id });
-                    }
-                    let m =
-                        resolve_machine_definition_in(trimmed, None, spec.config_dir.as_deref())
-                            .map_err(|_| CommandError::UnknownMachine {
-                                machine_id: trimmed.to_string(),
-                            })?;
+            None => match &explicit_machine_ref {
+                Some(chip_tools::MachineRef::PresetId(id)) => {
+                    let m = resolve_machine_definition_in(id, None, spec.config_dir.as_deref())
+                        .map_err(|_| CommandError::UnknownMachine {
+                            machine_id: id.clone(),
+                        })?;
                     Some(m)
+                }
+                Some(mref @ chip_tools::MachineRef::File(_)) => {
+                    let rm = crate::profile_resolution::resolve_machine_ref_in(
+                        mref, None, None, false,
+                    )
+                    .map_err(|e| match e {
+                        crate::profile_resolution::ProfileResolutionError::ProfileRef(pr) => {
+                            CommandError::ProfileRef(pr)
+                        }
+                        crate::profile_resolution::ProfileResolutionError::MissingExternalProfileFile {
+                            kind,
+                            path,
+                            ..
+                        } => CommandError::MissingExternalProfileFile { kind, path },
+                        other => CommandError::InvalidProperty {
+                            field: "machine_file",
+                            reason: other.to_string(),
+                        },
+                    })?;
+                    Some(rm.machine)
                 }
                 None => None,
             },
@@ -394,7 +418,9 @@ impl ProjectSession {
         }
 
         if let Some(ref machine) = resolved_machine {
-            doc.apply_machine_defaults(machine, true);
+            let mref = explicit_machine_ref
+                .unwrap_or_else(|| chip_tools::MachineRef::PresetId(machine.id.clone()));
+            doc.apply_machine_defaults_with_ref(machine, mref, true);
         }
         if let Some(mat) = spec.workpiece_material {
             doc.workpiece_material = Some(mat);

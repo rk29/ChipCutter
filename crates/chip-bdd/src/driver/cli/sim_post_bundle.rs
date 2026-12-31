@@ -415,8 +415,8 @@ impl CliDriver {
         let out_dir = dir.join("gcode_out");
 
         // Write custom post profile to a `.post.toml` file when not built-in (or modified clone).
-        let post_arg = if req.post_profile.is_builtin {
-            req.post_profile.id.clone()
+        let (post_flag, post_arg) = if req.post_profile.is_builtin {
+            ("--post", req.post_profile.id.clone())
         } else {
             let toml_text = toml::to_string_pretty(req.post_profile)
                 .map_err(|e| StepError::Execution(format!("serialize custom post profile: {e}")))?;
@@ -425,7 +425,7 @@ impl CliDriver {
                 &format!("{}.post.toml", req.post_profile.id),
                 toml_text.as_bytes(),
             )?;
-            post_path.to_string_lossy().into_owned()
+            ("--post-file", post_path.to_string_lossy().into_owned())
         };
 
         let setup_id = setup_id_at(req.project, req.setup_idx)?;
@@ -433,7 +433,7 @@ impl CliDriver {
         let out_arg = out_dir.to_string_lossy();
 
         let out = run_cli(
-            &cli_args!("build" proj_arg "-o" out_arg "--setup" setup_id "--post" post_arg "--allow-warnings"),
+            &cli_args!("build" proj_arg "-o" out_arg "--setup" setup_id post_flag post_arg "--allow-warnings"),
         );
         if !out.success() {
             return Ok(Err(cli_error_text(&out)));

@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use chip_post::{
     ArcCenterMode, CommentStyle, PostError, PostProfile, PostProfileCommand, PostProfileOutcome,
-    PostProfileSession, PostProfileSource, PostUnits, ToolChangeMode, export_post_profile_to_path,
-    is_builtin_post_id, load_available_post_profiles, load_available_post_profiles_in,
-    user_post_profiles_dir,
+    PostProfileRef, PostProfileSession, PostProfileSource, PostUnits, ToolChangeMode,
+    export_post_profile_to_path, is_builtin_post_id, load_available_post_profiles,
+    load_available_post_profiles_in, user_post_profiles_dir,
 };
 use clap::{Args, Subcommand};
 use serde::Serialize;
@@ -44,11 +44,18 @@ pub struct PostsListArgs {
 
 #[derive(Debug, Args)]
 pub struct PostsInspectArgs {
-    /// Post-processor profile ID (e.g. `grbl`, `grblhal_atc`, `linuxcnc`) or `.post.toml` path.
-    pub id: String,
+    /// Post-processor preset ID (e.g. `grbl`, `grblhal_atc`, `linuxcnc`; mutually exclusive with `--file`).
+    #[arg(conflicts_with = "file")]
+    pub id: Option<String>,
+    /// Explicit external `.post.toml` file path to inspect (mutually exclusive with positional `<ID>`).
+    #[arg(long, conflicts_with = "id")]
+    pub file: Option<PathBuf>,
     /// Override user configuration root directory (searches `<dir>/posts`).
     #[arg(long)]
     pub config_dir: Option<PathBuf>,
+    /// Optional project directory for project-local custom post-processor precedence.
+    #[arg(long)]
+    pub project_dir: Option<PathBuf>,
     /// Emit structured JSON output to stdout.
     #[arg(long)]
     pub json: bool,
@@ -73,11 +80,18 @@ pub struct PostsCloneArgs {
 
 #[derive(Debug, Args)]
 pub struct PostsEditArgs {
-    /// Custom post-processor profile ID to edit (built-in IDs are rejected with BuiltInReadOnly).
-    pub id: String,
+    /// Custom post-processor preset ID to edit (built-in IDs are rejected with BuiltInReadOnly; mutually exclusive with `--file`).
+    #[arg(conflicts_with = "file")]
+    pub id: Option<String>,
+    /// Explicit external `.post.toml` file path to edit in place (mutually exclusive with positional `<ID>`).
+    #[arg(long, conflicts_with = "id")]
+    pub file: Option<PathBuf>,
     /// Replace profile fields from an existing `.post.toml` file before applying field overrides.
     #[arg(long)]
     pub from_file: Option<PathBuf>,
+    /// Save the edited post-processor profile to an explicit `.post.toml` file path instead of user config space.
+    #[arg(long = "save-file")]
+    pub save_file: Option<PathBuf>,
     /// Update display name.
     #[arg(long)]
     pub name: Option<String>,
@@ -326,7 +340,38 @@ pub fn run_posts_inspect(
         .as_deref()
         .map(|d| d.join("posts"))
         .or_else(user_post_profiles_dir);
-    let p = resolve_post_in(&args.id, user_dir.as_deref())?;
+    let p = match (args.id.as_deref(), args.file.as_deref()) {
+        (Some(id), Some(file)) => {
+            return Err(Box::new(
+                chip_post::ProfileRefError::AmbiguousPostReference {
+                    context: "posts inspect".to_string(),
+                    preset_id: id.to_string(),
+                    file_path: file.display().to_string(),
+                },
+            ));
+        }
+        (Some(id), None) => {
+            let pref = PostProfileRef::preset_id(id)?;
+            let available =
+                load_available_post_profiles_in(user_dir.as_deref(), args.project_dir.as_deref());
+            available
+                .into_iter()
+                .find(|p| p.id.eq_ignore_ascii_case(pref.as_str()))
+                .ok_or_else(|| PostError::UnknownProfile {
+                    id_or_path: pref.as_str().to_string(),
+                })?
+        }
+        (None, Some(file)) => {
+            let _ = PostProfileRef::explicit_file_arg(file.to_string_lossy())?;
+            let mut prof = PostProfile::load_from_path(file)?;
+            prof.is_builtin = false;
+            prof.source = PostProfileSource::ExplicitFile;
+            prof
+        }
+        (None, None) => {
+            return Err("either a post preset <ID> or --file <PATH> is required".into());
+        }
+    };
 
     if args.json {
         crate::cli_println!("{}", serde_json::to_string_pretty(&wrap_profile(p))?);
@@ -446,15 +491,48 @@ pub fn run_posts_clone(args: PostsCloneArgs) -> Result<CliExitCode, Box<dyn std:
 
 #[inline(never)]
 pub fn run_posts_edit(args: PostsEditArgs) -> Result<CliExitCode, Box<dyn std::error::Error>> {
-    if is_builtin_post_id(&args.id) {
-        return Err(Box::new(PostError::BuiltInReadOnly { id: args.id }));
-    }
     let user_dir = resolve_posts_user_dir(args.config_dir.as_deref())?;
     let mut session = PostProfileSession::load(Some(user_dir.clone()), None);
-    let mut profile = resolve_post_in(&args.id, Some(&user_dir))?;
-    if profile.is_builtin {
-        return Err(Box::new(PostError::BuiltInReadOnly { id: profile.id }));
-    }
+    let (mut profile, editing_file_path) = match (args.id.as_deref(), args.file.as_deref()) {
+        (Some(id), Some(file)) => {
+            return Err(Box::new(
+                chip_post::ProfileRefError::AmbiguousPostReference {
+                    context: "posts edit".to_string(),
+                    preset_id: id.to_string(),
+                    file_path: file.display().to_string(),
+                },
+            ));
+        }
+        (Some(id), None) => {
+            let pref = PostProfileRef::preset_id(id)?;
+            if is_builtin_post_id(pref.as_str()) {
+                return Err(Box::new(PostError::BuiltInReadOnly {
+                    id: pref.as_str().to_string(),
+                }));
+            }
+            let available = load_available_post_profiles_in(Some(&user_dir), None);
+            let loaded = available
+                .into_iter()
+                .find(|p| p.id.eq_ignore_ascii_case(pref.as_str()))
+                .ok_or_else(|| PostError::UnknownProfile {
+                    id_or_path: pref.as_str().to_string(),
+                })?;
+            if loaded.is_builtin {
+                return Err(Box::new(PostError::BuiltInReadOnly { id: loaded.id }));
+            }
+            (loaded, None)
+        }
+        (None, Some(file)) => {
+            let _ = PostProfileRef::explicit_file_arg(file.to_string_lossy())?;
+            let mut loaded = PostProfile::load_from_path(file)?;
+            loaded.is_builtin = false;
+            loaded.source = PostProfileSource::ExplicitFile;
+            (loaded, Some(file.to_path_buf()))
+        }
+        (None, None) => {
+            return Err("either a custom post preset <ID> or --file <PATH> is required".into());
+        }
+    };
 
     if let Some(from_file) = &args.from_file {
         let mut replacement = PostProfile::load_from_path(from_file)?;
@@ -517,17 +595,33 @@ pub fn run_posts_edit(args: PostsEditArgs) -> Result<CliExitCode, Box<dyn std::e
     }
 
     profile.is_builtin = false;
-    profile.source = PostProfileSource::UserConfig;
-    let out = session.execute(PostProfileCommand::SaveUserPostProfile {
-        profile: Box::new(profile),
-    })?;
-    let (profile, saved) = match out {
-        PostProfileOutcome::ProfileSaved {
-            profile,
-            persisted_path,
-            ..
-        } => (*profile, persisted_path.unwrap_or(user_dir)),
-        _ => return Err("unexpected outcome from SaveUserPostProfile".into()),
+    let target_file = args.save_file.or(editing_file_path);
+    let (profile, saved) = if let Some(dest_file) = target_file {
+        profile.source = PostProfileSource::ExplicitFile;
+        let out = session.execute(PostProfileCommand::SavePostProfileToFile {
+            profile: Box::new(profile),
+            target_path: dest_file,
+        })?;
+        match out {
+            PostProfileOutcome::ProfileSavedToFile {
+                profile,
+                target_path,
+            } => (*profile, target_path),
+            _ => return Err("unexpected outcome from SavePostProfileToFile".into()),
+        }
+    } else {
+        profile.source = PostProfileSource::UserConfig;
+        let out = session.execute(PostProfileCommand::SaveUserPostProfile {
+            profile: Box::new(profile),
+        })?;
+        match out {
+            PostProfileOutcome::ProfileSaved {
+                profile,
+                persisted_path,
+                ..
+            } => (*profile, persisted_path.unwrap_or(user_dir)),
+            _ => return Err("unexpected outcome from SaveUserPostProfile".into()),
+        }
     };
 
     if args.json {

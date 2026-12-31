@@ -15,6 +15,7 @@ pub(crate) mod models_persistence_commands_ops;
 pub(crate) mod nesting_patterns_ops;
 mod orientation_workholding;
 pub(crate) mod part_placement_ops;
+mod portable_profiles_ops;
 pub(crate) mod project_tools_sketch_commands_ops;
 pub(crate) mod sim_playback_ops;
 mod sim_post_bundle;

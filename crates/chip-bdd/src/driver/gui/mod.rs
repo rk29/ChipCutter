@@ -24,6 +24,7 @@ mod models_persistence_commands_ops;
 mod nesting_patterns_ops;
 mod orientation_workholding;
 mod part_placement_ops;
+mod portable_profiles_ops;
 pub(crate) mod precondition_seeders;
 mod project_tools_sketch_commands_ops;
 pub(crate) mod shell_panels_coverage;
