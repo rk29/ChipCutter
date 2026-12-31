@@ -189,6 +189,76 @@ impl ChipCutterApp {
                     active_job,
                     active_job_label,
                 )
+            } else if let Some(bp_tab) = self.tab_manager.active_backplot_tab() {
+                let units_label = match self.display_unit() {
+                    DisplayUnit::Millimeter => "mm",
+                    DisplayUnit::Inch => "in",
+                };
+                let status_tag = if bp_tab.session.worker_in_flight {
+                    "[NC] VERIFYING".to_string()
+                } else if bp_tab.session.passed() == Some(true) {
+                    let warns = bp_tab.session.warning_count();
+                    if warns > 0 {
+                        format!("[NC] PASS ({warns} warn)")
+                    } else {
+                        "[NC] PASS".to_string()
+                    }
+                } else if bp_tab.session.passed() == Some(false) {
+                    format!("[NC] FAIL ({} err)", bp_tab.session.critical_error_count())
+                } else {
+                    "[NC] READY".to_string()
+                };
+                let engine_lbl = bp_tab.session.engine.label();
+                let backend_lbl = if let Some(sim) = bp_tab
+                    .session
+                    .last_report
+                    .as_ref()
+                    .and_then(|r| r.sim_result.as_ref())
+                {
+                    if sim.active_backend.is_gpu {
+                        "GPU"
+                    } else {
+                        "CPU"
+                    }
+                } else {
+                    match bp_tab.session.backend_choice {
+                        SimComputeBackendChoice::Auto => "Auto",
+                        SimComputeBackendChoice::Cpu => "CPU",
+                        SimComputeBackendChoice::Gpu => "GPU",
+                    }
+                };
+                let cursor_tail = bp_tab
+                    .session
+                    .active_line
+                    .map(|ln| {
+                        if let Some(tip) = bp_tab.session.active_cutter_tip_wcs() {
+                            format!(" | L{ln} ({:.1},{:.1},{:.1})", tip.x, tip.y, tip.z)
+                        } else {
+                            format!(" | L{ln}")
+                        }
+                    })
+                    .unwrap_or_default();
+                let (active_job, active_job_label) = if bp_tab.session.worker_in_flight {
+                    (
+                        Some(StatusBarJobKind::Simulating),
+                        Some("Verifying G-code...".to_string()),
+                    )
+                } else {
+                    (None, None)
+                };
+                (
+                    false,
+                    format!(
+                        "Backplot: {} ({} lines)",
+                        bp_tab.display_title(),
+                        bp_tab.session.raw_lines.len()
+                    ),
+                    status_tag,
+                    units_label,
+                    format!("{engine_lbl} ({backend_lbl}){cursor_tail}"),
+                    active_job,
+                    active_job_label,
+                )
             } else if let Some(mt) = self.tab_manager.active_machine_tab() {
                 (
                     mt.is_dirty(),

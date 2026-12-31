@@ -50,6 +50,43 @@ impl ChipCutterApp {
         let active_tab_id = self.tab_manager.active_tab_id().map(|id| id.0);
         let welcome_view = self.tab_manager.is_welcome_view();
 
+        if let Some(bp_tab) = self.tab_manager.active_backplot_tab() {
+            let (eye, _, _, _) = bp_tab.camera.basis();
+            let backplot_file = bp_tab
+                .session
+                .file_path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .or_else(|| {
+                    (!bp_tab.session.source_label.is_empty())
+                        .then(|| bp_tab.session.source_label.clone())
+                });
+            return json!({
+                "welcome_view": welcome_view,
+                "active_tab_id": active_tab_id,
+                "tabs": tabs_json,
+                "workspace_mode": WorkspaceMode::GCodeBackplot.as_slug(),
+                "backplot_file": backplot_file,
+                "active_gcode_line": bp_tab.session.active_line,
+                "backplot_passed": bp_tab.session.passed(),
+                "project_path": Value::Null,
+                "project_name": Value::Null,
+                "part_model_ids": [],
+                "selected_setup_part": Value::Null,
+                "is_dirty": false,
+                "active_setup_idx": Value::Null,
+                "active_setup_id": Value::Null,
+                "camera": {
+                    "eye_mm": [eye.x, eye.y, eye.z],
+                    "target_mm": [bp_tab.camera.target_mm.x, bp_tab.camera.target_mm.y, bp_tab.camera.target_mm.z],
+                    "distance_mm": bp_tab.camera.distance_mm,
+                    "yaw_rad": bp_tab.camera.yaw_rad,
+                    "pitch_rad": bp_tab.camera.pitch_rad,
+                    "orthographic": bp_tab.camera.projection.is_orthographic(),
+                },
+            });
+        }
+
         let Some(tab) = self.tab_manager.active_tab() else {
             return json!({
                 "welcome_view": welcome_view,
@@ -88,29 +125,6 @@ impl ChipCutterApp {
             .map_or(0, |r| r.diagnostics.len());
         let active_stock_mode = tab.sim_panel.effective_stock_display_mode();
 
-        let backplot_file = if tab.workspace_mode == WorkspaceMode::GCodeBackplot {
-            tab.backplot
-                .file_path
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .or_else(|| {
-                    (!tab.backplot.source_label.is_empty())
-                        .then(|| tab.backplot.source_label.clone())
-                })
-        } else {
-            None
-        };
-        let active_gcode_line = if tab.workspace_mode == WorkspaceMode::GCodeBackplot {
-            tab.backplot.active_line
-        } else {
-            None
-        };
-        let backplot_passed = if tab.workspace_mode == WorkspaceMode::GCodeBackplot {
-            tab.backplot.passed()
-        } else {
-            None
-        };
-
         let part_model_ids: Vec<&str> = tab
             .project()
             .models
@@ -129,10 +143,10 @@ impl ChipCutterApp {
             "welcome_view": welcome_view,
             "active_tab_id": active_tab_id,
             "tabs": tabs_json,
-            "workspace_mode": tab.workspace_mode.as_slug(),
-            "backplot_file": backplot_file,
-            "active_gcode_line": active_gcode_line,
-            "backplot_passed": backplot_passed,
+            "workspace_mode": WorkspaceMode::CamProject.as_slug(),
+            "backplot_file": Value::Null,
+            "active_gcode_line": Value::Null,
+            "backplot_passed": Value::Null,
             "project_path": tab.session.project_file_path.as_ref().map(|p| p.display().to_string()),
             "project_name": tab.project().project_name,
             "part_model_ids": part_model_ids,
@@ -724,7 +738,6 @@ impl ChipCutterApp {
 
         self.sync_viewport_scene_state();
         if let Some(tab) = self.tab_manager.active_tab_mut()
-            && tab.workspace_mode == WorkspaceMode::CamProject
             && tab.sim_panel.show_simulation
             && tab.sim_panel.active_result.is_some()
         {
@@ -976,7 +989,10 @@ impl ChipCutterApp {
             .and_then(Value::as_bool)
             .unwrap_or(true);
 
-        self.ensure_active_tab();
+        if let Some(ref p) = file_path {
+            self.record_recent_file(p);
+        }
+        self.open_gcode_backplot_text(source_label.clone(), file_path.clone(), gcode_text, ctx);
 
         if let Some(target_raw) = json_str(args, "target_path")
             .map(str::trim)
@@ -990,19 +1006,21 @@ impl ChipCutterApp {
             self.clear_backplot_target_cad();
         }
 
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.backplot.tool_overrides = tool_overrides;
-            tab.backplot.stock_spec = stock_spec;
-            tab.backplot.engine = engine;
-            tab.backplot.resolution = resolution;
-            tab.backplot.backend_choice = backend_choice;
+        if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+            bp_tab.session.tool_overrides = tool_overrides;
+            bp_tab.session.stock_spec = stock_spec;
+            bp_tab.session.engine = engine;
+            bp_tab.session.resolution = resolution;
+            bp_tab.session.backend_choice = backend_choice;
         }
-        self.open_gcode_backplot_text(source_label.clone(), file_path.clone(), gcode_text, ctx);
+        self.trigger_backplot_reverify(ctx);
 
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
+        if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+            let tab_id = bp_tab.id.0;
             if wait_for_completion {
-                let job_gen = tab.backplot.job_generation;
-                tab.backplot
+                let job_gen = bp_tab.session.job_generation;
+                bp_tab
+                    .session
                     .pending_mcp_replies
                     .push(PendingBackplotMcpReply {
                         generation: job_gen,
@@ -1011,10 +1029,11 @@ impl ChipCutterApp {
                     });
             } else {
                 let _ = reply_tx.send(GuiMcpResponse::Tool(CallToolResult::json(&json!({
-                    "workspace_mode": tab.workspace_mode.as_slug(),
+                    "tab_id": tab_id,
+                    "workspace_mode": WorkspaceMode::GCodeBackplot.as_slug(),
                     "backplot_file": file_path.as_ref().map(|p| p.display().to_string()).unwrap_or(source_label),
-                    "in_flight": tab.backplot.worker_in_flight,
-                    "generation": tab.backplot.job_generation,
+                    "in_flight": bp_tab.session.worker_in_flight,
+                    "generation": bp_tab.session.job_generation,
                 }))));
             }
         }
@@ -1051,7 +1070,6 @@ impl ChipCutterApp {
             .get("body_index")
             .and_then(Value::as_u64)
             .and_then(|v| u32::try_from(v).ok());
-        tab.workspace_mode = WorkspaceMode::CamProject;
         tab.selection.inspector_focus = InspectorFocus::Model { model_idx };
         if let Some(bi) = body_index {
             tab.selection.selected_setup_part = Some(chip_cad::PartKey::model_body(
@@ -1104,7 +1122,6 @@ impl ChipCutterApp {
             .get("body_index")
             .and_then(Value::as_u64)
             .and_then(|v| u32::try_from(v).ok());
-        tab.workspace_mode = WorkspaceMode::CamProject;
         tab.selection.active_setup_idx = setup_idx;
         tab.selection.inspector_focus = InspectorFocus::Setup { setup_idx };
         tab.selection.setup_tab = SetupTab::Wcs;

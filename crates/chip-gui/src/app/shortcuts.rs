@@ -6,7 +6,14 @@ use crate::{
 impl ChipCutterApp {
     pub(crate) fn sync_window_title(&mut self, ctx: &egui::Context) {
         let desired_title = if let Some(tab) = self.tab_manager.active_workspace_tab() {
-            crate::panels::about::format_window_title(&tab.display_title(), tab.is_dirty())
+            if tab.kind() == crate::app::TabKind::GCodeBackplot {
+                crate::panels::about::format_window_title(
+                    &format!("Backplot — {}", tab.display_title()),
+                    false,
+                )
+            } else {
+                crate::panels::about::format_window_title(&tab.display_title(), tab.is_dirty())
+            }
         } else {
             format!("ChipCutter v{APP_VERSION}")
         };
@@ -108,6 +115,45 @@ impl ChipCutterApp {
         // Everything below operates on the active project tab (no-op in zero-tab Welcome View).
         if self.tab_manager.is_welcome_view() {
             if !ctx.egui_wants_keyboard_input() {
+                let typed_question = ctx.input(|i| {
+                    i.events
+                        .iter()
+                        .any(|ev| matches!(ev, egui::Event::Text(t) if t == "?"))
+                });
+                if typed_question {
+                    self.modals.shortcut_cheatsheet.open = !self.modals.shortcut_cheatsheet.open;
+                }
+            }
+            return;
+        }
+
+        // Dedicated Backplot Tab shortcuts (suppress CAM-only editing/generation shortcuts)
+        if self.tab_manager.active_backplot_tab().is_some() {
+            if reload_shortcut {
+                let _ = self.reload_active_backplot_from_disk(ctx);
+            }
+            if esc_key && let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+                if bp_tab.session.worker_in_flight {
+                    bp_tab.session.cancel_in_flight();
+                    bp_tab
+                        .logs
+                        .push("Cancelled in-flight backplot verification.".to_string());
+                } else if !bp_tab.session.search_query.is_empty() || bp_tab.session.search_has_focus
+                {
+                    bp_tab.session.clear_search();
+                } else if bp_tab.session.active_line.is_some() {
+                    bp_tab.session.active_line = None;
+                }
+            }
+            if !ctx.egui_wants_keyboard_input() {
+                if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::P))
+                    && let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut()
+                {
+                    bp_tab.camera.toggle_projection();
+                }
+                if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::F)) {
+                    self.fit_active_backplot_camera();
+                }
                 let typed_question = ctx.input(|i| {
                     i.events
                         .iter()
@@ -230,10 +276,7 @@ impl ChipCutterApp {
             if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::F)) {
                 self.fit_scene_to_viewport();
             }
-            let is_cam_mode = self
-                .tab_manager
-                .active_tab()
-                .is_some_and(|t| t.workspace_mode == crate::app::WorkspaceMode::CamProject);
+            let is_cam_mode = self.tab_manager.active_tab().is_some();
             if is_cam_mode {
                 if ctx.input(|i| !i.modifiers.any() && i.key_pressed(egui::Key::G))
                     && self.ensure_gizmo_part_selected()

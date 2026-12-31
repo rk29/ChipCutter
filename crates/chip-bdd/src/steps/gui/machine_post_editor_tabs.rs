@@ -34,7 +34,7 @@ use crate::{
     registry::{StepError, StepRegistry},
     steps::params::{
         DirtyTabCloseChoice, PostDivergenceModalAction, PostRefSourceModeParam, ProfileDocTabKind,
-        WorkspaceThemeKind,
+        WorkspaceDocTabKind, WorkspaceThemeKind,
     },
     world::BddWorld,
 };
@@ -98,8 +98,22 @@ pub(super) fn register(reg: &mut StepRegistry) {
         when_open_builtin_preset_in_tab,
     );
     reg.then_param(
-        "the active workspace tab has the {kind:ProfileDocTabKind} document kind badge",
-        |w, k| verify_active_tab_kind_badge(&w.gui_state.machine_post_tabs, k),
+        "the active workspace tab has the {kind:WorkspaceDocTabKind} document kind badge",
+        |w, k| match k {
+            WorkspaceDocTabKind::MachineDefinition => verify_active_tab_kind_badge(
+                &w.gui_state.machine_post_tabs,
+                ProfileDocTabKind::MachineDefinition,
+            ),
+            WorkspaceDocTabKind::PostProcessor => verify_active_tab_kind_badge(
+                &w.gui_state.machine_post_tabs,
+                ProfileDocTabKind::PostProcessor,
+            ),
+            WorkspaceDocTabKind::GCodeBackplot => {
+                super::dedicated_backplot_tabs::verify_active_backplot_tab_badge(
+                    &w.gui_state.dedicated_backplot_tabs,
+                )
+            }
+        },
     );
     reg.then(
         "the active document tab displays the read-only built-in auto-fork banner",

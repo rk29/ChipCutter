@@ -137,6 +137,10 @@ impl ChipCutterApp {
     }
 
     fn draw_quick_toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if self.tab_manager.active_backplot_tab().is_some() {
+            self.draw_backplot_toolbar(ui, ctx);
+            return;
+        }
         let tok = ThemeTokens::for_theme(self.theme);
         let has_any_tab = !self.tab_manager.is_welcome_view();
         let has_tab = self.tab_manager.active_tab().is_some();
@@ -459,16 +463,173 @@ impl ChipCutterApp {
             });
     }
 
+    fn draw_backplot_toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let tok = ThemeTokens::for_theme(self.theme);
+        let (has_file_path, has_report, in_flight, backend_lbl) =
+            if let Some(bp_tab) = self.tab_manager.active_backplot_tab() {
+                let backend_str = if let Some(sim) = bp_tab
+                    .session
+                    .last_report
+                    .as_ref()
+                    .and_then(|r| r.sim_result.as_ref())
+                {
+                    if sim.active_backend.is_gpu {
+                        "GPU"
+                    } else {
+                        "CPU"
+                    }
+                } else {
+                    match bp_tab.session.backend_choice {
+                        chip_sim::SimComputeBackendChoice::Auto => "Auto",
+                        chip_sim::SimComputeBackendChoice::Cpu => "CPU",
+                        chip_sim::SimComputeBackendChoice::Gpu => "GPU",
+                    }
+                };
+                (
+                    bp_tab.session.file_path.is_some(),
+                    bp_tab.session.last_report.is_some(),
+                    bp_tab.session.worker_in_flight,
+                    backend_str,
+                )
+            } else {
+                (false, false, false, "Auto")
+            };
+
+        egui::Panel::top("chip_toolbar")
+            .frame(
+                egui::Frame::NONE
+                    .fill(tok.toolbar_bg)
+                    .stroke(egui::Stroke::new(1.0, tok.border))
+                    .inner_margin(egui::Margin::symmetric(8, 5)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+
+                    if icon_button(
+                        ui,
+                        IconKind::FolderOpen,
+                        Some("Open"),
+                        "Open External G-Code File for Backplot",
+                    )
+                    .clicked()
+                    {
+                        self.open_gcode_backplot_dialog(ctx);
+                    }
+                    ui.add_enabled_ui(has_file_path, |ui| {
+                        if icon_button(
+                            ui,
+                            IconKind::Reload,
+                            Some("Reload from Disk"),
+                            "Reload External G-Code File from Disk (Ctrl+R)",
+                        )
+                        .clicked()
+                            && let Err(err) = self.reload_active_backplot_from_disk(ctx)
+                        {
+                            self.push_log(format!("Backplot reload error: {err}"));
+                        }
+                    });
+
+                    ui.separator();
+
+                    if in_flight {
+                        if icon_button(
+                            ui,
+                            IconKind::CancelStop,
+                            Some("Cancel"),
+                            "Cancel In-Flight Backplot Verification (Esc)",
+                        )
+                        .clicked()
+                            && let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut()
+                        {
+                            bp_tab.session.cancel_in_flight();
+                        }
+                    } else if primary_icon_button(
+                        ui,
+                        IconKind::Simulate,
+                        "Re-Verify",
+                        "Re-Run External G-Code Backplot & 6-Rule Verification",
+                    )
+                    .clicked()
+                    {
+                        self.trigger_backplot_reverify(ctx);
+                    }
+
+                    ui.add_enabled_ui(has_report, |ui| {
+                        if icon_button(
+                            ui,
+                            IconKind::Save,
+                            Some("Export Report JSON"),
+                            "Export Structured Verification Report JSON",
+                        )
+                        .clicked()
+                        {
+                            self.export_backplot_report_json_dialog();
+                        }
+                    });
+
+                    ui.separator();
+
+                    if icon_button(
+                        ui,
+                        IconKind::FitView,
+                        Some("Camera Fit"),
+                        "Fit Backplot Stock to Viewport (F)",
+                    )
+                    .clicked()
+                    {
+                        self.fit_active_backplot_camera();
+                    }
+
+                    crate::widgets::badge_pill(
+                        ui,
+                        &format!("Engine: {backend_lbl}"),
+                        crate::widgets::BadgeTone::Neutral,
+                    );
+
+                    ui.separator();
+
+                    if ui
+                        .button("Close")
+                        .on_hover_text("Close Active Backplot Tab (Ctrl+W)")
+                        .clicked()
+                    {
+                        self.exit_gcode_backplot_mode();
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if icon_button(
+                            ui,
+                            IconKind::Settings,
+                            None,
+                            "Application Settings (Ctrl+,)",
+                        )
+                        .clicked()
+                        {
+                            self.modals.settings.open = true;
+                        }
+                        ui.separator();
+                        if icon_button(
+                            ui,
+                            IconKind::Search,
+                            None,
+                            "Open Fuzzy Command Palette (Ctrl+K)",
+                        )
+                        .clicked()
+                        {
+                            self.modals.command_palette.open_fresh();
+                        }
+                    });
+                });
+            });
+    }
+
     fn draw_status_banners(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(tab) = self.tab_manager.active_tab() else {
             return;
         };
         let external_step_modified = tab.session.external_step_modified;
-        let is_backplot = tab.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot;
-        let bp_in_flight = tab.backplot.worker_in_flight;
-        let bp_passed = tab.backplot.passed();
-        let bp_warn_count = tab.backplot.warning_count();
-        let bp_source_label = tab.backplot.source_label.clone();
         let reload_banner = tab.session.last_reload_banner.clone();
 
         let tok = ThemeTokens::for_theme(self.theme);
@@ -501,57 +662,6 @@ impl ChipCutterApp {
                             && let Some(tab) = self.tab_manager.active_tab_mut()
                         {
                             tab.session.external_step_modified = false;
-                        }
-                    });
-                });
-        }
-
-        if is_backplot {
-            let (bg, border, fg, status_text) = if bp_in_flight {
-                (tok.card_bg, tok.accent, tok.text_primary, "VERIFYING...")
-            } else if bp_passed == Some(true) {
-                (tok.clean_bg, tok.clean_border, tok.clean_fg, "PASS")
-            } else if bp_passed == Some(false) {
-                (tok.error_bg, tok.error_border, tok.error_fg, "FAIL")
-            } else {
-                (tok.card_bg, tok.border, tok.text_primary, "READY")
-            };
-            egui::Panel::top("chip_backplot_mode_banner")
-                .frame(
-                    egui::Frame::NONE
-                        .fill(bg)
-                        .stroke(egui::Stroke::new(1.0, border))
-                        .inner_margin(egui::Margin::symmetric(10, 4)),
-                )
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(fg, format!("Backplot Mode: {bp_source_label}"));
-                        crate::widgets::badge_pill(
-                            ui,
-                            status_text,
-                            if bp_passed == Some(true) {
-                                crate::widgets::BadgeTone::Clean
-                            } else if bp_passed == Some(false) {
-                                crate::widgets::BadgeTone::Error
-                            } else {
-                                crate::widgets::BadgeTone::Info
-                            },
-                        );
-                        if bp_warn_count > 0 {
-                            crate::widgets::badge_pill(
-                                ui,
-                                &format!("{bp_warn_count} WARN"),
-                                crate::widgets::BadgeTone::Warn,
-                            );
-                        }
-                        if ui
-                            .small_button("Return to Project")
-                            .on_hover_text(
-                                "Exit standalone G-Code Backplot Mode and return to your CAM project untouched",
-                            )
-                            .clicked()
-                        {
-                            self.exit_gcode_backplot_mode();
                         }
                     });
                 });

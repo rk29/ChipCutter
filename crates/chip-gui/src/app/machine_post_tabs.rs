@@ -74,40 +74,6 @@ impl TabKind {
     }
 }
 
-/// Dedicated external G-code backplot tab state (full standalone workspace wired in `p64-m3`).
-#[derive(Debug, Clone)]
-pub struct BackplotTab {
-    pub title: String,
-    pub file_path: Option<PathBuf>,
-    pub canonical_source_path: Option<PathBuf>,
-}
-
-impl BackplotTab {
-    #[must_use]
-    pub fn display_title(&self) -> String {
-        if self.title.trim().is_empty() {
-            "G-Code Backplot".to_string()
-        } else {
-            self.title.clone()
-        }
-    }
-
-    #[must_use]
-    pub fn tooltip_text(&self) -> String {
-        match &self.file_path {
-            Some(p) => format!("G-Code Backplot — {}", p.display()),
-            None => format!("G-Code Backplot — {}", self.display_title()),
-        }
-    }
-
-    #[must_use]
-    pub fn matches_canonical_path(&self, canonical: &Path) -> bool {
-        self.canonical_source_path
-            .as_deref()
-            .is_some_and(|p| p == canonical)
-    }
-}
-
 /// Explicit source mode selector for linking a post-processor (`PresetId` vs. external `.post.toml`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PostRefSourceMode {

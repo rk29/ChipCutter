@@ -170,11 +170,7 @@ impl ChipCutterApp {
         if self.tab_manager.is_welcome_view() {
             return;
         }
-        if self
-            .tab_manager
-            .active_tab()
-            .is_some_and(|t| t.workspace_mode == crate::app::WorkspaceMode::GCodeBackplot)
-        {
+        if self.tab_manager.active_backplot_tab().is_some() {
             self.sync_backplot_viewport_scene_state();
             return;
         }
@@ -965,7 +961,6 @@ impl ChipCutterApp {
     ) -> bool {
         let gizmo_eligible = self.tab_manager.active_tab().is_some_and(|t| {
             t.selection.part_gizmo.enabled
-                && t.workspace_mode == crate::app::WorkspaceMode::CamProject
                 && t.selection.pick_mode == ViewportPickMode::InspectEntity
         });
         if !gizmo_eligible {

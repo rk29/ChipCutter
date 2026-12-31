@@ -265,8 +265,15 @@ impl ChipCutterApp {
     pub(crate) fn open_project_dialog(&mut self, ctx: &egui::Context) {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter(
-                "ChipCutter Workspace (.chip.toml, .chipz, .machine.toml, .post.toml)",
-                &["toml", "TOML", "chipz", "CHIPZ"],
+                "ChipCutter Workspace (.chip.toml, .chipz, .machine.toml, .post.toml, G-Code)",
+                &[
+                    "toml", "TOML", "chipz", "CHIPZ", "nc", "NC", "ngc", "NGC", "tap", "TAP",
+                    "gcode", "GCODE", "cnc", "CNC",
+                ],
+            )
+            .add_filter(
+                "CNC G-Code",
+                crate::app::backplot::GCODE_BACKPLOT_EXTENSIONS,
             )
             .pick_file()
         {
@@ -779,14 +786,11 @@ impl ChipCutterApp {
     /// switching tabs mid-load, mid-generation, or mid-simulation never drops results or steals
     /// active focus.
     pub(crate) fn poll_background_jobs(&mut self, egui_ctx: &egui::Context) {
+        self.poll_backplot_worker(egui_ctx);
         let tab_ids: Vec<TabId> = self.tab_manager.iter_project_tabs().map(|t| t.id).collect();
         let mut any_progress = false;
 
         for tab_id in tab_ids {
-            if self.poll_backplot_worker_for_tab(tab_id, egui_ctx) {
-                any_progress = true;
-            }
-
             // 1. Drain completed model-load messages for this tab
             let mut loaded_payloads: Vec<(LoadedPayload, u128)> = Vec::new();
             if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {

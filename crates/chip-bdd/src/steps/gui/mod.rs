@@ -5,6 +5,7 @@
 mod browser_and_undo;
 mod browser_controls;
 pub(crate) mod cross_surface_parity_ui;
+pub mod dedicated_backplot_tabs;
 pub mod desktop_panels_expressions_tools;
 pub mod desktop_ux;
 pub mod formula_functions;
@@ -76,6 +77,7 @@ pub fn register(reg: &mut StepRegistry) {
     pocket_inspector::register(reg);
     inspectors_modals::register(reg);
     machine_post_editor_tabs::register(reg);
+    dedicated_backplot_tabs::register(reg);
     inspector_coverage::register(reg);
     workspace_gizmos::register(reg);
     desktop_ux::register(reg);

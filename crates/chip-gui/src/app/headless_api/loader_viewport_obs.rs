@@ -13,7 +13,7 @@ use chip_demos::SampleId;
 use chip_math::{ArcPolyline2D, DVec2, DVec3, RigidFrame3};
 
 use crate::{
-    app::{ChipCutterApp, WorkspaceMode, loader::LoadPurpose},
+    app::{ChipCutterApp, loader::LoadPurpose},
     panels::{AlignEdgeTarget, GeometryPickTarget},
     viewport::gizmos::{PartGizmoMode, part_transform::GizmoHandle},
 };
@@ -179,19 +179,17 @@ impl ChipCutterApp {
             timeout,
             |app| {
                 app.tab_manager
-                    .active_tab()
-                    .is_some_and(|t| t.backplot.worker_in_flight)
+                    .active_backplot_tab()
+                    .is_some_and(|t| t.session.worker_in_flight)
             },
             "G-code backplot verification",
         )
     }
 
-    /// Returns `true` when the workspace is currently in standalone G-Code Backplot Mode.
+    /// Returns `true` when the workspace is currently in a dedicated G-Code Backplot tab.
     #[must_use]
     pub fn is_gcode_backplot_mode(&self) -> bool {
-        self.tab_manager
-            .active_tab()
-            .is_some_and(|t| t.workspace_mode == WorkspaceMode::GCodeBackplot)
+        self.tab_manager.active_backplot_tab().is_some()
     }
 
     /// Exits standalone G-Code Backplot Mode back to the open CAM project.

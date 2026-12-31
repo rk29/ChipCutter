@@ -41,9 +41,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<ProfileModalKind>();
     reg.register_param::<ProfileModalAction>();
     reg.register_param::<ProfileDocTabKind>();
+    reg.register_param::<WorkspaceDocTabKind>();
     reg.register_param::<DirtyTabCloseChoice>();
     reg.register_param::<PostDivergenceModalAction>();
     reg.register_param::<PostRefSourceModeParam>();
+    reg.register_param::<BackplotStockModeParam>();
+    reg.register_param::<BackplotComputeBackendParam>();
+    reg.register_param::<BackplotParserOptionParam>();
+    reg.register_param::<BackplotDisplayUnitParam>();
+    reg.register_param::<BackplotShortcutActionParam>();
 }
 
 define_step_param! {
@@ -387,5 +393,44 @@ define_step_param! {
     pub enum PostRefSourceModeParam {
         LibraryPreset => "library-preset",
         ExternalFile => "external-file",
+    }
+
+    /// Document kind badge shown on workspace tabs (`machine-definition`, `post-processor`, `gcode-backplot`).
+    pub enum WorkspaceDocTabKind {
+        MachineDefinition => "machine-definition",
+        PostProcessor => "post-processor",
+        GCodeBackplot => "gcode-backplot",
+    }
+
+    /// Explicit stock mode configured in the dedicated Backplot Inspector.
+    pub enum BackplotStockModeParam {
+        BoxMinMax => "box-min-max",
+        Centered => "centered",
+    }
+
+    /// Compute backend selection in the dedicated Backplot Inspector.
+    pub enum BackplotComputeBackendParam {
+        Auto => "auto",
+        Cpu => "cpu",
+        Gpu => "gpu",
+    }
+
+    /// Parser & Units option configured in the dedicated Backplot Inspector.
+    pub enum BackplotParserOptionParam {
+        UnitsFallbackInch => "units-fallback-inch",
+        ArcIjkAbsolute => "arc-ijk-absolute",
+        BlockDeleteEnabled => "block-delete-enabled",
+    }
+
+    /// Display unit checked on numeric controls in the dedicated Backplot Inspector.
+    pub enum BackplotDisplayUnitParam {
+        Millimeter => "millimeter",
+        Inch => "inch",
+    }
+
+    /// Keyboard shortcut exercised inside an active dedicated Backplot tab.
+    pub enum BackplotShortcutActionParam {
+        SpaceTogglePlayback => "space-toggle-playback",
+        EscapeClearSearch => "escape-clear-search",
     }
 }

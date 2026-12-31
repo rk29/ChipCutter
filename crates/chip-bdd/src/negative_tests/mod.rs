@@ -762,6 +762,7 @@ mod cli_reports_and_presets;
 mod cli_workflows;
 mod command_and_dto_parity;
 mod cross_surface_parity;
+mod dedicated_backplot_tabs;
 mod engine_routing;
 mod gui_behavioral_clarity;
 mod gui_desktop_ux;

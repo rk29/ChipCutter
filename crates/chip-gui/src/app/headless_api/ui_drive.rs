@@ -18,7 +18,7 @@ use chip_tools::ToolLibrary;
 
 use crate::{
     app::{
-        ChipCutterApp, WorkspaceMode,
+        ChipCutterApp,
         machine_post_tabs::{
             MachineEditorTab as MachineEditorDocTab, PendingPostSwitchDivergence, PostEditorTab,
             TabKind,
@@ -62,12 +62,14 @@ impl ChipCutterApp {
                 ) {
                     tab.workers.cached_frame_geo = None;
                 }
-                match tab.workspace_mode {
-                    WorkspaceMode::CamProject => tab.sim_panel.update_playback_and_shortcuts(&ctx),
-                    WorkspaceMode::GCodeBackplot => {
-                        tab.backplot.sim_panel.update_playback_and_shortcuts(&ctx);
-                        tab.backplot.sync_active_line_from_scrubber();
-                    }
+                tab.sim_panel.update_playback_and_shortcuts(&ctx);
+            } else if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+                let prev_t = bp_tab.session.sim_panel.current_time_sec;
+                bp_tab.session.sim_panel.update_playback_and_shortcuts(&ctx);
+                if bp_tab.session.sim_panel.is_playing
+                    || (bp_tab.session.sim_panel.current_time_sec - prev_t).abs() > 1e-9
+                {
+                    bp_tab.session.sync_active_line_from_scrubber();
                 }
             }
             self.sync_viewport_scene_state();
@@ -793,9 +795,26 @@ impl ChipCutterApp {
         save_prefs_to_path(&snap, path)
     }
 
-    /// Returns the currently highlighted 1-based G-code line in standalone Backplot Mode, if any.
+    /// Returns the currently highlighted 1-based G-code line in the active Backplot tab, if any.
     pub fn backplot_active_gcode_line(&self) -> Option<usize> {
-        self.tab_manager.active_tab()?.backplot.active_line
+        self.tab_manager.active_backplot_tab()?.session.active_line
+    }
+
+    /// Returns the count of currently open dedicated `[NC]` Backplot tabs.
+    #[must_use]
+    pub fn backplot_tab_count(&self) -> usize {
+        self.tab_manager.backplot_tab_count()
+    }
+
+    /// Sets the default application display unit (`Millimeter` or `Inch`) for headless tests.
+    pub fn set_display_unit_headless(&mut self, unit: chip_math::DisplayUnit) {
+        self.session.prefs.default_units = unit;
+    }
+
+    /// Read-only access to the current Open Recent file list.
+    #[must_use]
+    pub fn recent_files_headless(&self) -> &[PathBuf] {
+        &self.session.prefs.recent_files
     }
 
     // ── Read-Only Pattern, Sheet Nesting, & Shared-Tab Inspection Helpers (headless inspection) ──
@@ -890,16 +909,15 @@ impl ChipCutterApp {
         ))
     }
 
-    /// Read-only access to an explicit per-`T#` tool override binding in the active tab's
-    /// standalone G-code Backplot session.
+    /// Read-only access to an explicit per-`T#` tool override binding in the active Backplot tab.
     #[must_use]
     pub fn backplot_tool_override(
         &self,
         tool_number: u32,
     ) -> Option<&chip_project::BackplotToolBinding> {
         self.tab_manager
-            .active_tab()?
-            .backplot
+            .active_backplot_tab()?
+            .session
             .tool_overrides
             .get(&tool_number)
     }
@@ -908,7 +926,7 @@ impl ChipCutterApp {
     /// `tool_number` (preferring any active explicit override over the last resolved report).
     #[must_use]
     pub fn backplot_effective_tool(&self, tool_number: u32) -> Option<chip_tools::Tool> {
-        let bp = &self.tab_manager.active_tab()?.backplot;
+        let bp = &self.tab_manager.active_backplot_tab()?.session;
         if let Some(binding) = bp.tool_overrides.get(&tool_number) {
             return Some(binding.into_tool(tool_number));
         }

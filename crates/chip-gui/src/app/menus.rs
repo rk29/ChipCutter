@@ -15,6 +15,7 @@ use crate::{
 impl ChipCutterApp {
     pub(crate) fn draw_menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let tok = ThemeTokens::for_theme(self.theme);
+        let is_backplot_tab = self.tab_manager.active_backplot_tab().is_some();
         egui::Panel::top("chip_menu_bar")
             .frame(
                 egui::Frame::NONE
@@ -24,17 +25,34 @@ impl ChipCutterApp {
             )
             .show(ui, |ui| {
                 egui::MenuBar::new().ui(ui, |ui| {
-                    self.draw_file_menu(ui, ctx);
-                    self.draw_edit_menu(ui);
-                    self.draw_setup_menu(ui);
-                    self.draw_operations_menu(ui);
-                    self.draw_simulate_menu(ui, ctx);
-                    self.draw_post_menu(ui);
-                    self.draw_view_menu(ui, ctx);
-                    self.draw_help_menu(ui);
+                    if is_backplot_tab {
+                        self.draw_backplot_file_menu(ui, ctx);
+                        self.draw_backplot_view_menu(ui);
+                        self.draw_help_menu(ui);
+                    } else {
+                        self.draw_file_menu(ui, ctx);
+                        self.draw_edit_menu(ui);
+                        self.draw_setup_menu(ui);
+                        self.draw_operations_menu(ui);
+                        self.draw_simulate_menu(ui, ctx);
+                        self.draw_post_menu(ui);
+                        self.draw_view_menu(ui, ctx);
+                        self.draw_help_menu(ui);
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if let Some(tab) = self.tab_manager.active_tab() {
+                        if let Some(bp_tab) = self.tab_manager.active_backplot_tab() {
+                            if bp_tab.session.worker_in_flight {
+                                ui.label("Verifying G-Code...");
+                                ui.spinner();
+                            } else {
+                                ui.weak(format!(
+                                    "Backplot | {} | {} lines",
+                                    bp_tab.display_title(),
+                                    bp_tab.session.raw_lines.len()
+                                ));
+                            }
+                        } else if let Some(tab) = self.tab_manager.active_tab() {
                             if tab.workers.loading_in_flight {
                                 ui.label("Loading 3D Model...");
                                 ui.spinner();
@@ -74,6 +92,188 @@ impl ChipCutterApp {
                     });
                 });
             });
+    }
+
+    fn draw_backplot_file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let has_file_path = self
+            .tab_manager
+            .active_backplot_tab()
+            .is_some_and(|t| t.session.file_path.is_some());
+        let has_report = self
+            .tab_manager
+            .active_backplot_tab()
+            .is_some_and(|t| t.session.last_report.is_some());
+
+        ui.menu_button("File", |ui| {
+            if ui
+                .button("Open G-Code for Backplot & Verification...")
+                .on_hover_text(
+                    "Open an external .nc/.ngc/.tap/.gcode/.cnc file in a dedicated [NC] Backplot tab",
+                )
+                .clicked()
+            {
+                ui.close();
+                self.open_gcode_backplot_dialog(ctx);
+            }
+            if ui
+                .button("Open Project / Profile / G-Code... (Ctrl+O)")
+                .on_hover_text(
+                    "Open a ChipCutter project, .chipz archive, .machine.toml, .post.toml, or G-code file in its own tab",
+                )
+                .clicked()
+            {
+                ui.close();
+                self.open_project_dialog(ctx);
+            }
+            ui.menu_button("Open Recent", |ui| {
+                if self.session.prefs.recent_files.is_empty() {
+                    ui.weak("No recent files.");
+                } else {
+                    let recents = self.session.prefs.recent_files.clone();
+                    for p in recents {
+                        let exists = p.exists();
+                        let lbl = p.display().to_string();
+                        if ui
+                            .add_enabled(exists, egui::Button::new(lbl))
+                            .on_hover_text("Reopen this recently used project, profile, or G-code file")
+                            .on_disabled_hover_text("File could not be found at its last saved location")
+                            .clicked()
+                        {
+                            ui.close();
+                            self.open_any_path(&p, ctx.clone());
+                        }
+                    }
+                    ui.separator();
+                    if ui
+                        .button("Clear Recent Files")
+                        .on_hover_text("Remove all entries from the Open Recent menu")
+                        .clicked()
+                    {
+                        self.session.prefs.clear_recent_files();
+                        ui.close();
+                    }
+                }
+            });
+            ui.separator();
+            if ui
+                .add_enabled(
+                    has_file_path,
+                    egui::Button::new("Reload from Disk (Ctrl+R)"),
+                )
+                .on_hover_text("Re-read the external G-code file from disk and re-verify")
+                .on_disabled_hover_text("Inline G-code tabs have no file path on disk")
+                .clicked()
+            {
+                ui.close();
+                if let Err(err) = self.reload_active_backplot_from_disk(ctx) {
+                    self.push_log(format!("Backplot reload error: {err}"));
+                }
+            }
+            if ui
+                .add_enabled(
+                    has_report,
+                    egui::Button::new("Export Verification JSON..."),
+                )
+                .on_hover_text("Save the active backplot verification report as structured JSON")
+                .on_disabled_hover_text("Wait for verification to complete before exporting")
+                .clicked()
+            {
+                ui.close();
+                self.export_backplot_report_json_dialog();
+            }
+            ui.separator();
+            if ui
+                .button("Close Tab (Ctrl+W)")
+                .on_hover_text("Close the active dedicated Backplot tab immediately")
+                .clicked()
+            {
+                ui.close();
+                if let Some(id) = self.tab_manager.active_tab_id() {
+                    self.request_close_tab(id);
+                }
+            }
+            if ui
+                .button("Close All Tabs")
+                .on_hover_text("Close all open workspace tabs and return to the Welcome View")
+                .clicked()
+            {
+                ui.close();
+                self.request_close_all_tabs();
+            }
+            ui.separator();
+            if ui
+                .button("New Project (Ctrl+T)")
+                .on_hover_text("Open a new blank CAM project tab alongside this backplot")
+                .clicked()
+            {
+                self.open_new_blank_tab("Untitled Job");
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .button("Quit (Ctrl+Q)")
+                .on_hover_text("Exit ChipCutter")
+                .clicked()
+            {
+                ui.close();
+                self.request_app_close(ctx);
+            }
+        });
+    }
+
+    fn draw_backplot_view_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("View", |ui| {
+            if ui
+                .button("Reset Layout")
+                .on_hover_text("Restore default Backplot workspace pane splits")
+                .clicked()
+            {
+                if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+                    bp_tab.reset_layout();
+                }
+                ui.close();
+            }
+            if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+                ui.separator();
+                ui.checkbox(&mut bp_tab.highlight.show_toolpaths, "Show 3D Toolpaths");
+                ui.checkbox(&mut bp_tab.highlight.show_rapids, "Show Rapid Moves (G0)");
+                ui.checkbox(&mut bp_tab.highlight.show_stock, "Show Raw Stock Envelope");
+                ui.checkbox(
+                    &mut bp_tab.session.sim_panel.show_machined_stock,
+                    "Show Remaining 3D Stock",
+                );
+                ui.checkbox(
+                    &mut bp_tab.session.sim_panel.show_cutter_assembly,
+                    "Show 3D Cutter & Holder",
+                );
+                let mut err_hm = bp_tab.session.sim_panel.stock_display_mode
+                    == SimStockDisplayMode::ErrorHeatmap;
+                if ui
+                    .checkbox(&mut err_hm, "Error Deviation Heatmap")
+                    .changed()
+                {
+                    bp_tab.session.sim_panel.stock_display_mode = if err_hm {
+                        SimStockDisplayMode::ErrorHeatmap
+                    } else {
+                        SimStockDisplayMode::ByOperation
+                    };
+                }
+                ui.separator();
+                if ui.button("Toggle Orthographic / Perspective (P)").clicked() {
+                    bp_tab.camera.toggle_projection();
+                    ui.close();
+                }
+            }
+            if ui.button("Fit Backplot to Viewport (F)").clicked() {
+                self.fit_active_backplot_camera();
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Appearance & Navigation Settings...").clicked() {
+                self.modals.settings.open_section(SettingsSection::Viewport);
+                ui.close();
+            }
+        });
     }
 
     fn draw_file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {

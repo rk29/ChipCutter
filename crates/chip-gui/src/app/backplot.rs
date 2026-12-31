@@ -1,14 +1,16 @@
-//! Isolated Standalone External G-Code Backplot workspace mode (`WorkspaceMode::GCodeBackplot`)
-//! and non-blocking background parse + Tri-Dexel verification worker.
+//! Dedicated External G-Code Backplot session state (`BackplotSessionState`) and
+//! non-blocking background parse + Tri-Dexel verification worker (`p64-m3`).
 //!
-//! Opening external `.nc`/`.ngc`/`.tap`/`.gcode`/`.cnc` files never mutates, dirties, or drops
-//! the active CAM [`ProjectDocument`] or its [`chip_project::UndoHistory`].
+//! Opening external `.nc`/`.ngc`/`.tap`/`.gcode`/`.cnc` files opens (or focuses) a first-class
+//! `TabContent::GCodeBackplot(Box<BackplotTab>)` tab (`[NC]`) without creating an orphaned
+//! CAM tab or mutating/dirtying any open CAM [`ProjectDocument`].
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    hash::{Hash as _, Hasher as _},
     path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -28,15 +30,22 @@ use chip_sim::{
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::{
-    app::{ChipCutterApp, mcp_bridge::GuiMcpResponse},
+    app::{
+        ChipCutterApp,
+        backplot_tab::BackplotTab,
+        mcp_bridge::GuiMcpResponse,
+        tabs::{TabContent, TabId, TabManager, WorkspaceTab},
+    },
     camera::StandardView,
-    layout::{WorkspacePane, focus_workspace_pane},
     panels::simulation::SimulationPanelState,
     viewport::ToolpathRenderEntry,
 };
 
-/// File extensions automatically dispatched into standalone G-Code Backplot Mode.
+/// File extensions automatically dispatched into dedicated `[NC]` G-Code Backplot tabs.
 pub const GCODE_BACKPLOT_EXTENSIONS: &[&str] = &["nc", "ngc", "tap", "gcode", "cnc"];
+
+/// Debounce interval for opt-in Auto Re-Verify inside the Backplot Inspector.
+pub const BACKPLOT_AUTO_REVERIFY_DEBOUNCE: Duration = Duration::from_millis(350);
 
 /// Returns `true` when `path` has an external G-code file extension.
 #[must_use]
@@ -49,13 +58,13 @@ pub fn is_gcode_backplot_path(path: &Path) -> bool {
         .any(|known| ext.eq_ignore_ascii_case(known))
 }
 
-/// Top-level workspace isolation mode for [`ChipCutterApp`].
+/// Top-level workspace isolation mode queryable by headless/MCP/BDD callers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WorkspaceMode {
     /// Standard CAM project authoring, setup, operation, simulation, and posting mode.
     #[default]
     CamProject,
-    /// Isolated standalone external G-code backplot & 6-rule volumetric verification mode.
+    /// Dedicated standalone external G-code backplot & 6-rule volumetric verification tab active.
     GCodeBackplot,
 }
 
@@ -71,6 +80,7 @@ impl WorkspaceMode {
 
 pub(crate) struct BackplotWorkerOutput {
     pub generation: u64,
+    pub config_sig: u64,
     pub result: Result<BackplotReport, String>,
 }
 
@@ -80,8 +90,8 @@ pub(crate) struct PendingBackplotMcpReply {
     pub reply_tx: Sender<GuiMcpResponse>,
 }
 
-/// Self-contained state for standalone external G-code backplot & verification,
-/// strictly isolated from `ChipCutterApp::project`, `history`, `toolpath_cache`, and `sim_panel`.
+/// Self-contained state for a dedicated external G-code backplot & verification tab,
+/// strictly isolated from any CAM [`ProjectDocument`].
 pub struct BackplotSessionState {
     pub file_path: Option<PathBuf>,
     pub source_label: String,
@@ -100,11 +110,20 @@ pub struct BackplotSessionState {
     pub last_report: Option<Arc<BackplotReport>>,
     pub last_error: Option<String>,
     /// Private synthetic document carrying only the resolved backplot tools so `sim_panel`
-    /// can render 3D cutter assemblies without touching `ChipCutterApp::project`.
+    /// can render 3D cutter assemblies without touching any CAM `ProjectTab`.
     pub(crate) synthetic_project: ProjectDocument,
     pub sim_panel: SimulationPanelState,
     pub active_line: Option<usize>,
     pub scroll_to_line_request: Option<usize>,
+    pub search_query: String,
+    pub search_match_idx: usize,
+    pub search_has_focus: bool,
+    pub clear_search_focus_request: bool,
+    pub auto_reverify: bool,
+    pub auto_reverify_deadline: Option<Instant>,
+    pub verified_config_sig: Option<u64>,
+    pub last_observed_config_sig: u64,
+    pub last_exported_report_path: Option<PathBuf>,
     pub worker_in_flight: bool,
     pub job_generation: u64,
     pub(crate) cancel_token: Option<Arc<AtomicBool>>,
@@ -132,7 +151,7 @@ impl BackplotSessionState {
         sim_panel.show_cutter_assembly = true;
         sim_panel.show_machined_stock = true;
 
-        Self {
+        let mut state = Self {
             file_path: None,
             source_label: String::new(),
             raw_text: String::new(),
@@ -153,6 +172,15 @@ impl BackplotSessionState {
             sim_panel,
             active_line: None,
             scroll_to_line_request: None,
+            search_query: String::new(),
+            search_match_idx: 0,
+            search_has_focus: false,
+            clear_search_focus_request: false,
+            auto_reverify: false,
+            auto_reverify_deadline: None,
+            verified_config_sig: None,
+            last_observed_config_sig: 0,
+            last_exported_report_path: None,
             worker_in_flight: false,
             job_generation: 0,
             cancel_token: None,
@@ -160,7 +188,65 @@ impl BackplotSessionState {
             job_rx,
             pending_camera_fit: false,
             pending_mcp_replies: Vec::new(),
+        };
+        state.last_observed_config_sig = state.config_signature();
+        state
+    }
+
+    /// Deterministic configuration signature covering stock, tools, target CAD, machine,
+    /// parser options, compute backend, simulation engine/resolution, and tolerances.
+    #[must_use]
+    pub fn config_signature(&self) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for (tnum, binding) in &self.tool_overrides {
+            tnum.hash(&mut h);
+            if let Ok(s) = serde_json::to_string(binding) {
+                s.hash(&mut h);
+            }
         }
+        if let Ok(s) = serde_json::to_string(&self.stock_spec) {
+            s.hash(&mut h);
+        }
+        self.target_cad_path.hash(&mut h);
+        self.target_cad.is_some().hash(&mut h);
+        self.selected_machine_id.hash(&mut h);
+        std::mem::discriminant(&self.engine).hash(&mut h);
+        std::mem::discriminant(&self.resolution).hash(&mut h);
+        std::mem::discriminant(&self.backend_choice).hash(&mut h);
+        std::mem::discriminant(&self.parse_options.units_fallback).hash(&mut h);
+        std::mem::discriminant(&self.parse_options.arc_ijk_mode).hash(&mut h);
+        self.parse_options.skip_block_delete.hash(&mut h);
+        self.verify_config.gouge_tol_mm.to_bits().hash(&mut h);
+        self.verify_config.rapid_crash_tol_mm.to_bits().hash(&mut h);
+        self.verify_config
+            .radial_wall_skin_mm
+            .to_bits()
+            .hash(&mut h);
+        h.finish()
+    }
+
+    /// Returns `true` when current inspector settings have diverged from `last_report` and
+    /// no verification job is currently in flight.
+    #[must_use]
+    pub fn is_config_dirty(&self) -> bool {
+        self.last_report.is_some()
+            && !self.worker_in_flight
+            && self.verified_config_sig != Some(self.config_signature())
+    }
+
+    /// Observes the current configuration signature and, if changed while `auto_reverify` is
+    /// enabled, schedules a debounced re-verification deadline.
+    pub fn observe_config_change(&mut self) -> bool {
+        let cur = self.config_signature();
+        if cur != self.last_observed_config_sig {
+            self.last_observed_config_sig = cur;
+            if self.auto_reverify && self.verified_config_sig != Some(cur) {
+                self.auto_reverify_deadline =
+                    Some(Instant::now() + BACKPLOT_AUTO_REVERIFY_DEBOUNCE);
+            }
+            return true;
+        }
+        false
     }
 
     pub fn cancel_in_flight(&mut self) {
@@ -178,10 +264,172 @@ impl BackplotSessionState {
         self.raw_text = text;
         self.last_report = None;
         self.last_error = None;
+        self.verified_config_sig = None;
+        self.auto_reverify_deadline = None;
         self.active_line = None;
         self.scroll_to_line_request = None;
         self.sim_panel.clear_result();
         self.pending_camera_fit = true;
+        self.last_observed_config_sig = self.config_signature();
+    }
+
+    /// Replaces the G-code program text (e.g. `Reload from Disk`) while preserving the user's
+    /// configured stock, tools, target CAD, parser options, and verification engine settings.
+    pub fn reload_text_preserving_config(&mut self, text: String) {
+        self.cancel_in_flight();
+        self.raw_lines = text.lines().map(str::to_string).collect();
+        self.raw_text = text;
+        self.last_error = None;
+        self.verified_config_sig = None;
+        self.auto_reverify_deadline = None;
+        self.active_line = None;
+        self.scroll_to_line_request = None;
+        self.sim_panel.clear_result();
+        self.last_observed_config_sig = self.config_signature();
+    }
+
+    /// Clears the interactive listing search query and surrenders search input focus.
+    pub fn clear_search(&mut self) {
+        self.search_query.clear();
+        self.search_match_idx = 0;
+        self.search_has_focus = false;
+        self.clear_search_focus_request = true;
+    }
+
+    /// Returns all 1-based line numbers matching the current case-insensitive `search_query`.
+    #[must_use]
+    pub fn search_matching_lines(&self) -> Vec<usize> {
+        let needle = self.search_query.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        self.raw_lines
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, line)| {
+                line.to_ascii_lowercase()
+                    .contains(&needle)
+                    .then_some(idx + 1)
+            })
+            .collect()
+    }
+
+    /// Returns sorted deduplicated 1-based source line numbers for all parse and simulation
+    /// diagnostics in `last_report`.
+    #[must_use]
+    pub fn diagnostic_source_lines(&self) -> Vec<usize> {
+        let Some(rep) = &self.last_report else {
+            return Vec::new();
+        };
+        let mut lines = BTreeSet::new();
+        for d in &rep.parse_diagnostics {
+            if d.line > 0 {
+                lines.insert(d.line);
+            }
+        }
+        if let Some(sim) = &rep.sim_result {
+            for d in &sim.diagnostics {
+                if let Some(ln) = d.source_line
+                    && ln > 0
+                {
+                    lines.insert(ln);
+                }
+            }
+        }
+        lines.into_iter().collect()
+    }
+
+    /// Steps to the next (`delta > 0`) or previous (`delta < 0`) diagnostic source line,
+    /// highlights and scrolls to it, and seeks the 3D playback cursor to the matching move.
+    pub fn step_issue(&mut self, delta: isize) -> Option<usize> {
+        let lines = self.diagnostic_source_lines();
+        if lines.is_empty() {
+            return None;
+        }
+        let target_line = match self.active_line {
+            Some(cur) => {
+                if delta >= 0 {
+                    lines
+                        .iter()
+                        .copied()
+                        .find(|&ln| ln > cur)
+                        .unwrap_or(lines[0])
+                } else {
+                    lines
+                        .iter()
+                        .rev()
+                        .copied()
+                        .find(|&ln| ln < cur)
+                        .unwrap_or(*lines.last().unwrap_or(&lines[0]))
+                }
+            }
+            None => {
+                if delta >= 0 {
+                    lines[0]
+                } else {
+                    *lines.last().unwrap_or(&lines[0])
+                }
+            }
+        };
+
+        self.active_line = Some(target_line);
+        self.scroll_to_line_request = Some(target_line);
+
+        // Prefer exact simulation diagnostic timestamp for `target_line` when present
+        let sim_diag_time = self
+            .last_report
+            .as_ref()
+            .and_then(|r| r.sim_result.as_ref())
+            .and_then(|s| {
+                s.diagnostics
+                    .iter()
+                    .find(|d| d.source_line == Some(target_line))
+                    .map(|d| d.timeline_time_sec)
+            });
+        if let Some(t) = sim_diag_time {
+            self.sim_panel.jump_to_time(t);
+        } else if let Some(sim) = self.sim_panel.active_result.clone()
+            && let Some(t) = sim.timeline.first_time_for_source_line(target_line)
+        {
+            self.sim_panel.jump_to_time(t);
+        }
+        Some(target_line)
+    }
+
+    /// Steps the 3D playback cursor backward (`-1`) or forward (`+1`) by one motion segment and
+    /// synchronizes `active_line` + listing scroll.
+    pub fn step_move(&mut self, delta: isize) -> bool {
+        let Some(sim) = self.sim_panel.active_result.clone() else {
+            return false;
+        };
+        self.sim_panel.is_playing = false;
+        self.sim_panel.show_simulation = true;
+        self.sim_panel.show_cutter_assembly = true;
+        let cur_seg = sim
+            .timeline
+            .sample_at_time(self.sim_panel.current_time_sec)
+            .map_or(0, |s| s.global_seg_idx);
+        self.sim_panel.current_time_sec = sim.timeline.step_segment_time(cur_seg, delta);
+        self.sync_active_line_from_scrubber();
+        if let Some(ln) = self.active_line {
+            self.scroll_to_line_request = Some(ln);
+        }
+        true
+    }
+
+    /// Toggles Play / Pause on the backplot playback timeline (rewinding from end if needed).
+    pub fn toggle_playback(&mut self) {
+        let Some(sim) = &self.sim_panel.active_result else {
+            self.sim_panel.is_playing = false;
+            return;
+        };
+        if !self.sim_panel.is_playing
+            && self.sim_panel.current_time_sec >= sim.timeline.total_time_sec - 1e-4
+        {
+            self.sim_panel.current_time_sec = 0.0;
+        }
+        self.sim_panel.show_simulation = true;
+        self.sim_panel.is_playing = !self.sim_panel.is_playing;
     }
 
     /// Click-line-to-scrub: jumps the simulation timeline, 3D cutter, and Tri-Dexel stock
@@ -236,42 +484,48 @@ impl BackplotSessionState {
             BackplotReport::critical_error_count,
         )
     }
-}
 
-fn fallback_backplot() -> &'static BackplotSessionState {
-    static EMPTY: OnceLock<BackplotSessionState> = OnceLock::new();
-    EMPTY.get_or_init(|| {
-        BackplotSessionState::new(
-            #[cfg(feature = "gpu-compute")]
-            None,
-        )
-    })
+    /// Total parse + volumetric simulation diagnostic entries currently reported.
+    #[must_use]
+    pub fn total_diagnostic_count(&self) -> usize {
+        self.last_report.as_ref().map_or(0, |r| {
+            r.parse_diagnostics.len() + r.sim_result.as_ref().map_or(0, |s| s.diagnostics.len())
+        })
+    }
 }
 
 impl ChipCutterApp {
     /// Returns the active top-level workspace mode (`CamProject` vs. `GCodeBackplot`).
     #[must_use]
     pub fn workspace_mode(&self) -> WorkspaceMode {
-        self.tab_manager
-            .active_tab()
-            .map_or(WorkspaceMode::CamProject, |t| t.workspace_mode)
-    }
-
-    /// Read-only access to the active tab's isolated standalone G-code backplot session state.
-    #[must_use]
-    pub fn backplot(&self) -> &BackplotSessionState {
-        match self.tab_manager.active_tab() {
-            Some(t) => &t.backplot,
-            None => fallback_backplot(),
+        if self.tab_manager.active_backplot_tab().is_some() {
+            WorkspaceMode::GCodeBackplot
+        } else {
+            WorkspaceMode::CamProject
         }
     }
 
-    /// Mutable access to the active tab's isolated standalone G-code backplot session state.
-    pub fn backplot_mut(&mut self) -> &mut BackplotSessionState {
-        &mut self.ensure_active_tab_mut().backplot
+    /// Read-only access to the active dedicated Backplot tab's session state (or staging defaults
+    /// when no Backplot tab is currently active).
+    #[must_use]
+    pub fn backplot(&self) -> &BackplotSessionState {
+        match self.tab_manager.active_backplot_tab() {
+            Some(t) => &t.session,
+            None => &self.backplot_staging,
+        }
     }
 
-    /// Opens an OS file dialog filtered for external G-code files and enters Backplot Mode.
+    /// Mutable access to the active dedicated Backplot tab's session state (or staging defaults
+    /// when configuring engine/backend preferences prior to opening a Backplot tab).
+    pub fn backplot_mut(&mut self) -> &mut BackplotSessionState {
+        if let Some(t) = self.tab_manager.active_backplot_tab_mut() {
+            &mut t.session
+        } else {
+            &mut self.backplot_staging
+        }
+    }
+
+    /// Opens an OS file dialog filtered for external G-code files and opens a dedicated `[NC]` tab.
     pub fn open_gcode_backplot_dialog(&mut self, egui_ctx: &egui::Context) {
         let dialog = rfd::FileDialog::new()
             .set_title("Open G-Code for Backplot & Verification")
@@ -284,14 +538,23 @@ impl ChipCutterApp {
         }
     }
 
-    /// Opens an external G-code file from disk into isolated `WorkspaceMode::GCodeBackplot`
-    /// without mutating or dirtying the active CAM project (creating the first tab if currently in
-    /// the zero-tab Welcome View).
+    /// Opens an external G-code file from disk into a dedicated `TabContent::GCodeBackplot`
+    /// (`[NC]`) workspace tab — or focuses its existing `[NC]` tab if that canonical path is
+    /// already open — without hijacking any CAM project tab or spawning an orphaned `"Untitled Job"`.
     pub fn open_gcode_backplot_file(
         &mut self,
         path: &Path,
         egui_ctx: &egui::Context,
     ) -> Result<(), String> {
+        if let Some(existing_id) = self.tab_manager.find_backplot_tab_by_canonical_path(path) {
+            let _ = self.switch_to_tab(existing_id);
+            self.record_recent_file(path);
+            self.push_log(format!(
+                "Focused existing Backplot tab for '{}'.",
+                path.display()
+            ));
+            return Ok(());
+        }
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
         let label = path
@@ -299,17 +562,14 @@ impl ChipCutterApp {
             .and_then(|s| s.to_str())
             .map(str::to_string)
             .unwrap_or_else(|| path.display().to_string());
-        let tab = self.ensure_active_tab_mut();
-        tab.backplot.tool_overrides.clear();
-        tab.backplot.stock_spec = BackplotStockSpec::default();
-        tab.backplot.target_cad_path = None;
-        tab.backplot.target_cad = None;
+        self.record_recent_file(path);
         self.open_gcode_backplot_text(label, Some(path.to_path_buf()), text, egui_ctx);
         Ok(())
     }
 
-    /// Loads inline or file-backed G-code text into isolated `WorkspaceMode::GCodeBackplot`
-    /// and dispatches non-blocking background parse + Tri-Dexel verification.
+    /// Creates (or focuses by canonical path) a dedicated `TabContent::GCodeBackplot` (`[NC]`)
+    /// tab for inline or file-backed G-code text and dispatches non-blocking background parse +
+    /// Tri-Dexel verification.
     pub fn open_gcode_backplot_text(
         &mut self,
         source_label: String,
@@ -317,25 +577,171 @@ impl ChipCutterApp {
         text: String,
         egui_ctx: &egui::Context,
     ) {
-        let tab = self.ensure_active_tab_mut();
-        tab.workspace_mode = WorkspaceMode::GCodeBackplot;
-        tab.backplot
-            .load_text(file_path, source_label.clone(), text);
-        tab.logs
-            .push(format!("Entered Backplot Mode for '{source_label}'."));
-        focus_workspace_pane(&mut self.tree, WorkspacePane::GCodePreview);
+        let canonical = file_path.as_deref().map(TabManager::canonicalize_path);
+        if let Some(ref cp) = canonical
+            && let Some(existing_id) = self.tab_manager.find_backplot_tab_by_canonical_path(cp)
+        {
+            let _ = self.switch_to_tab(existing_id);
+            if let Some(bp_tab) = self.tab_manager.backplot_tab_by_id_mut(existing_id) {
+                bp_tab
+                    .session
+                    .load_text(file_path, source_label.clone(), text);
+                bp_tab
+                    .logs
+                    .push(format!("Reloaded Backplot tab for '{source_label}'."));
+            }
+            self.trigger_backplot_reverify(egui_ctx);
+            return;
+        }
+
+        let mut session = BackplotSessionState::new(
+            #[cfg(feature = "gpu-compute")]
+            self.shared_gpu_ctx.clone(),
+        );
+        // Inherit pre-open staging execution defaults (used by headless/BDD callers that
+        // configure `app.backplot_mut().engine / backend_choice / resolution` before opening).
+        session.engine = self.backplot_staging.engine;
+        session.resolution = self.backplot_staging.resolution;
+        session.backend_choice = self.backplot_staging.backend_choice;
+        session.parse_options = self.backplot_staging.parse_options.clone();
+        session.verify_config = self.backplot_staging.verify_config;
+        session.load_text(file_path, source_label.clone(), text);
+
+        let id = self.tab_manager.alloc_tab_id();
+        let prefs = &self.session.prefs;
+        let mut bp_tab = BackplotTab::new(
+            id,
+            session,
+            canonical,
+            self.theme,
+            prefs.mouse_preset,
+            prefs.orbit_mode,
+            prefs.orthographic,
+        );
+        bp_tab.logs.push(format!(
+            "Opened dedicated Backplot tab for '{source_label}'."
+        ));
+
+        let _ = self
+            .tab_manager
+            .push_workspace_tab_and_activate(WorkspaceTab {
+                id,
+                content: TabContent::GCodeBackplot(Box::new(bp_tab)),
+            });
+        self.invalidate_viewport_for_tab_change();
         self.trigger_backplot_reverify(egui_ctx);
     }
 
-    /// Cancels any stale backplot verification job and spawns a fresh non-blocking background worker.
+    /// Re-reads the active dedicated Backplot tab's source file from disk, preserving all
+    /// configured stock/tool/parser/machine settings, and triggers fresh verification.
+    pub fn reload_active_backplot_from_disk(
+        &mut self,
+        egui_ctx: &egui::Context,
+    ) -> Result<(), String> {
+        let path = self
+            .tab_manager
+            .active_backplot_tab()
+            .and_then(|t| t.session.file_path.clone())
+            .ok_or_else(|| "Active backplot tab has no backing file path on disk.".to_string())?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("failed to reload '{}': {e}", path.display()))?;
+        if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+            bp_tab.session.reload_text_preserving_config(text);
+            bp_tab
+                .logs
+                .push(format!("Reloaded '{}' from disk.", path.display()));
+        }
+        self.trigger_backplot_reverify(egui_ctx);
+        Ok(())
+    }
+
+    /// Writes the active Backplot tab's verification report to `path` as canonical pretty-printed
+    /// [`VerifyGcodeReportJson`].
+    pub fn export_backplot_report_json_to_path(
+        &mut self,
+        path: &Path,
+    ) -> Result<VerifyGcodeReportJson, String> {
+        let (report, engine, resolution) = {
+            let bp_tab = self
+                .tab_manager
+                .active_backplot_tab()
+                .ok_or_else(|| "No active Backplot tab to export.".to_string())?;
+            let rep = bp_tab.session.last_report.clone().ok_or_else(|| {
+                "No completed backplot verification report available.".to_string()
+            })?;
+            (rep, bp_tab.session.engine, bp_tab.session.resolution)
+        };
+        let dto = VerifyGcodeReportJson::from_report_with_options(
+            &report,
+            engine,
+            resolution,
+            false,
+            None,
+            None,
+            Some(path.display().to_string()),
+        );
+        let json_str = serde_json::to_string_pretty(&dto)
+            .map_err(|e| format!("failed to serialize verification report JSON: {e}"))?;
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create directory '{}': {e}", parent.display()))?;
+        }
+        std::fs::write(path, json_str)
+            .map_err(|e| format!("failed to write '{}': {e}", path.display()))?;
+        if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+            bp_tab.session.last_exported_report_path = Some(path.to_path_buf());
+            bp_tab.logs.push(format!(
+                "Exported backplot verification report JSON to '{}'.",
+                path.display()
+            ));
+        }
+        Ok(dto)
+    }
+
+    /// Opens an OS Save dialog and exports the active Backplot tab's verification report JSON.
+    pub fn export_backplot_report_json_dialog(&mut self) {
+        let default_name = self
+            .tab_manager
+            .active_backplot_tab()
+            .map(|t| {
+                let stem = Path::new(&t.session.source_label)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("backplot_report");
+                format!("{stem}.verify.json")
+            })
+            .unwrap_or_else(|| "backplot_report.verify.json".to_string());
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Export Backplot Verification Report JSON")
+            .set_file_name(&default_name)
+            .add_filter("JSON Report", &["json"])
+            .save_file()
+            && let Err(err) = self.export_backplot_report_json_to_path(&path)
+        {
+            self.push_log(format!("Backplot JSON export error: {err}"));
+        }
+    }
+
+    /// Cancels any stale backplot verification job on the active Backplot tab and spawns a fresh
+    /// non-blocking background worker.
     pub fn trigger_backplot_reverify(&mut self, egui_ctx: &egui::Context) {
-        let Some(tab_id) = self.tab_manager.active_tab_id() else {
+        let Some(tab_id) = self.tab_manager.active_backplot_tab().map(|t| t.id) else {
             return;
         };
+        self.trigger_backplot_reverify_for_tab(tab_id, egui_ctx);
+    }
+
+    pub(crate) fn trigger_backplot_reverify_for_tab(
+        &mut self,
+        tab_id: TabId,
+        egui_ctx: &egui::Context,
+    ) {
         let machine_id = self
             .tab_manager
-            .tab_by_id(tab_id)
-            .and_then(|t| t.backplot.selected_machine_id.clone());
+            .backplot_tab_by_id(tab_id)
+            .and_then(|t| t.session.selected_machine_id.clone());
         let machine = machine_id.as_deref().and_then(|id| {
             self.machines
                 .iter()
@@ -343,35 +749,38 @@ impl ChipCutterApp {
                 .cloned()
         });
         let global_tools = self.global_tools.clone();
-        let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) else {
+        let Some(bp_tab) = self.tab_manager.backplot_tab_by_id_mut(tab_id) else {
             return;
         };
-        tab.backplot.cancel_in_flight();
-        tab.backplot.job_generation = tab.backplot.job_generation.saturating_add(1);
-        let generation = tab.backplot.job_generation;
+        bp_tab.session.cancel_in_flight();
+        bp_tab.session.auto_reverify_deadline = None;
+        bp_tab.session.job_generation = bp_tab.session.job_generation.saturating_add(1);
+        let generation = bp_tab.session.job_generation;
+        let config_sig = bp_tab.session.config_signature();
+        bp_tab.session.last_observed_config_sig = config_sig;
         let cancel = Arc::new(AtomicBool::new(false));
-        tab.backplot.cancel_token = Some(Arc::clone(&cancel));
-        tab.backplot.worker_in_flight = true;
-        tab.backplot.last_error = None;
+        bp_tab.session.cancel_token = Some(Arc::clone(&cancel));
+        bp_tab.session.worker_in_flight = true;
+        bp_tab.session.last_error = None;
 
-        let mut req = BackplotRequest::new(tab.backplot.raw_text.clone());
-        req.source_name = Some(tab.backplot.file_path.as_ref().map_or_else(
-            || tab.backplot.source_label.clone(),
+        let mut req = BackplotRequest::new(bp_tab.session.raw_text.clone());
+        req.source_name = Some(bp_tab.session.file_path.as_ref().map_or_else(
+            || bp_tab.session.source_label.clone(),
             |p| p.display().to_string(),
         ));
-        req.parse_options = tab.backplot.parse_options.clone();
-        req.tool_overrides = tab.backplot.tool_overrides.clone();
+        req.parse_options = bp_tab.session.parse_options.clone();
+        req.tool_overrides = bp_tab.session.tool_overrides.clone();
         req.tool_library = Some(global_tools);
-        req.stock = tab.backplot.stock_spec;
-        req.target_cad = tab.backplot.target_cad.clone();
+        req.stock = bp_tab.session.stock_spec;
+        req.target_cad = bp_tab.session.target_cad.clone();
         req.machine = machine;
-        req.engine = tab.backplot.engine;
-        req.backend_choice = tab.backplot.backend_choice;
-        req.resolution = tab.backplot.resolution;
-        req.verify_config = tab.backplot.verify_config;
+        req.engine = bp_tab.session.engine;
+        req.backend_choice = bp_tab.session.backend_choice;
+        req.resolution = bp_tab.session.resolution;
+        req.verify_config = bp_tab.session.verify_config;
         req.cancel = Some(cancel);
 
-        let tx = tab.backplot.job_tx.clone();
+        let tx = bp_tab.session.job_tx.clone();
         let repaint_ctx = egui_ctx.clone();
         let _ = std::thread::Builder::new()
             .name(format!("backplot-verify-{generation}"))
@@ -379,25 +788,30 @@ impl ChipCutterApp {
                 let res = run_gcode_backplot(&req).map_err(|e| e.to_string());
                 let _ = tx.send(BackplotWorkerOutput {
                     generation,
+                    config_sig,
                     result: res,
                 });
                 repaint_ctx.request_repaint();
             });
     }
 
-    /// Returns from isolated `WorkspaceMode::GCodeBackplot` to `WorkspaceMode::CamProject`,
-    /// cancelling any in-flight backplot worker and leaving the active CAM project untouched.
+    /// Closes the active dedicated `[NC]` Backplot tab immediately (cancelling any in-flight
+    /// verification worker and restoring focus to the neighboring CAM project tab or Welcome View).
     pub fn exit_gcode_backplot_mode(&mut self) {
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.backplot.cancel_in_flight();
-            tab.workspace_mode = WorkspaceMode::CamProject;
-            tab.logs
-                .push("Returned to CAM Project workspace.".to_string());
+        let Some(active_id) = self.tab_manager.active_backplot_tab().map(|t| t.id) else {
+            return;
+        };
+        if let Some(bp_tab) = self.tab_manager.backplot_tab_by_id_mut(active_id) {
+            bp_tab.session.cancel_in_flight();
         }
+        let _ = self.tab_manager.remove_tab_by_id(active_id);
+        self.invalidate_viewport_for_tab_change();
+        self.sync_active_machine_tools();
         self.sync_viewport_scene_state();
+        self.egui_ctx.request_repaint();
     }
 
-    /// Loads an optional reference 3D target CAD/mesh file into the active tab's Backplot session
+    /// Loads an optional reference 3D target CAD/mesh file into the active Backplot tab
     /// for Rule 2 (`TargetModelGouge`) verification and Error Heatmap display.
     pub fn load_backplot_target_cad_file(&mut self, path: &Path) -> Result<(), String> {
         let bytes = std::fs::read(path)
@@ -408,31 +822,45 @@ impl ChipCutterApp {
             .unwrap_or("target.step");
         let doc = load_model_bytes_cad_doc(name, &bytes, None)
             .map_err(|e| format!("failed to load target CAD '{}': {e}", path.display()))?;
-        let tab = self.ensure_active_tab_mut();
-        tab.backplot.target_cad_path = Some(path.to_path_buf());
-        tab.backplot.target_cad = Some(Arc::new(doc));
+        let bp = self.backplot_mut();
+        bp.target_cad_path = Some(path.to_path_buf());
+        bp.target_cad = Some(Arc::new(doc));
+        let _ = bp.observe_config_change();
         Ok(())
     }
 
     pub fn clear_backplot_target_cad(&mut self) {
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.backplot.target_cad_path = None;
-            tab.backplot.target_cad = None;
+        let bp = self.backplot_mut();
+        bp.target_cad_path = None;
+        bp.target_cad = None;
+        let _ = bp.observe_config_change();
+    }
+
+    /// Fits the active Backplot tab's 3D camera to the resolved stock bounding box.
+    pub fn fit_active_backplot_camera(&mut self) {
+        if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut()
+            && let Some(rep) = &bp_tab.session.last_report
+        {
+            let aabb = rep.resolved_stock.geometry.aabb_wcs();
+            if aabb.is_valid() {
+                bp_tab.camera.turntable_frame = RigidFrame3::IDENTITY;
+                bp_tab.camera.fit_aabb(&aabb);
+            }
         }
     }
 
-    /// Polls completed background backplot verification results for a single `tab_id`.
+    /// Polls completed background backplot verification results for a single Backplot `tab_id`.
     pub(crate) fn poll_backplot_worker_for_tab(
         &mut self,
-        tab_id: crate::app::tabs::TabId,
+        tab_id: TabId,
         egui_ctx: &egui::Context,
     ) -> bool {
-        let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) else {
+        let Some(bp_tab) = self.tab_manager.backplot_tab_by_id_mut(tab_id) else {
             return false;
         };
         let mut latest: Option<BackplotWorkerOutput> = None;
-        while let Ok(msg) = tab.backplot.job_rx.try_recv() {
-            if msg.generation == tab.backplot.job_generation {
+        while let Ok(msg) = bp_tab.session.job_rx.try_recv() {
+            if msg.generation == bp_tab.session.job_generation {
                 latest = Some(msg);
             }
         }
@@ -440,8 +868,8 @@ impl ChipCutterApp {
             return false;
         };
 
-        tab.backplot.worker_in_flight = false;
-        tab.backplot.cancel_token = None;
+        bp_tab.session.worker_in_flight = false;
+        bp_tab.session.cancel_token = None;
 
         match output.result {
             Ok(report) => {
@@ -449,57 +877,65 @@ impl ChipCutterApp {
                 for res in report.resolved_tools.values() {
                     synth.ensure_tool_embedded(&res.tool);
                 }
-                tab.backplot.synthetic_project = synth;
+                bp_tab.session.synthetic_project = synth;
 
                 if let Some(sim) = report.sim_result.clone() {
-                    tab.backplot
+                    bp_tab
+                        .session
                         .sim_panel
                         .install_external_simulation_result(Arc::new(sim));
-                    tab.backplot.sync_active_line_from_scrubber();
+                    bp_tab.session.sync_active_line_from_scrubber();
                 } else {
-                    tab.backplot.sim_panel.clear_result();
+                    bp_tab.session.sim_panel.clear_result();
                 }
 
                 let stock_aabb = report.resolved_stock.geometry.aabb_wcs();
                 let passed = report.passed;
                 let crit = report.critical_error_count();
-                let label = tab.backplot.source_label.clone();
+                let label = bp_tab.session.source_label.clone();
 
                 let report_arc = Arc::new(report);
-                tab.backplot.last_report = Some(Arc::clone(&report_arc));
+                bp_tab.session.last_report = Some(Arc::clone(&report_arc));
+                bp_tab.session.verified_config_sig = Some(output.config_sig);
 
-                if tab.backplot.pending_camera_fit && stock_aabb.is_valid() {
-                    tab.backplot.pending_camera_fit = false;
-                    tab.camera.turntable_frame = RigidFrame3::IDENTITY;
-                    tab.camera.set_standard_view(StandardView::Isometric);
-                    tab.camera.fit_aabb(&stock_aabb);
+                if bp_tab.session.pending_camera_fit && stock_aabb.is_valid() {
+                    bp_tab.session.pending_camera_fit = false;
+                    bp_tab.camera.turntable_frame = RigidFrame3::IDENTITY;
+                    bp_tab.camera.set_standard_view(StandardView::Isometric);
+                    bp_tab.camera.fit_aabb(&stock_aabb);
                 }
 
-                tab.logs.push(format!(
+                bp_tab.logs.push(format!(
                     "Backplot verification for '{label}': {} ({crit} critical error(s)).",
                     if passed { "PASSED" } else { "FAILED" }
                 ));
 
                 let mut remaining = Vec::new();
-                for pending in tab.backplot.pending_mcp_replies.drain(..) {
+                for pending in bp_tab.session.pending_mcp_replies.drain(..) {
                     if pending.generation <= output.generation {
                         let payload =
                             VerifyGcodeReportJson::from_report(&report_arc, pending.strict);
+                        let mut val =
+                            serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null);
+                        if let Some(obj) = val.as_object_mut() {
+                            obj.insert("tab_id".to_string(), serde_json::json!(tab_id.0));
+                        }
                         let _ = pending
                             .reply_tx
-                            .send(GuiMcpResponse::Tool(CallToolResult::json(&payload)));
+                            .send(GuiMcpResponse::Tool(CallToolResult::json(&val)));
                     } else {
                         remaining.push(pending);
                     }
                 }
-                tab.backplot.pending_mcp_replies = remaining;
+                bp_tab.session.pending_mcp_replies = remaining;
             }
             Err(err) => {
-                tab.backplot.last_error = Some(err.clone());
-                tab.logs
+                bp_tab.session.last_error = Some(err.clone());
+                bp_tab
+                    .logs
                     .push(format!("Backplot verification failed: {err}"));
                 let mut remaining = Vec::new();
-                for pending in tab.backplot.pending_mcp_replies.drain(..) {
+                for pending in bp_tab.session.pending_mcp_replies.drain(..) {
                     if pending.generation <= output.generation {
                         let _ = pending
                             .reply_tx
@@ -508,7 +944,7 @@ impl ChipCutterApp {
                         remaining.push(pending);
                     }
                 }
-                tab.backplot.pending_mcp_replies = remaining;
+                bp_tab.session.pending_mcp_replies = remaining;
             }
         }
 
@@ -516,12 +952,33 @@ impl ChipCutterApp {
         true
     }
 
-    /// Polls completed background backplot verification results across all open tabs.
+    /// Polls completed background backplot verification results and debounced auto-reverify timers
+    /// across all open dedicated `[NC]` Backplot tabs.
     pub fn poll_backplot_worker(&mut self, egui_ctx: &egui::Context) {
-        let tab_ids: Vec<crate::app::tabs::TabId> =
-            self.tab_manager.iter_project_tabs().map(|t| t.id).collect();
+        let tab_ids: Vec<TabId> = self
+            .tab_manager
+            .iter_backplot_tabs()
+            .map(|t| t.id)
+            .collect();
+        let now = Instant::now();
+        let mut auto_reverify_ids = Vec::new();
         for tab_id in tab_ids {
             let _ = self.poll_backplot_worker_for_tab(tab_id, egui_ctx);
+            if let Some(bp_tab) = self.tab_manager.backplot_tab_by_id(tab_id)
+                && bp_tab.session.auto_reverify
+                && !bp_tab.session.worker_in_flight
+                && bp_tab.session.is_config_dirty()
+                && let Some(deadline) = bp_tab.session.auto_reverify_deadline
+            {
+                if now >= deadline {
+                    auto_reverify_ids.push(tab_id);
+                } else {
+                    egui_ctx.request_repaint_after(deadline.saturating_duration_since(now));
+                }
+            }
+        }
+        for tab_id in auto_reverify_ids {
+            self.trigger_backplot_reverify_for_tab(tab_id, egui_ctx);
         }
     }
 
@@ -530,14 +987,14 @@ impl ChipCutterApp {
         let start = Instant::now();
         while self
             .tab_manager
-            .active_tab()
-            .is_some_and(|t| t.backplot.worker_in_flight)
+            .active_backplot_tab()
+            .is_some_and(|t| t.session.worker_in_flight)
         {
             self.poll_backplot_worker(egui_ctx);
             if !self
                 .tab_manager
-                .active_tab()
-                .is_some_and(|t| t.backplot.worker_in_flight)
+                .active_backplot_tab()
+                .is_some_and(|t| t.session.worker_in_flight)
             {
                 break;
             }
@@ -550,83 +1007,102 @@ impl ChipCutterApp {
         true
     }
 
-    /// Jumps 3D camera, simulation scrubber, and `[G-Code Preview]` highlight to a backplot diagnostic.
+    /// Jumps 3D camera, simulation scrubber, and G-code listing highlight to a backplot diagnostic.
     pub fn jump_to_backplot_diagnostic(&mut self, diag: &SimDiagnostic) {
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            tab.backplot.sim_panel.jump_to_time(diag.timeline_time_sec);
-            tab.camera.target_mm = diag.location_wcs;
+        if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+            bp_tab
+                .session
+                .sim_panel
+                .jump_to_time(diag.timeline_time_sec);
+            bp_tab.camera.target_mm = diag.location_wcs;
             if let Some(ln) = diag.source_line {
-                tab.backplot.active_line = Some(ln);
-                tab.backplot.scroll_to_line_request = Some(ln);
+                bp_tab.session.active_line = Some(ln);
+                bp_tab.session.scroll_to_line_request = Some(ln);
             } else {
-                tab.backplot.sync_active_line_from_scrubber();
+                bp_tab.session.sync_active_line_from_scrubber();
             }
         }
-        focus_workspace_pane(&mut self.tree, WorkspacePane::GCodePreview);
         self.sync_viewport_scene_state();
     }
 
-    /// Click-line-to-scrub handler invoked by `[G-Code Preview]` and `[Diagnostics]`.
+    /// Click-line-to-scrub handler invoked by the G-code listing and Diagnostics pane.
     pub fn jump_to_backplot_line(&mut self, line_1based: usize) {
-        if let Some(tab) = self.tab_manager.active_tab_mut() {
-            let _ = tab.backplot.select_gcode_line(line_1based);
-            tab.backplot.scroll_to_line_request = Some(line_1based);
-            if let Some(tip) = tab.backplot.active_cutter_tip_wcs() {
-                tab.camera.target_mm = tip;
+        if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+            let _ = bp_tab.session.select_gcode_line(line_1based);
+            bp_tab.session.scroll_to_line_request = Some(line_1based);
+            if let Some(tip) = bp_tab.session.active_cutter_tip_wcs() {
+                bp_tab.camera.target_mm = tip;
             }
         }
         self.sync_viewport_scene_state();
     }
 
-    /// Synchronizes active tab's `highlight` for the 3D viewport when in `WorkspaceMode::GCodeBackplot`.
+    /// Steps to the next (`+1`) or previous (`-1`) verification issue in the active Backplot tab,
+    /// highlighting the source line and updating the 3D playback cursor & camera target.
+    pub fn step_backplot_issue(&mut self, delta: isize) -> Option<usize> {
+        let line = {
+            let bp_tab = self.tab_manager.active_backplot_tab_mut()?;
+            let ln = bp_tab.session.step_issue(delta)?;
+            if let Some(tip) = bp_tab.session.active_cutter_tip_wcs() {
+                bp_tab.camera.target_mm = tip;
+            }
+            ln
+        };
+        self.sync_viewport_scene_state();
+        Some(line)
+    }
+
+    /// Synchronizes active `BackplotTab`'s `highlight` for the 3D viewport.
     pub(crate) fn sync_backplot_viewport_scene_state(&mut self) {
         let theme = self.theme;
         let is_self_test = self.self_test.is_some();
-        let Some(tab) = self.tab_manager.active_tab_mut() else {
+        let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() else {
             return;
         };
-        tab.highlight.theme = theme;
-        tab.highlight.extra_selected_faces.clear();
-        tab.highlight.extra_selected_edges.clear();
-        tab.highlight.extra_selected_sketch_regions.clear();
-        tab.highlight.extra_selected_sketch_entities.clear();
-        tab.highlight.sketch_visuals.clear();
-        tab.highlight.fixture_meshes.clear();
-        tab.highlight.probed_pin_datum = None;
-        tab.highlight.chain_arrows.clear();
-        tab.highlight.z_planes_wcs.clear();
-        tab.highlight.boundary_preview = None;
-        tab.highlight.wcs_frame = RigidFrame3::IDENTITY;
-        tab.highlight.cad_model_pose = RigidFrame3::IDENTITY;
-        tab.camera.turntable_frame = RigidFrame3::IDENTITY;
-        tab.highlight.has_rotary_module_fixture = false;
+        bp_tab.highlight.theme = theme;
+        bp_tab.highlight.extra_selected_faces.clear();
+        bp_tab.highlight.extra_selected_edges.clear();
+        bp_tab.highlight.extra_selected_sketch_regions.clear();
+        bp_tab.highlight.extra_selected_sketch_entities.clear();
+        bp_tab.highlight.sketch_visuals.clear();
+        bp_tab.highlight.fixture_meshes.clear();
+        bp_tab.highlight.probed_pin_datum = None;
+        bp_tab.highlight.chain_arrows.clear();
+        bp_tab.highlight.z_planes_wcs.clear();
+        bp_tab.highlight.boundary_preview = None;
+        bp_tab.highlight.wcs_frame = RigidFrame3::IDENTITY;
+        bp_tab.highlight.cad_model_pose = RigidFrame3::IDENTITY;
+        bp_tab.camera.turntable_frame = RigidFrame3::IDENTITY;
+        bp_tab.highlight.has_rotary_module_fixture = false;
 
         let vis = if is_self_test {
-            tab.backplot
+            bp_tab
+                .session
                 .sim_panel
-                .resolve_viewport_visuals_sync(&tab.backplot.synthetic_project, 0)
+                .resolve_viewport_visuals_sync(&bp_tab.session.synthetic_project, 0)
         } else {
-            tab.backplot
+            bp_tab
+                .session
                 .sim_panel
-                .resolve_viewport_visuals(&tab.backplot.synthetic_project, 0)
+                .resolve_viewport_visuals(&bp_tab.session.synthetic_project, 0)
         };
-        tab.highlight.sim_active = vis.sim_active;
-        tab.highlight.sim_stock_source = vis.stock;
-        tab.highlight.sim_tool_mesh = vis.cutter;
-        tab.highlight.sim_trail_limit = vis.trail_limit;
-        tab.highlight.sim_rotary_deg = vis.rotary_deg;
+        bp_tab.highlight.sim_active = vis.sim_active;
+        bp_tab.highlight.sim_stock_source = vis.stock;
+        bp_tab.highlight.sim_tool_mesh = vis.cutter;
+        bp_tab.highlight.sim_trail_limit = vis.trail_limit;
+        bp_tab.highlight.sim_rotary_deg = vis.rotary_deg;
 
-        if tab.backplot.sim_panel.is_playing {
-            tab.backplot.sync_active_line_from_scrubber();
+        if bp_tab.session.sim_panel.is_playing {
+            bp_tab.session.sync_active_line_from_scrubber();
         }
 
-        if let Some(rep) = &tab.backplot.last_report {
-            tab.highlight.stock = Some(rep.resolved_stock.geometry);
-            tab.highlight.rotary = rep.resolved_stock.rotary;
+        if let Some(rep) = &bp_tab.session.last_report {
+            bp_tab.highlight.stock = Some(rep.resolved_stock.geometry);
+            bp_tab.highlight.rotary = rep.resolved_stock.rotary;
             let mut entries = Vec::with_capacity(rep.parsed.sections.len());
             for (sec_idx, sec) in rep.parsed.sections.iter().enumerate() {
                 let mut cache_key = [0u8; 32];
-                cache_key[0..8].copy_from_slice(&tab.backplot.job_generation.to_le_bytes());
+                cache_key[0..8].copy_from_slice(&bp_tab.session.job_generation.to_le_bytes());
                 cache_key[8..16].copy_from_slice(&(sec_idx as u64).to_le_bytes());
                 entries.push(ToolpathRenderEntry {
                     op_id: sec.toolpath.op_id.clone(),
@@ -635,11 +1111,11 @@ impl ChipCutterApp {
                     is_focused: true,
                 });
             }
-            tab.highlight.toolpaths = entries;
+            bp_tab.highlight.toolpaths = entries;
         } else {
-            tab.highlight.stock = None;
-            tab.highlight.rotary = None;
-            tab.highlight.toolpaths.clear();
+            bp_tab.highlight.stock = None;
+            bp_tab.highlight.rotary = None;
+            bp_tab.highlight.toolpaths.clear();
         }
     }
 }

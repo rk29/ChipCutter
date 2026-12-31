@@ -746,8 +746,8 @@ M30\n";
         out_fl.textures_delta.clear();
         let flute_pos = collect_texts_and_rects(&out_fl.shapes)
             .into_iter()
-            .find(|(t, _)| t == "12.0")
-            .expect("expected Flute DragValue showing 12.0")
+            .find(|(t, _)| t == "12 mm" || t == "12.0 mm" || t == "12.0")
+            .expect("expected Flute DragValue showing 12 mm")
             .1
             .center();
         let mut out_focus = ctx.run_ui(

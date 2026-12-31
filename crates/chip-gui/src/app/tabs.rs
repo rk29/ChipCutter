@@ -40,10 +40,11 @@ use chip_sketch::{CustomFontMap, SketchEntity, SketchFontSource};
 
 use crate::{
     app::{
-        BackgroundWorkers, BackplotSessionState, CachedFocusedOpMachinability, CachedFrameGeo,
-        CachedSetupMachinability, CadAssetsState, ChipCutterApp, MachinabilityCache,
-        SelectionAndPickState, ViewportOverlayPrefs, WorkbenchEvalInputs, WorkspaceMode,
-        machine_post_tabs::{BackplotTab, MachineEditorTab, PostEditorTab, TabKind},
+        BackgroundWorkers, CachedFocusedOpMachinability, CachedFrameGeo, CachedSetupMachinability,
+        CadAssetsState, ChipCutterApp, MachinabilityCache, SelectionAndPickState,
+        ViewportOverlayPrefs, WorkbenchEvalInputs,
+        backplot_tab::BackplotTab,
+        machine_post_tabs::{MachineEditorTab, PostEditorTab, TabKind},
         viewport_controller,
     },
     camera::CadCamera,
@@ -112,8 +113,6 @@ pub struct ProjectTab {
     pub(crate) sim_panel: SimulationPanelState,
     pub(crate) gcode_panel: GCodePreviewPanelState,
     pub(crate) logs: Vec<String>,
-    pub(crate) workspace_mode: WorkspaceMode,
-    pub(crate) backplot: BackplotSessionState,
     pub(crate) overlay_prefs: ViewportOverlayPrefs,
     pub(crate) workbench: WorkbenchEvalInputs,
     pub(crate) session: TabSessionState,
@@ -125,7 +124,6 @@ impl Drop for ProjectTab {
         self.workers.loading_in_flight = false;
         self.workers.dispatcher.reset();
         self.sim_panel.cancel_in_flight();
-        self.backplot.cancel_in_flight();
         // `self.session` drops immediately after this, removing `bundle_extract_dir`.
     }
 }
@@ -450,11 +448,6 @@ impl ProjectTab {
     /// Human-readable short title rendered in the top tab strip (plain ASCII safe).
     #[must_use]
     pub fn display_title(&self) -> String {
-        if self.workspace_mode == WorkspaceMode::GCodeBackplot
-            && !self.backplot.source_label.trim().is_empty()
-        {
-            return self.backplot.source_label.clone();
-        }
         if let Some(path) = &self.session.project_file_path
             && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
         {
@@ -1136,6 +1129,21 @@ impl WorkspaceTab {
     }
 
     #[must_use]
+    pub fn as_backplot(&self) -> Option<&BackplotTab> {
+        match &self.content {
+            TabContent::GCodeBackplot(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn as_backplot_mut(&mut self) -> Option<&mut BackplotTab> {
+        match &mut self.content {
+            TabContent::GCodeBackplot(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    #[must_use]
     pub fn as_machine(&self) -> Option<&MachineEditorTab> {
         match &self.content {
             TabContent::MachineDefinition(m) => Some(m),
@@ -1204,6 +1212,7 @@ impl WorkspaceTab {
                 .as_deref()
                 .or(p.session.canonical_source_path.as_deref()),
             TabContent::GCodeBackplot(b) => b
+                .session
                 .file_path
                 .as_deref()
                 .or(b.canonical_source_path.as_deref()),
@@ -1384,6 +1393,49 @@ impl TabManager {
     #[must_use]
     pub(crate) fn active_project_tab_handle(&self) -> Option<ProjectTabIdx> {
         self.active_project_tab_idx().map(ProjectTabIdx)
+    }
+
+    #[must_use]
+    pub fn active_backplot_tab(&self) -> Option<&BackplotTab> {
+        self.active_workspace_tab()
+            .and_then(WorkspaceTab::as_backplot)
+    }
+
+    pub fn active_backplot_tab_mut(&mut self) -> Option<&mut BackplotTab> {
+        self.active_workspace_tab_mut()
+            .and_then(WorkspaceTab::as_backplot_mut)
+    }
+
+    #[must_use]
+    pub fn backplot_tab_by_id(&self, id: TabId) -> Option<&BackplotTab> {
+        self.workspace_tab_by_id(id)
+            .and_then(WorkspaceTab::as_backplot)
+    }
+
+    pub fn backplot_tab_by_id_mut(&mut self, id: TabId) -> Option<&mut BackplotTab> {
+        self.workspace_tab_by_id_mut(id)
+            .and_then(WorkspaceTab::as_backplot_mut)
+    }
+
+    pub fn iter_backplot_tabs(&self) -> impl Iterator<Item = &BackplotTab> {
+        self.tabs.iter().filter_map(WorkspaceTab::as_backplot)
+    }
+
+    #[must_use]
+    pub fn backplot_tab_count(&self) -> usize {
+        self.iter_backplot_tabs().count()
+    }
+
+    #[must_use]
+    pub fn find_backplot_tab_by_canonical_path(&self, path: &Path) -> Option<TabId> {
+        let canonical = Self::canonicalize_path(path);
+        self.tabs
+            .iter()
+            .find(|t| {
+                t.as_backplot()
+                    .is_some_and(|b| b.matches_canonical_path(&canonical))
+            })
+            .map(WorkspaceTab::id)
     }
 
     #[must_use]
@@ -1727,11 +1779,6 @@ impl ChipCutterApp {
             ..HighlightState::default()
         };
 
-        let backplot = BackplotSessionState::new(
-            #[cfg(feature = "gpu-compute")]
-            self.shared_gpu_ctx.clone(),
-        );
-
         let logs = if self.session.suppress_prefs_save {
             Vec::new()
         } else {
@@ -1765,8 +1812,6 @@ impl ChipCutterApp {
             sim_panel,
             gcode_panel: GCodePreviewPanelState::default(),
             logs,
-            workspace_mode: WorkspaceMode::CamProject,
-            backplot,
             overlay_prefs: ViewportOverlayPrefs::new(auto_sim_after_gen),
             workbench: WorkbenchEvalInputs::default(),
             session: TabSessionState::default(),

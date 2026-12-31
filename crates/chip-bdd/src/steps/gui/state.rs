@@ -291,6 +291,7 @@ pub struct GuiState {
     pub inspector_coverage: super::inspector_coverage::InspectorsR3P45State,
     pub shell_panels_r4: super::shell_panels_coverage::ShellPanelsR4State,
     pub machine_post_tabs: super::machine_post_editor_tabs::MachinePostTabsCapture,
+    pub dedicated_backplot_tabs: super::dedicated_backplot_tabs::DedicatedBackplotTabsCapture,
 }
 
 impl GuiState {

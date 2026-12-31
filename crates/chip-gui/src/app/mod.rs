@@ -1,4 +1,5 @@
 pub mod backplot;
+pub mod backplot_tab;
 pub mod commands;
 pub mod headless_api;
 pub mod loader;
@@ -18,9 +19,10 @@ pub mod toolbar;
 pub mod viewport_controller;
 
 pub use backplot::{BackplotSessionState, WorkspaceMode, is_gcode_backplot_path};
+pub use backplot_tab::{BackplotPane, BackplotTab, create_default_backplot_tree};
 pub use machine_post_tabs::{
-    BackplotTab, MachineEditorTab, PendingPostSwitchDivergence, PostEditorTab, PostRefSourceMode,
-    TabKind, is_machine_file_path, is_post_file_path,
+    MachineEditorTab, PendingPostSwitchDivergence, PostEditorTab, PostRefSourceMode, TabKind,
+    is_machine_file_path, is_post_file_path,
 };
 pub use mcp_bridge::{
     GuiMcpActivityEntry, GuiMcpBackend, GuiMcpStatus, GuiMcpTelemetry, McpLaunchOverride,
@@ -559,6 +561,7 @@ pub struct ChipCutterApp {
     pub(crate) modals: ModalStates,
     pub(crate) session: WorkspaceSession,
     pub(crate) global_logs: Vec<String>,
+    pub(crate) backplot_staging: BackplotSessionState,
     pub(crate) self_test: Option<SelfTestConfig>,
     pub(crate) mcp: mcp_bridge::GuiMcpRuntime,
 }
@@ -678,6 +681,10 @@ impl ChipCutterApp {
                 prefs,
             },
             global_logs: vec![format!("ChipCutter v{APP_VERSION} initialized.")],
+            backplot_staging: BackplotSessionState::new(
+                #[cfg(feature = "gpu-compute")]
+                None,
+            ),
             self_test,
             mcp: mcp_bridge::GuiMcpRuntime::default(),
         };
@@ -828,6 +835,10 @@ impl ChipCutterApp {
                 prefs,
             },
             global_logs: Vec::new(),
+            backplot_staging: BackplotSessionState::new(
+                #[cfg(feature = "gpu-compute")]
+                None,
+            ),
             self_test: None,
             mcp: mcp_bridge::GuiMcpRuntime::default(),
         }
@@ -1037,11 +1048,15 @@ impl ChipCutterApp {
             })
     }
 
-    /// Read-only access to the active [`ProjectDocument`] for headless verification.
+    /// Read-only access to the active [`ProjectDocument`] (falling back to the most recent open
+    /// CAM project tab when a Backplot/Machine/Post tab is focused, or an empty fallback in Welcome View).
     pub fn project(&self) -> &ProjectDocument {
-        match self.tab_manager.active_tab() {
-            Some(t) => t.project(),
-            None => fallback_empty_project(),
+        if let Some(t) = self.tab_manager.active_tab() {
+            t.project()
+        } else if let Some(t) = self.tab_manager.iter_project_tabs().last() {
+            t.project()
+        } else {
+            fallback_empty_project()
         }
     }
 
@@ -1351,6 +1366,10 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn fit_scene_to_viewport(&mut self) {
+        if self.tab_manager.active_backplot_tab().is_some() {
+            self.fit_active_backplot_camera();
+            return;
+        }
         let bounds = self.compute_active_workspace_bounds_world();
         if let Some(tab) = self.tab_manager.active_tab_mut() {
             if let Some(b) = bounds {
@@ -1473,11 +1492,7 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn jump_to_sim_diagnostic(&mut self, diag: &SimDiagnostic) {
-        if self
-            .tab_manager
-            .active_tab()
-            .is_some_and(|t| t.workspace_mode == WorkspaceMode::GCodeBackplot)
-        {
+        if self.tab_manager.active_backplot_tab().is_some() {
             self.jump_to_backplot_diagnostic(diag);
             return;
         }
@@ -2012,7 +2027,10 @@ impl ChipCutterApp {
             Some(TabKind::PostProfile) => {
                 self.draw_post_editor_central_panel(ui, ctx);
             }
-            Some(TabKind::CamProject | TabKind::GCodeBackplot) => {
+            Some(TabKind::GCodeBackplot) => {
+                self.draw_backplot_central_panel(ui, ctx);
+            }
+            Some(TabKind::CamProject) => {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::NONE.fill(tok.app_bg))
                     .show(ui, |ui| {
@@ -2054,12 +2072,14 @@ impl eframe::App for ChipCutterApp {
                 ) {
                     tab.workers.cached_frame_geo = None;
                 }
-                match tab.workspace_mode {
-                    WorkspaceMode::CamProject => tab.sim_panel.update_playback_and_shortcuts(&ctx),
-                    WorkspaceMode::GCodeBackplot => {
-                        tab.backplot.sim_panel.update_playback_and_shortcuts(&ctx);
-                        tab.backplot.sync_active_line_from_scrubber();
-                    }
+                tab.sim_panel.update_playback_and_shortcuts(&ctx);
+            } else if let Some(bp_tab) = self.tab_manager.active_backplot_tab_mut() {
+                let prev_t = bp_tab.session.sim_panel.current_time_sec;
+                bp_tab.session.sim_panel.update_playback_and_shortcuts(&ctx);
+                if bp_tab.session.sim_panel.is_playing
+                    || (bp_tab.session.sim_panel.current_time_sec - prev_t).abs() > 1e-9
+                {
+                    bp_tab.session.sync_active_line_from_scrubber();
                 }
             }
             self.sync_reach_heatmap_worker(&ctx);
