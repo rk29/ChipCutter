@@ -340,3 +340,59 @@ fn dedicated_backplot_stock_parser_units_reload_shortcuts_export_and_stability_r
         missing_glyph_count = 1,
     ]);
 }
+
+#[test]
+fn verify_open_recent_handles_windows_verbatim_and_unix_symlink_aliases() -> std::io::Result<()> {
+    // Windows verbatim prefix (`\\?\C:\...`) vs plain / slash-normalized path.
+    let mut win_cap = baseline_capture();
+    win_cap.sample_gcode_path = Some(PathBuf::from(
+        r"C:\Users\runneradmin\AppData\Local\Temp\p64_m3_open\bracket_cut.nc",
+    ));
+    win_cap.recent_files = vec![PathBuf::from(
+        r"\\?\C:\Users\runneradmin\AppData\Local\Temp\p64_m3_open\bracket_cut.nc",
+    )];
+    assert!(
+        verify_open_recent_includes_gcode(&win_cap).is_ok(),
+        "Windows verbatim Open Recent path must match non-verbatim path"
+    );
+
+    win_cap.recent_files = vec![PathBuf::from(
+        r"\\?\C:\Users\runneradmin\AppData\Local\Temp\p64_m3_open\different.nc",
+    )];
+    assert!(
+        verify_open_recent_includes_gcode(&win_cap).is_err(),
+        "unrelated Windows verbatim path must still be rejected"
+    );
+
+    // Unix symlinked directory alias (same path class as macOS `/var` -> `/private/var`).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let base = std::env::temp_dir().join(format!(
+            "chip_bdd_open_recent_symlink_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let real_dir = base.join("private_var_target");
+        let link_dir = base.join("var_link");
+        std::fs::create_dir_all(&real_dir)?;
+        symlink(&real_dir, &link_dir)?;
+
+        let real_nc = real_dir.join("bracket_cut.nc");
+        let link_nc = link_dir.join("bracket_cut.nc");
+        std::fs::write(&real_nc, "G21\nM30\n")?;
+
+        let mut sym_cap = baseline_capture();
+        sym_cap.sample_gcode_path = Some(link_nc);
+        sym_cap.recent_files = vec![std::fs::canonicalize(&real_nc)?];
+        assert!(
+            verify_open_recent_includes_gcode(&sym_cap).is_ok(),
+            "canonical Open Recent path must match symlinked expected path"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    Ok(())
+}

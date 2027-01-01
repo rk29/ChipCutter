@@ -272,8 +272,7 @@ impl GuiDriver {
 
                 let recent_path = std::path::PathBuf::from("samples/adaptive_rest.chip.toml");
                 app.record_recent_file_headless(&recent_path);
-                let recent_project_tracked =
-                    app.prefs().recent_files.iter().any(|p| p == &recent_path);
+                let recent_project_tracked = app.prefs().contains_recent_file(&recent_path);
 
                 app.reset_and_fit_isometric_workspace_camera();
                 let ws_bounds = app.compute_active_workspace_bounds_world();

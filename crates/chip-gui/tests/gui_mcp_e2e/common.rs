@@ -48,7 +48,7 @@ pub fn send_http(
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
         .expect("connect to embedded GUI MCP HTTP server");
     stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
+        .set_read_timeout(Some(Duration::from_secs(150)))
         .unwrap();
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
@@ -106,7 +106,7 @@ pub fn run_with_ui_pump<T: Send + 'static>(
         out
     });
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(165);
     while !done.load(Ordering::Acquire) {
         assert!(
             Instant::now() < deadline,

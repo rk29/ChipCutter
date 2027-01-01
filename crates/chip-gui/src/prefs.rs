@@ -136,18 +136,93 @@ impl UserPreferences {
     /// Inserts `path` at index `0` of `recent_files`, deduplicating matching paths and capping at
     /// [`MAX_RECENT_FILES`].
     pub fn push_recent_file(&mut self, path: &Path) {
-        let normalized = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        self.recent_files
-            .retain(|existing| existing != &normalized && existing != path);
+        let normalized = normalize_recent_path(path);
+        self.recent_files.retain(|existing| {
+            !recent_paths_match(existing, &normalized) && !recent_paths_match(existing, path)
+        });
         self.recent_files.insert(0, normalized);
         if self.recent_files.len() > MAX_RECENT_FILES {
             self.recent_files.truncate(MAX_RECENT_FILES);
         }
     }
 
+    /// Returns `true` when `recent_files` contains an entry referring to the same file as `path`,
+    /// handling symlinks (e.g. macOS `/var` -> `/private/var`), Windows 8.3 short names, and
+    /// Windows `\\?\` verbatim prefixes.
+    #[must_use]
+    pub fn contains_recent_file(&self, path: &Path) -> bool {
+        self.recent_files
+            .iter()
+            .any(|existing| recent_paths_match(existing, path))
+    }
+
     pub fn clear_recent_files(&mut self) {
         self.recent_files.clear();
     }
+}
+
+/// Strips a Windows verbatim prefix (`\\?\C:\...` -> `C:\...`, `\\?\UNC\srv\share` ->
+/// `\\srv\share`) while leaving non-verbatim and POSIX paths untouched.
+#[must_use]
+pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Normalizes a file path for `Open Recent` storage and cross-platform comparison.
+///
+/// Canonicalizes existing paths on disk (resolving symlinks such as macOS `/var` -> `/private/var`
+/// and Windows 8.3 short names such as `RUNNER~1` -> `runneradmin`) and strips any Windows `\\?\`
+/// verbatim prefix so stored entries stay human-readable and consistent.
+#[must_use]
+pub fn normalize_recent_path(path: &Path) -> PathBuf {
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    strip_windows_verbatim_prefix(&canonical)
+}
+
+fn is_windows_like_path(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    (bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/'))
+        || raw.starts_with(r"\\")
+}
+
+/// Returns `true` when `a` and `b` refer to the same file path across symlink aliases (e.g. macOS
+/// `/var` vs `/private/var`), Windows 8.3 short paths (`RUNNER~1`), Windows `\\?\` verbatim
+/// prefixes, separator direction (`\` vs `/`), and case-insensitive Windows paths.
+#[must_use]
+pub fn recent_paths_match(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let na = normalize_recent_path(a);
+    let nb = normalize_recent_path(b);
+    if na == nb {
+        return true;
+    }
+    let sa = na.to_string_lossy();
+    let sb = nb.to_string_lossy();
+    if is_windows_like_path(&sa) && is_windows_like_path(&sb) {
+        return sa
+            .replace('/', "\\")
+            .eq_ignore_ascii_case(&sb.replace('/', "\\"));
+    }
+    false
 }
 
 /// Returns the default OS user configuration path for `prefs.toml`
@@ -427,5 +502,80 @@ mod tests {
 
             let _ = std::fs::remove_dir_all(&tmp_dir);
         }
+    }
+
+    #[test]
+    fn recent_files_strip_windows_verbatim_and_match_cross_platform_variants() {
+        let verbatim = Path::new(r"\\?\C:\Users\runneradmin\AppData\Local\Temp\bracket_cut.nc");
+        let plain = Path::new(r"C:\Users\runneradmin\AppData\Local\Temp\bracket_cut.nc");
+        let forward_lower = Path::new(r"c:/users/runneradmin/appdata/local/temp/bracket_cut.nc");
+        let other = Path::new(r"C:\Users\runneradmin\AppData\Local\Temp\other_part.nc");
+
+        assert_eq!(strip_windows_verbatim_prefix(verbatim), plain);
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\filesrv\shop\job.nc")),
+            Path::new(r"\\filesrv\shop\job.nc")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new("/tmp/part.nc")),
+            Path::new("/tmp/part.nc")
+        );
+
+        assert!(recent_paths_match(verbatim, plain));
+        assert!(recent_paths_match(verbatim, forward_lower));
+        assert!(recent_paths_match(plain, forward_lower));
+        assert!(!recent_paths_match(verbatim, other));
+        assert!(!recent_paths_match(
+            Path::new("/tmp/a.nc"),
+            Path::new("/tmp/b.nc")
+        ));
+
+        let mut prefs = UserPreferences::default();
+        prefs.recent_files.push(verbatim.to_path_buf());
+        assert!(prefs.contains_recent_file(plain));
+        assert!(prefs.contains_recent_file(forward_lower));
+        assert!(!prefs.contains_recent_file(other));
+
+        // Pushing the plain equivalent strips the verbatim prefix and deduplicates the legacy entry.
+        prefs.push_recent_file(plain);
+        assert_eq!(prefs.recent_files.len(), 1);
+        assert_eq!(prefs.recent_files[0], plain);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recent_files_match_and_deduplicate_symlinked_directories() {
+        use std::os::unix::fs::symlink;
+
+        let base = std::env::temp_dir().join(format!(
+            "chipcutter_recent_symlink_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let real_dir = base.join("private_target");
+        let link_dir = base.join("var_alias");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        symlink(&real_dir, &link_dir).unwrap();
+
+        let real_file = real_dir.join("bracket_cut.nc");
+        let alias_file = link_dir.join("bracket_cut.nc");
+        std::fs::write(&real_file, "G21\nM30\n").unwrap();
+
+        let mut prefs = UserPreferences::default();
+        prefs.push_recent_file(&alias_file);
+        assert!(
+            prefs.contains_recent_file(&alias_file),
+            "symlinked path must match recorded canonical entry"
+        );
+        assert!(
+            prefs.contains_recent_file(&real_file),
+            "real target path must match recorded canonical entry"
+        );
+
+        // Re-pushing through the canonical target path must deduplicate cleanly.
+        prefs.push_recent_file(&real_file);
+        assert_eq!(prefs.recent_files.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

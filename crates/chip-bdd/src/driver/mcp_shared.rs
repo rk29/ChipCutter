@@ -31,6 +31,81 @@ use crate::{
 
 pub(crate) const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
+/// Socket read timeout for embedded GUI and loopback MCP HTTP requests, set comfortably above
+/// `chip-gui`'s `HEAVY_UI_TIMEOUT` (`120 s`) so slow CI `build_gcode` / `simulate` runs never
+/// time out prematurely at `30 s`.
+pub(crate) const MCP_HTTP_READ_TIMEOUT: Duration = Duration::from_secs(150);
+
+/// Headless GUI pump deadline, strictly longer than [`MCP_HTTP_READ_TIMEOUT`] so the HTTP client
+/// worker thread always exits and surfaces its underlying transport error before the pump expires.
+const GUI_MCP_PUMP_TIMEOUT: Duration = Duration::from_secs(165);
+
+/// Parses a raw HTTP/1.1 response buffer alongside any trailing [`std::io::Error`] from
+/// `TcpStream::read_to_end`, surfacing real timeout/reset/EOF diagnostics instead of swallowing
+/// I/O failures into a bare `"malformed HTTP status line: "` error.
+pub(crate) fn parse_http_response_with_io_context(
+    addr: SocketAddr,
+    context: &str,
+    buf: &[u8],
+    read_err: Option<&std::io::Error>,
+) -> Result<(u16, String, String), StepError> {
+    if buf.is_empty() {
+        return match read_err {
+            Some(err) => Err(StepError::Execution(format!(
+                "MCP HTTP read from {addr} ({context}) failed with 0 bytes received: {err} (kind={:?})",
+                err.kind()
+            ))),
+            None => Err(StepError::Execution(format!(
+                "MCP HTTP server at {addr} ({context}) closed connection with empty response (0 bytes)"
+            ))),
+        };
+    }
+
+    let sep_idx = buf.windows(4).position(|w| w == b"\r\n\r\n");
+
+    if let Some(err) = read_err {
+        // On Windows loopback sockets, closing the peer socket immediately after flushing a
+        // `Connection: close` response can surface `ConnectionReset` (`WSAECONNRESET`) even after
+        // every byte declared by `Content-Length` has already been read. Accept that only when the
+        // complete response body is already buffered.
+        let complete_on_reset = err.kind() == std::io::ErrorKind::ConnectionReset
+            && sep_idx.is_some_and(|idx| {
+                let head_str = String::from_utf8_lossy(&buf[..idx]);
+                let body_byte_len = buf.len().saturating_sub(idx + 4);
+                let declared_len = head_str.lines().skip(1).find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    k.trim()
+                        .eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())
+                        .flatten()
+                });
+                declared_len.is_some_and(|expected| body_byte_len >= expected)
+            });
+        if !complete_on_reset {
+            return Err(StepError::Execution(format!(
+                "MCP HTTP read from {addr} ({context}) failed after {} byte(s): {err} (kind={:?})",
+                buf.len(),
+                err.kind()
+            )));
+        }
+    }
+
+    let raw = String::from_utf8_lossy(buf).into_owned();
+    let (head, resp_body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+    let first_line = head.lines().next().unwrap_or("");
+    let status = first_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| {
+            StepError::Execution(format!(
+                "malformed HTTP status line from {addr} ({context}): {first_line:?} ({} byte(s))",
+                buf.len()
+            ))
+        })?;
+    Ok((status, head.to_string(), resp_body.to_string()))
+}
+
 /// Sends a single raw HTTP/1.1 request and returns `(status_code, raw_headers, body)`.
 pub(crate) fn send_http_raw(
     addr: SocketAddr,
@@ -43,7 +118,7 @@ pub(crate) fn send_http_raw(
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
         .map_err(|e| StepError::Execution(format!("connect MCP HTTP {addr}: {e}")))?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
+        .set_read_timeout(Some(MCP_HTTP_READ_TIMEOUT))
         .map_err(|e| StepError::Execution(format!("set_read_timeout: {e}")))?;
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
@@ -70,16 +145,9 @@ pub(crate) fn send_http_raw(
         .map_err(|e| StepError::Execution(format!("flush HTTP request: {e}")))?;
 
     let mut buf = Vec::new();
-    let _ = stream.read_to_end(&mut buf);
-    let raw = String::from_utf8_lossy(&buf).into_owned();
-    let (head, resp_body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
-    let status = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse::<u16>().ok())
-        .ok_or_else(|| StepError::Execution(format!("malformed HTTP status line: {head}")))?;
-    Ok((status, head.to_string(), resp_body.to_string()))
+    let read_err = stream.read_to_end(&mut buf).err();
+    let context = format!("{method} {path}");
+    parse_http_response_with_io_context(addr, &context, &buf, read_err.as_ref())
 }
 
 /// Sends a JSON-RPC 2.0 `POST /mcp` request over HTTP and returns `(status_code, parsed_json)`.
@@ -186,7 +254,7 @@ pub(crate) fn run_with_gui_mcp_pump<T: Send + 'static>(
         out
     });
 
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + GUI_MCP_PUMP_TIMEOUT;
     while !done.load(Ordering::Acquire) {
         if Instant::now() >= deadline {
             return Err(StepError::Execution(
@@ -585,5 +653,63 @@ impl GuiMcpLiveSession {
             removed_volume_mm3,
             project_unmutated,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    #[test]
+    fn parse_http_response_reports_io_timeout_and_empty_eof_clearly() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 7843));
+
+        let timeout_err = io::Error::new(io::ErrorKind::TimedOut, "timed out waiting for response");
+        let res = parse_http_response_with_io_context(addr, "POST /mcp", b"", Some(&timeout_err));
+        let msg = res
+            .expect_err("timeout with 0 bytes must error")
+            .to_string();
+        assert!(
+            msg.contains("TimedOut") && msg.contains("0 bytes"),
+            "expected explicit timeout diagnostic, got: {msg}"
+        );
+        assert!(
+            !msg.contains("malformed HTTP status line"),
+            "timeout must not be disguised as malformed HTTP status line: {msg}"
+        );
+
+        let eof_res = parse_http_response_with_io_context(addr, "POST /mcp", b"", None);
+        let eof_msg = eof_res.expect_err("empty EOF must error").to_string();
+        assert!(
+            eof_msg.contains("empty response (0 bytes)"),
+            "expected explicit empty-response diagnostic, got: {eof_msg}"
+        );
+    }
+
+    #[test]
+    fn parse_http_response_handles_windows_connection_reset_after_complete_body() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 7843));
+        let reset = io::Error::new(io::ErrorKind::ConnectionReset, "connection reset by peer");
+
+        let complete =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+        let (status, _, body) =
+            parse_http_response_with_io_context(addr, "POST /mcp", complete, Some(&reset))
+                .expect("complete response followed by Windows ConnectionReset must succeed");
+        assert_eq!(status, 200);
+        assert_eq!(body, "{\"ok\":true}");
+
+        let truncated =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\nConnection: close\r\n\r\n{\"ok\"";
+        let err = parse_http_response_with_io_context(addr, "POST /mcp", truncated, Some(&reset))
+            .expect_err("truncated response on ConnectionReset must fail")
+            .to_string();
+        assert!(
+            err.contains("ConnectionReset"),
+            "truncated reset error must name ConnectionReset, got: {err}"
+        );
     }
 }

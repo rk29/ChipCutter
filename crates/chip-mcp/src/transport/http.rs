@@ -835,7 +835,11 @@ fn read_line_bounded<R: BufRead>(
 ) -> Result<usize, HttpParseError> {
     let mut total = 0usize;
     loop {
-        let chunk = reader.fill_buf().map_err(|_| HttpParseError::Io)?;
+        let chunk = match reader.fill_buf() {
+            Ok(c) => c,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(HttpParseError::Io),
+        };
         if chunk.is_empty() {
             return Ok(total);
         }
@@ -923,7 +927,11 @@ fn write_http_response(
     if !body.is_empty() {
         stream.write_all(body)?;
     }
-    stream.flush()
+    stream.flush()?;
+    // Gracefully half-close the write side (`FIN`) before dropping the socket so Windows Winsock
+    // loopback clients observe clean EOF rather than racing into `WSAECONNRESET`.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    Ok(())
 }
 
 #[cfg(test)]

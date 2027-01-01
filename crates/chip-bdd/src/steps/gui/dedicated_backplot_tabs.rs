@@ -1747,7 +1747,9 @@ pub fn verify_open_recent_includes_gcode(
 ) -> Result<(), StepError> {
     let expected = require_state!(cap.sample_gcode_path.as_ref());
     ensure_step!(
-        cap.recent_files.iter().any(|p| p == expected),
+        cap.recent_files
+            .iter()
+            .any(|p| chip_gui::prefs::recent_paths_match(p, expected)),
         "expected Open Recent list {:?} to contain '{}'",
         cap.recent_files,
         expected.display()

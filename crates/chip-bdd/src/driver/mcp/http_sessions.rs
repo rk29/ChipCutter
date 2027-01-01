@@ -179,7 +179,7 @@ fn send_raw_wire_bytes(
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
         .map_err(|e| StepError::Execution(format!("connect loopback MCP HTTP {addr}: {e}")))?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(15)))
+        .set_read_timeout(Some(crate::driver::mcp_shared::MCP_HTTP_READ_TIMEOUT))
         .map_err(|e| StepError::Execution(format!("set_read_timeout: {e}")))?;
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
@@ -192,22 +192,20 @@ fn send_raw_wire_bytes(
         .map_err(|e| StepError::Execution(format!("flush HTTP stream: {e}")))?;
 
     let mut buf = Vec::new();
-    let _ = stream.read_to_end(&mut buf);
-    let raw = String::from_utf8_lossy(&buf).into_owned();
-    let (head, resp_body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
-    let mut lines = head.lines();
-    let status = lines
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|s| s.parse::<u16>().ok())
-        .ok_or_else(|| StepError::Execution(format!("malformed HTTP status line: {head}")))?;
+    let read_err = stream.read_to_end(&mut buf).err();
+    let (status, head, resp_body) = crate::driver::mcp_shared::parse_http_response_with_io_context(
+        addr,
+        "loopback HTTP",
+        &buf,
+        read_err.as_ref(),
+    )?;
     let mut hdrs = BTreeMap::new();
-    for line in lines {
+    for line in head.lines().skip(1) {
         if let Some((k, v)) = line.split_once(':') {
             hdrs.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
     }
-    Ok((status, hdrs, resp_body.to_string()))
+    Ok((status, hdrs, resp_body))
 }
 
 impl McpDriver {
