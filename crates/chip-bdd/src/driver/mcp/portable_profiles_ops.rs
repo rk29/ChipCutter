@@ -16,9 +16,9 @@ use crate::{
         portable_profiles_types::{
             ChipzPackObs, ChipzUnpackPostObs, ChipzUnsafeUnpackObs, MachinePostSwitchObs,
             MachinePreambleInspectObs, MachinePreambleMutationObs, PortablePostObs,
-            PortableProfilesOutcome, PortableProfilesRequest, ProfilePrecedenceObs,
-            ProfileRefRejectObs, classify_profile_ref_error, list_zip_entries,
-            parse_preamble_source, read_posted_gcode_files_in_dir,
+            PortableProfilesOutcome, PortableProfilesRequest, PortableToolsLoadObs,
+            ProfilePrecedenceObs, ProfileRefRejectObs, classify_profile_ref_error,
+            list_zip_entries, parse_preamble_source, read_posted_gcode_files_in_dir,
         },
     },
     registry::StepError,
@@ -129,6 +129,20 @@ impl McpDriver {
                 extract_dir,
             } => Ok(PortableProfilesOutcome::ChipzUnsafeUnpack(
                 mcp_attempt_unpack_tampered(&archive_path, &extract_dir)?,
+            )),
+            PortableProfilesRequest::LoadPortableToolsProject { project_path } => {
+                Ok(PortableProfilesOutcome::PortableToolsLoaded(
+                    mcp_load_portable_tools(&project_path)?,
+                ))
+            }
+            PortableProfilesRequest::ValidatePortableToolsRef { project_path } => Ok(
+                PortableProfilesOutcome::RefReject(mcp_validate_portable_tools(&project_path)?),
+            ),
+            PortableProfilesRequest::UnpackChipzAndInspectTools {
+                archive_path,
+                extract_dir,
+            } => Ok(PortableProfilesOutcome::PortableToolsLoaded(
+                mcp_unpack_and_inspect_tools(&archive_path, &extract_dir)?,
             )),
         }
     }
@@ -497,10 +511,16 @@ fn mcp_pack_portable(project_path: &Path, archive_path: &Path) -> Result<ChipzPa
         .filter(|e| e.starts_with("posts/") && e.ends_with(".post.toml"))
         .cloned()
         .collect();
+    let custom_tool_files = entries
+        .iter()
+        .filter(|e| e.starts_with("tools/") && e.ends_with(".tools.toml"))
+        .cloned()
+        .collect();
     Ok(ChipzPackObs {
         archive_entries: entries,
         custom_machine_files,
         custom_post_files,
+        custom_tool_files,
     })
 }
 
@@ -580,4 +600,70 @@ fn mcp_attempt_unpack_tampered(
                 || lower.contains("escape")),
         error_message: msg,
     })
+}
+
+fn mcp_load_portable_tools(project_path: &Path) -> Result<PortableToolsLoadObs, StepError> {
+    let mut session = McpSession::start(None, None)?;
+    let _ = session.call_tool_ok(
+        "project_open",
+        json!({ "path": project_path.display().to_string() }),
+    )?;
+    let info = session.call_tool_ok("project_info", json!({}))?;
+    let tools_file = info["tools_file"].as_str().map(ToOwned::to_owned);
+    let embedded_tool_ids: Vec<String> = info["tools"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v["id"].as_str().map(ToOwned::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut resolved_tool_ids: Vec<String> = info["linked_tools"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v["id"].as_str().map(ToOwned::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    for eid in &embedded_tool_ids {
+        if !resolved_tool_ids.iter().any(|r| r == eid) {
+            resolved_tool_ids.push(eid.clone());
+        }
+    }
+    Ok(PortableToolsLoadObs {
+        tools_file,
+        resolved_tool_ids,
+        embedded_tool_ids,
+    })
+}
+
+fn mcp_validate_portable_tools(project_path: &Path) -> Result<ProfileRefRejectObs, StepError> {
+    let mut session = McpSession::start(None, None)?;
+    let (is_err, payload) = session.call_tool(
+        "project_open",
+        json!({ "path": project_path.display().to_string() }),
+    )?;
+    let msg = error_payload_text(&payload);
+    Ok(ProfileRefRejectObs {
+        rejected: is_err,
+        error_code: classify_profile_ref_error(&msg),
+        error_message: msg,
+    })
+}
+
+fn mcp_unpack_and_inspect_tools(
+    archive_path: &Path,
+    extract_dir: &Path,
+) -> Result<PortableToolsLoadObs, StepError> {
+    let mut session = McpSession::start(None, None)?;
+    let _ = session.call_tool_ok(
+        "bundle_manage",
+        json!({
+            "action": "unpack",
+            "source_path": archive_path.display().to_string(),
+            "output_path": extract_dir.display().to_string(),
+        }),
+    )?;
+    mcp_load_portable_tools(&extract_dir.join("project.chip.toml"))
 }

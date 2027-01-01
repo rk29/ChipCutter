@@ -313,6 +313,8 @@ struct ProjectInfoJson {
     machine_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     machine_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools_file: Option<String>,
     effective_machine_id: String,
     workpiece_material_id: String,
     workpiece_material_name: String,
@@ -394,6 +396,7 @@ fn build_project_info(
         display_units: proj.display_units,
         machine_id: proj.machine_id.clone(),
         machine_file: proj.machine_file.clone(),
+        tools_file: proj.tools_file.clone(),
         effective_machine_id: active_machine
             .as_ref()
             .map(|m| m.id.clone())

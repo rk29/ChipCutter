@@ -313,7 +313,7 @@ pub fn show_tool_tab(ui: &mut egui::Ui, ctx: ToolTabCtx<'_>) {
                         if ui
                             .small_button("Edit...")
                             .on_hover_text(
-                                "Open Tool Library Manager to edit cutter geometry or presets",
+                                "Open Tool Library tab to edit cutter geometry or presets",
                             )
                             .clicked()
                         {

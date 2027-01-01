@@ -792,4 +792,5 @@ mod post_dialects_and_samples;
 mod project_tools_sketch_commands;
 mod sim_timeline_and_stock;
 mod tapered_cutters;
+mod tool_library_editor_tabs;
 mod workholding_placement_commands;

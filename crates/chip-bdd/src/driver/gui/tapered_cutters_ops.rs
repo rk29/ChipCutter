@@ -12,8 +12,9 @@ use super::ui_driver::{collect_text_entries, shapes_texts};
 use super::{GuiDriver, HEADLESS_GUI_TIMEOUT};
 use crate::{
     builders::gui_harness::{
-        assert_modal_stability_and_ascii_glyphs, click_primary, find_exotic_glyph_violations,
-        find_text_rect, find_text_rect_containing, key_press, pump_ui_frame,
+        assert_workspace_tab_stability_and_ascii_glyphs, click_primary,
+        find_exotic_glyph_violations, find_text_rect, find_text_rect_containing, key_press,
+        pump_ui_frame,
     },
     driver::{
         in_process::tapered_cutters_ops::build_tapered_ball_candidate,
@@ -27,9 +28,9 @@ use crate::{
     registry::StepError,
 };
 
-const MODAL_SCREEN: egui::Vec2 = egui::vec2(1280.0, 900.0);
+const MODAL_SCREEN: egui::Vec2 = egui::vec2(1280.0, 1080.0);
 const INSPECTOR_SCREEN: egui::Vec2 = egui::vec2(480.0, 1400.0);
-const WIN_TOOL_LIBRARY: &str = "chipcutter_tool_library_modal";
+const PANEL_TOOL_LIBRARY: &str = "central_panel";
 const STABILITY_FRAMES: usize = 10;
 
 fn find_value_rect_on_row(
@@ -183,16 +184,16 @@ fn open_tool_library_and_create_cutter(
     ft: &mut f64,
     cutter_type_label: &str,
 ) -> Result<(), StepError> {
-    app.open_tool_library_modal();
-    // Settle two frames so egui completes initial Window layout before locating controls.
+    let _ = app.open_tool_library_tab();
+    // Settle two frames so egui completes initial layout before locating controls.
     for _ in 0..2 {
         *ft += 0.016;
         let _ = pump_ui_frame(ctx, MODAL_SCREEN, *ft, vec![], |ui| {
-            app.render_headless_modals_frame(ui.ctx());
+            app.render_headless_workspace_frame(ui);
         });
     }
     let _ = click_text_in_ui(ctx, MODAL_SCREEN, ft, "+ New Cutter", |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     })?;
     let _ = select_combo_option_in_ui(
         ctx,
@@ -200,7 +201,7 @@ fn open_tool_library_and_create_cutter(
         ft,
         "Cutter Type",
         cutter_type_label,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
     Ok(())
 }
@@ -213,7 +214,7 @@ fn edit_tapered_ball_fields_in_modal(
 ) -> Result<(), StepError> {
     for &(label, val) in fields {
         let _ = edit_drag_value_in_ui(ctx, MODAL_SCREEN, ft, label, format!("{val:.4}"), |ui| {
-            app.render_headless_modals_frame(ui.ctx());
+            app.render_headless_workspace_frame(ui);
         })?;
     }
     Ok(())
@@ -260,7 +261,7 @@ impl GuiDriver {
                     MODAL_SCREEN,
                     &mut ft,
                     "Sync / Embed into Active Project",
-                    |ui| self.app.render_headless_modals_frame(ui.ctx()),
+                    |ui| self.app.render_headless_workspace_frame(ui),
                 )?;
                 self.app.close_all_modals();
                 let selected = self
@@ -345,16 +346,16 @@ impl GuiDriver {
                     &mut ft,
                     "Taper Angle",
                     format!("{taper_angle_deg:.4}"),
-                    |ui| app.render_headless_modals_frame(ui.ctx()),
+                    |ui| app.render_headless_workspace_frame(ui),
                 )?;
-                let stability = assert_modal_stability_and_ascii_glyphs(
+                let stability = assert_workspace_tab_stability_and_ascii_glyphs(
                     ctx,
                     "Tool Library (Tapered Ball Endmill)",
-                    WIN_TOOL_LIBRARY,
+                    PANEL_TOOL_LIBRARY,
                     MODAL_SCREEN,
                     &mut ft,
                     STABILITY_FRAMES,
-                    |ui| app.render_headless_modals_frame(ui.ctx()),
+                    |ui| app.render_headless_workspace_frame(ui),
                 )?;
                 let selected_tool = app.selected_tool_library_tool().cloned();
                 let displayed_upper_diameter_mm = selected_tool.as_ref().and_then(|t| {

@@ -12,8 +12,8 @@ use chip_fixtures::{
 use chip_machines::{MachineDefinition, is_builtin_machine_id, resolve_machine_definition};
 use chip_post::{PostProfile, builtin_post_profiles, resolve_post_profile};
 use chip_tools::{
-    MACHINE_FILE_SUFFIX, MachineRef, POST_FILE_SUFFIX, PostProfileRef,
-    resolve_contained_profile_path,
+    MACHINE_FILE_SUFFIX, MachineRef, POST_FILE_SUFFIX, PostProfileRef, TOOLS_FILE_SUFFIX,
+    ToolLibrary, resolve_contained_profile_path,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -83,6 +83,8 @@ pub struct ChipzExportSummary {
     pub custom_post_files: Vec<String>,
     #[serde(default)]
     pub custom_machine_files: Vec<String>,
+    #[serde(default)]
+    pub custom_tool_files: Vec<String>,
 }
 
 /// Input configuration for [`pack_chipz_bundle_with_options`] and [`export_chipz_bundle_with_options`].
@@ -538,6 +540,52 @@ pub fn pack_chipz_bundle_with_options(
         }
     }
 
+    // Bundle any linked external `.tools.toml` library under `tools/<name>.tools.toml`!
+    let mut custom_tool_files = Vec::new();
+    if let Some(tools_rel) = bundled_proj
+        .validate_tools_file()
+        .map_err(ProjectIoError::ProfileRef)?
+    {
+        let base = project_dir.unwrap_or_else(|| Path::new("."));
+        let disk_path = resolve_contained_profile_path(
+            base,
+            &tools_rel,
+            None,
+            TOOLS_FILE_SUFFIX,
+            "tools",
+            false,
+        )
+        .map_err(ProjectIoError::ProfileRef)?;
+        let loaded_lib = ToolLibrary::load_from_path(&disk_path).map_err(|e| BundleError::Io {
+            path: disk_path.display().to_string(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, e.to_string()),
+        })?;
+        let toml_text = loaded_lib.to_toml_string().map_err(|e| BundleError::Io {
+            path: disk_path.display().to_string(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()),
+        })?;
+        let stem = disk_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_suffix(TOOLS_FILE_SUFFIX))
+            .map(sanitize_bundle_filename)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let n = sanitize_bundle_filename(&loaded_lib.name);
+                if n.is_empty() {
+                    "project_tools".to_string()
+                } else {
+                    n
+                }
+            });
+        let bundle_rel = format!("tools/{stem}{TOOLS_FILE_SUFFIX}");
+        if let std::collections::btree_map::Entry::Vacant(vac) = entries.entry(bundle_rel.clone()) {
+            custom_tool_files.push(bundle_rel.clone());
+            vac.insert(toml_text.into_bytes());
+        }
+        bundled_proj.tools_file = Some(bundle_rel);
+    }
+
     let proj_toml = bundled_proj.to_toml_string()?;
     entries.insert("project.chip.toml".to_string(), proj_toml.into_bytes());
 
@@ -578,6 +626,7 @@ pub fn pack_chipz_bundle_with_options(
         font_files,
         custom_post_files,
         custom_machine_files,
+        custom_tool_files,
     };
     Ok((archive_bytes, summary))
 }
@@ -714,6 +763,9 @@ pub fn unpack_chipz_bytes(
         if let Some(mfile) = raw_val.get("machine_file").and_then(toml::Value::as_str) {
             let _ = validate_safe_relative_entry_path(mfile)?;
         }
+        if let Some(tfile) = raw_val.get("tools_file").and_then(toml::Value::as_str) {
+            let _ = validate_safe_relative_entry_path(tfile)?;
+        }
         if let Some(setups_arr) = raw_val.get("setups").and_then(toml::Value::as_array) {
             for s_val in setups_arr {
                 if let Some(pfile) = s_val.get("post_profile_file").and_then(toml::Value::as_str) {
@@ -796,6 +848,24 @@ pub fn unpack_chipz_bytes(
                 entry_path: pfile.clone(),
             })?;
         }
+    }
+    if let Some(ref tfile) = project.tools_file {
+        let _ = validate_safe_relative_entry_path(tfile)?;
+        let tpath = resolve_contained_profile_path(
+            dest_dir,
+            tfile,
+            Some(dest_dir),
+            TOOLS_FILE_SUFFIX,
+            "tools",
+            false,
+        )
+        .map_err(|_| BundleError::UnsafeEntryPath {
+            entry_path: tfile.clone(),
+        })?;
+        let _ = ToolLibrary::load_from_path(&tpath).map_err(|e| BundleError::Io {
+            path: tpath.display().to_string(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()),
+        })?;
     }
 
     // Verify SHA-256 of every bundled STEP model and DXF/SVG vector asset
@@ -1044,6 +1114,13 @@ pub fn external_or_suspicious_assets_referenced(
         let resolved = resolve_model_path(project_dir, mfile);
         let suffix_ok = mfile.to_ascii_lowercase().ends_with(MACHINE_FILE_SUFFIX);
         if is_path_outside_project_dir(project_dir, mfile, &resolved) || !suffix_ok {
+            flagged.push(resolved);
+        }
+    }
+    if let Some(ref tfile) = project.tools_file {
+        let resolved = resolve_model_path(project_dir, tfile);
+        let suffix_ok = tfile.to_ascii_lowercase().ends_with(TOOLS_FILE_SUFFIX);
+        if is_path_outside_project_dir(project_dir, tfile, &resolved) || !suffix_ok {
             flagged.push(resolved);
         }
     }

@@ -26,8 +26,8 @@ impl ChipCutterApp {
             || self.tab_manager.is_welcome_view()
             || self.tab_manager.active_machine_tab().is_some()
             || self.tab_manager.active_post_tab().is_some()
+            || self.tab_manager.active_tool_library_tab().is_some()
             || self.modals.sample_gallery.open
-            || self.modals.tool_library.open
             || self.modals.command_palette.open
             || self.modals.shortcut_cheatsheet.open;
         let Some(st) = &mut self.self_test else {
@@ -162,7 +162,6 @@ impl ChipCutterApp {
             self.tab_manager.active_tab_idx = None;
             self.invalidate_viewport_for_tab_change();
             self.modals.sample_gallery.open = false;
-            self.modals.tool_library.open = false;
             self.modals.flip_jig_wizard.open = false;
             self.modals.soft_jaw_wizard.open = false;
             self.modals.shortcut_cheatsheet.open = false;
@@ -401,36 +400,21 @@ impl ChipCutterApp {
 
         if let Some(modal) = capture.modal {
             self.modals.sample_gallery.open = modal == CaptureModal::SampleGallery;
-            self.modals.tool_library.open = modal == CaptureModal::ToolLibrary;
-            if modal == CaptureModal::ToolLibrary
-                && let Some(tab) = self.tab_manager.active_tab()
-                && let InspectorFocus::Operation { setup_idx, op_idx } =
-                    tab.selection.inspector_focus
-                && let Some(op_tool_id) = tab
-                    .project()
-                    .setups
-                    .get(setup_idx)
-                    .and_then(|s| s.operations.get(op_idx))
-                    .and_then(|op| op.tool_id.as_ref())
-                    .cloned()
-            {
-                if !self.global_tools.tools.iter().any(|t| t.id == op_tool_id) {
-                    for pt in &tab.project().tools {
-                        if !self.global_tools.tools.iter().any(|t| t.id == pt.id) {
-                            self.global_tools.tools.push(pt.clone());
-                        }
+            if modal == CaptureModal::ToolLibrary {
+                let op_tool_id = self.tab_manager.active_tab().and_then(|tab| {
+                    if let InspectorFocus::Operation { setup_idx, op_idx } =
+                        tab.selection.inspector_focus
+                    {
+                        tab.project()
+                            .setups
+                            .get(setup_idx)
+                            .and_then(|s| s.operations.get(op_idx))
+                            .and_then(|op| op.tool_id.clone())
+                    } else {
+                        None
                     }
-                }
-                if let Some(idx) = self
-                    .global_tools
-                    .tools
-                    .iter()
-                    .position(|t| t.id == op_tool_id)
-                {
-                    self.modals.tool_library.selected_tool_idx = idx;
-                    self.modals.tool_library.selected_preset_idx = 0;
-                    self.modals.tool_library.scroll_to_selected = true;
-                }
+                });
+                let _ = self.open_global_tool_library_tab(op_tool_id.as_ref());
             }
             if modal == CaptureModal::Machines {
                 let mid = self.active_machine_id_string();

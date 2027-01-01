@@ -22,7 +22,7 @@ use crate::{
 pub fn register(reg: &mut StepRegistry) {
     // ── Tool Library stickout -> 3D cutter mesh & 2D schematic holder parity ─────────────────────
     reg.when_template(
-        "I set the active cutter stickout length to {stickout:VarNum} mm in the Tool Library dialog",
+        "I set the active cutter stickout length to {stickout:VarNum} mm in the Tool Library tab",
         when_set_stickout_in_tool_library,
     );
     reg.then(

@@ -7,14 +7,14 @@ Feature: Canonical 2D and 3D Tapered Cutter Visuals, Tool Library, and Backplot 
   Scenario: Authoring a tapered ball-nose cutter in the Tool Library displays taper controls and keeps layout stable
     Given an open desktop workspace
     And a variable "taper_deg" with an arbitrary value between 2.0 and 12.0
-    When I create a tapered-ball-nose cutter with taper angle $taper_deg degrees in the Tool Library dialog
-    Then the Tool Library dialog stays within 1 px drift across 10 frames
+    When I create a tapered-ball-nose cutter with taper angle $taper_deg degrees in the Tool Library tab
+    Then the Tool Library tab stays within 1 px drift across 10 frames
     And the Tool Library inspector displays taper angle $taper_deg degrees and a derived upper cutting diameter
 
   Scenario: Editing a narrow engraving cutter updates both 2D schematic and 3D preview to match the physical taper profile
     Given an open desktop workspace
     And a variable "angle_deg" with an arbitrary value between 15.0 and 45.0
-    When I set the active engraving cutter included angle to $angle_deg degrees in the Tool Library dialog
+    When I set the active engraving cutter included angle to $angle_deg degrees in the Tool Library tab
     Then the 2D cutter schematic matches the configured cutter profile within 0.01 mm
     And the 3D viewport cutter mesh matches the configured cutter profile within 0.01 mm
 

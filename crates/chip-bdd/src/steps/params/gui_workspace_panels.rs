@@ -55,6 +55,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<OpInspectorSectionKind>();
     reg.register_param::<ProfileMenuTargetParam>();
     reg.register_param::<ForkedMachineApplyChoiceParam>();
+    reg.register_param::<ToolLibrarySourceParam>();
+    reg.register_param::<ToolLibraryCloseChoiceParam>();
 }
 
 define_step_param! {
@@ -480,5 +482,20 @@ define_step_param! {
     pub enum ForkedMachineApplyChoiceParam {
         ApplyToListedSetups => "apply-to-listed-setups",
         KeepCurrentMachine => "keep-current-machine",
+    }
+
+    /// Source kind opened into a first-class `[T]` Tool Library workspace document tab (`p64-m7`).
+    pub enum ToolLibrarySourceParam {
+        ProjectTools => "project-tools",
+        GlobalUserTools => "global-user-tools",
+        BuiltInStarter => "builtin-starter",
+        PortableToolsFile => "portable-tools-file",
+    }
+
+    /// Dirty close prompt resolution for an unsaved `[T]` Tool Library document tab (`p64-m7`).
+    pub enum ToolLibraryCloseChoiceParam {
+        Cancel => "cancel",
+        Discard => "discard",
+        Save => "save",
     }
 }

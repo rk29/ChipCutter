@@ -26,8 +26,9 @@ use crate::{
         portable_profiles_types::{
             ChipzPackObs, ChipzUnpackPostObs, ChipzUnsafeUnpackObs, MachinePostSwitchObs,
             MachinePreambleInspectObs, MachinePreambleMutationObs, PortablePostObs,
-            PortableProfilesOutcome, PortableProfilesRequest, ProfilePrecedenceObs,
-            ProfileRefRejectObs, classify_profile_ref_error, list_zip_entries, to_domain_policy,
+            PortableProfilesOutcome, PortableProfilesRequest, PortableToolsLoadObs,
+            ProfilePrecedenceObs, ProfileRefRejectObs, classify_profile_ref_error,
+            list_zip_entries, to_domain_policy,
         },
     },
     registry::StepError,
@@ -123,6 +124,22 @@ impl InProcessDriver {
                 extract_dir,
             } => Ok(PortableProfilesOutcome::ChipzUnsafeUnpack(
                 attempt_unpack_tampered_in_process(&archive_path, &extract_dir),
+            )),
+            PortableProfilesRequest::LoadPortableToolsProject { project_path } => {
+                Ok(PortableProfilesOutcome::PortableToolsLoaded(
+                    load_portable_tools_in_process(&project_path)?,
+                ))
+            }
+            PortableProfilesRequest::ValidatePortableToolsRef { project_path } => {
+                Ok(PortableProfilesOutcome::RefReject(
+                    validate_portable_tools_ref_in_process(&project_path),
+                ))
+            }
+            PortableProfilesRequest::UnpackChipzAndInspectTools {
+                archive_path,
+                extract_dir,
+            } => Ok(PortableProfilesOutcome::PortableToolsLoaded(
+                unpack_and_inspect_tools_in_process(&archive_path, &extract_dir)?,
             )),
         }
     }
@@ -489,6 +506,7 @@ fn pack_portable_in_process(
         archive_entries: entries,
         custom_machine_files: summary.custom_machine_files,
         custom_post_files: summary.custom_post_files,
+        custom_tool_files: summary.custom_tool_files,
     })
 }
 
@@ -551,4 +569,76 @@ fn attempt_unpack_tampered_in_process(
             error_message: err.to_string(),
         },
     }
+}
+
+fn load_portable_tools_in_process(project_path: &Path) -> Result<PortableToolsLoadObs, StepError> {
+    let proj_dir = project_path.parent();
+    let proj = ProjectDocument::load_from_path(project_path)
+        .map_err(|e| StepError::Execution(format!("load portable tools project: {e}")))?;
+    let resolved = chip_project::resolve_project_tools(&proj, proj_dir)
+        .map_err(|e| StepError::Execution(format!("resolve_project_tools: {e}")))?;
+    Ok(PortableToolsLoadObs {
+        tools_file: proj.tools_file.clone(),
+        resolved_tool_ids: resolved
+            .effective_tools
+            .iter()
+            .map(|t| t.id.0.clone())
+            .collect(),
+        embedded_tool_ids: proj.tools.iter().map(|t| t.id.0.clone()).collect(),
+    })
+}
+
+fn validate_portable_tools_ref_in_process(project_path: &Path) -> ProfileRefRejectObs {
+    match ProjectDocument::load_from_path(project_path) {
+        Ok(proj) => {
+            let report = chip_project::validate_project(&proj, project_path.parent(), None);
+            if report.is_valid() {
+                ProfileRefRejectObs::default()
+            } else {
+                let msg = report
+                    .diagnostics
+                    .iter()
+                    .map(|d| d.message.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                ProfileRefRejectObs {
+                    rejected: true,
+                    error_code: classify_profile_ref_error(&msg),
+                    error_message: msg,
+                }
+            }
+        }
+        Err(err) => {
+            let msg = err.to_string();
+            ProfileRefRejectObs {
+                rejected: true,
+                error_code: classify_profile_ref_error(&msg),
+                error_message: msg,
+            }
+        }
+    }
+}
+
+fn unpack_and_inspect_tools_in_process(
+    archive_path: &Path,
+    extract_dir: &Path,
+) -> Result<PortableToolsLoadObs, StepError> {
+    let unpacked = unpack_chipz_bundle(archive_path, extract_dir)
+        .map_err(|e| StepError::Execution(format!("unpack_chipz_bundle: {e}")))?;
+    let resolved = chip_project::resolve_project_tools(&unpacked.project, Some(extract_dir))
+        .map_err(|e| StepError::Execution(format!("resolve unpacked tools: {e}")))?;
+    Ok(PortableToolsLoadObs {
+        tools_file: unpacked.project.tools_file.clone(),
+        resolved_tool_ids: resolved
+            .effective_tools
+            .iter()
+            .map(|t| t.id.0.clone())
+            .collect(),
+        embedded_tool_ids: unpacked
+            .project
+            .tools
+            .iter()
+            .map(|t| t.id.0.clone())
+            .collect(),
+    })
 }

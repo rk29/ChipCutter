@@ -74,6 +74,15 @@ pub struct ChipzPackObs {
     pub archive_entries: Vec<String>,
     pub custom_machine_files: Vec<String>,
     pub custom_post_files: Vec<String>,
+    pub custom_tool_files: Vec<String>,
+}
+
+/// Observation from loading or unpacking a portable project linked to an external `.tools.toml`.
+#[derive(Debug, Clone, Default)]
+pub struct PortableToolsLoadObs {
+    pub tools_file: Option<String>,
+    pub resolved_tool_ids: Vec<String>,
+    pub embedded_tool_ids: Vec<String>,
 }
 
 /// Observation from unpacking a `.chipz` archive into an isolated directory and posting G-code.
@@ -154,6 +163,16 @@ pub enum PortableProfilesRequest {
         archive_path: PathBuf,
         extract_dir: PathBuf,
     },
+    LoadPortableToolsProject {
+        project_path: PathBuf,
+    },
+    ValidatePortableToolsRef {
+        project_path: PathBuf,
+    },
+    UnpackChipzAndInspectTools {
+        archive_path: PathBuf,
+        extract_dir: PathBuf,
+    },
 }
 
 /// Structured outcome returned by [`crate::driver::BddDriver::portable_profiles_execute`].
@@ -168,6 +187,7 @@ pub enum PortableProfilesOutcome {
     ChipzPack(ChipzPackObs),
     ChipzUnpackPost(ChipzUnpackPostObs),
     ChipzUnsafeUnpack(ChipzUnsafeUnpackObs),
+    PortableToolsLoaded(PortableToolsLoadObs),
 }
 
 /// Maps BDD [`PreambleDivergencePolicy`] to domain [`chip_machines::PostSwitchGCodePolicy`].

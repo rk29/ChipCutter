@@ -1125,7 +1125,7 @@ fn all_cutter_geometry_variants_render_cleanly_in_tool_library() {
         ),
     ];
 
-    app.open_tool_library_modal();
+    let _ = app.open_tool_library_tab();
     let mut t = 1.0;
     for (idx, (label, geom)) in variants.iter().enumerate() {
         let tid = format!("p45_m7_geom_{idx}");
@@ -1145,18 +1145,13 @@ fn all_cutter_geometry_variants_render_cleanly_in_tool_library() {
             presets: Vec::new(),
         })
         .unwrap();
-        let pos = app
-            .global_tools()
-            .tools
-            .iter()
-            .position(|tool| tool.id.0 == tid)
-            .expect("inserted smoke tool must exist in global_tools");
-        app.tool_library_modal_mut().selected_tool_idx = pos;
+        let _ = app.open_global_tool_library_tab(Some(&ToolId(tid.clone())));
         let mut texts = Vec::new();
         for _ in 0..2 {
             t += 0.05;
             texts = pump_ui_texts(&ctx, egui::vec2(1280.0, 1400.0), t, |ui| {
-                app.render_headless_modals_frame(ui.ctx());
+                let c = ui.ctx().clone();
+                app.draw_central_workspace(ui, &c);
             });
         }
         let expected_name = format!("Smoke {label} Cutter");

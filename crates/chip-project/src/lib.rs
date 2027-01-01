@@ -86,11 +86,11 @@ pub use placement::{
 pub use profile_resolution::{
     DivergenceStatus, EffectiveMachineGCode, MachineOrigin, PreambleDivergenceReport,
     PreambleSource, ProfileResolutionError, ResolvedMachine, ResolvedPostProfile,
-    detect_machine_post_preamble_divergence, resolve_effective_machine_gcode,
+    ResolvedProjectTools, detect_machine_post_preamble_divergence, resolve_effective_machine_gcode,
     resolve_effective_machine_gcode_in, resolve_effective_post_profile,
     resolve_machine_default_post_profile_in, resolve_machine_ref_in, resolve_post_profile_ref_in,
-    resolve_project_machine, resolve_project_machine_in, resolve_setup_post_profile,
-    resolve_setup_post_profile_in,
+    resolve_project_machine, resolve_project_machine_in, resolve_project_tools,
+    resolve_project_tools_file, resolve_setup_post_profile, resolve_setup_post_profile_in,
 };
 pub use query::{
     Block123ClearanceReadout, ClampClearanceReadout, FlipJigDowelReadout,

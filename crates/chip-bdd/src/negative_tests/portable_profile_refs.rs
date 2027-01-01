@@ -266,6 +266,7 @@ fn negative_portable_refs_precedence_and_chipz_verifiers_reject_mutations() {
         ],
         custom_machine_files: vec!["machines/shop.machine.toml".to_string()],
         custom_post_files: vec!["posts/shop.post.toml".to_string()],
+        custom_tool_files: Vec::new(),
     };
     assert_rejects_mutations!(
         assertion: pack_obs,

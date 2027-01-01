@@ -15,9 +15,9 @@ use crate::{
         portable_profiles_types::{
             ChipzPackObs, ChipzUnpackPostObs, ChipzUnsafeUnpackObs, MachinePostSwitchObs,
             MachinePreambleInspectObs, MachinePreambleMutationObs, PortablePostObs,
-            PortableProfilesOutcome, PortableProfilesRequest, ProfilePrecedenceObs,
-            ProfileRefRejectObs, classify_profile_ref_error, list_zip_entries,
-            parse_preamble_source, read_posted_gcode_files_in_dir,
+            PortableProfilesOutcome, PortableProfilesRequest, PortableToolsLoadObs,
+            ProfilePrecedenceObs, ProfileRefRejectObs, classify_profile_ref_error,
+            list_zip_entries, parse_preamble_source, read_posted_gcode_files_in_dir,
         },
     },
     registry::StepError,
@@ -128,6 +128,20 @@ impl CliDriver {
                 extract_dir,
             } => Ok(PortableProfilesOutcome::ChipzUnsafeUnpack(
                 cli_attempt_unpack_tampered(&archive_path, &extract_dir),
+            )),
+            PortableProfilesRequest::LoadPortableToolsProject { project_path } => {
+                Ok(PortableProfilesOutcome::PortableToolsLoaded(
+                    cli_load_portable_tools(&project_path)?,
+                ))
+            }
+            PortableProfilesRequest::ValidatePortableToolsRef { project_path } => Ok(
+                PortableProfilesOutcome::RefReject(cli_validate_portable_tools(&project_path)),
+            ),
+            PortableProfilesRequest::UnpackChipzAndInspectTools {
+                archive_path,
+                extract_dir,
+            } => Ok(PortableProfilesOutcome::PortableToolsLoaded(
+                cli_unpack_and_inspect_tools(&archive_path, &extract_dir)?,
             )),
         }
     }
@@ -451,10 +465,16 @@ fn cli_pack_portable(project_path: &Path, archive_path: &Path) -> Result<ChipzPa
         .filter(|e| e.starts_with("posts/") && e.ends_with(".post.toml"))
         .cloned()
         .collect();
+    let custom_tool_files = entries
+        .iter()
+        .filter(|e| e.starts_with("tools/") && e.ends_with(".tools.toml"))
+        .cloned()
+        .collect();
     Ok(ChipzPackObs {
         archive_entries: entries,
         custom_machine_files,
         custom_post_files,
+        custom_tool_files,
     })
 }
 
@@ -531,4 +551,63 @@ fn cli_attempt_unpack_tampered(archive_path: &Path, extract_dir: &Path) -> Chipz
                 || lower.contains("escape")),
         error_message: msg,
     }
+}
+
+fn cli_load_portable_tools(project_path: &Path) -> Result<PortableToolsLoadObs, StepError> {
+    let info_out = run_cli_ok(
+        &cli_args!("project" "info" (project_path.to_string_lossy()) "--json"),
+        "project info portable tools --json",
+    )?;
+    let info_val: Value = parse_cli_json(&info_out, "project info portable tools --json")?;
+    let tools_out = run_cli_ok(
+        &cli_args!("tools" "list" "--project" (project_path.to_string_lossy()) "--json"),
+        "tools list --project --json",
+    )?;
+    let tools_val: Value = parse_cli_json(&tools_out, "tools list --project --json")?;
+    let tools_file = info_val["tools_file"].as_str().map(ToOwned::to_owned);
+    let embedded_tool_ids: Vec<String> = info_val["tools"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v["id"].as_str().map(ToOwned::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let resolved_tool_ids: Vec<String> = tools_val["tools"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v["id"].as_str().map(ToOwned::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(PortableToolsLoadObs {
+        tools_file,
+        resolved_tool_ids,
+        embedded_tool_ids,
+    })
+}
+
+fn cli_validate_portable_tools(project_path: &Path) -> ProfileRefRejectObs {
+    let out = run_cli(&cli_args!("validate", project_path.to_string_lossy()));
+    let msg = format!("{}{}", out.stderr, out.stdout);
+    ProfileRefRejectObs {
+        rejected: !out.success(),
+        error_code: classify_profile_ref_error(&msg),
+        error_message: msg,
+    }
+}
+
+fn cli_unpack_and_inspect_tools(
+    archive_path: &Path,
+    extract_dir: &Path,
+) -> Result<PortableToolsLoadObs, StepError> {
+    let _ = run_cli_ok(
+        &cli_args!(
+            "bundle" "unpack" (archive_path.to_string_lossy())
+            "-o" (extract_dir.to_string_lossy())
+        ),
+        "bundle unpack portable tools",
+    )?;
+    cli_load_portable_tools(&extract_dir.join("project.chip.toml"))
 }

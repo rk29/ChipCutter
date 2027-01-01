@@ -1,19 +1,19 @@
 @gui @inspector
 Feature: Tool Library Cutter Geometry Profiles, Material Presets, and Project Browser Context Menus
   As a CNC Machinist
-  I want to browse and edit every cutter geometry profile and material cutting preset in the Tool Library dialog and invoke Project Browser right-click context menus across setups, operations, sketches, models, fixtures, keep-outs, and tools
+  I want to browse and edit every cutter geometry profile and material cutting preset in the Tool Library tab and invoke Project Browser right-click context menus across setups, operations, sketches, models, fixtures, keep-outs, and tools
   So that managing tooling and organizing CAM hierarchies in the desktop workspace is fast, safe, and reversible
 
   Scenario: Creating a custom cutter and cycling all 10 cutter profiles updates geometry controls and 2D schematics with stable layout
     Given an open desktop workspace
-    When I create a custom cutter and cycle all 10 cutter profiles in the Tool Library dialog
-    Then the Tool Library dialog stays within 1 px drift across 10 frames
+    When I create a custom cutter and cycle all 10 cutter profiles in the Tool Library tab
+    Then the Tool Library tab stays within 1 px drift across 10 frames
     And the custom cutter switches to inch units, CCW spindle direction, and all 10 profiles
 
   Scenario: Creating all 3 undercut starter templates and expanding detail cards populates the Tool Library
     Given an open desktop workspace
-    When I create all 3 undercut starter templates and expand detail sections in the Tool Library dialog
-    Then the Tool Library dialog stays within 1 px drift across 10 frames
+    When I create all 3 undercut starter templates and expand detail sections in the Tool Library tab
+    Then the Tool Library tab stays within 1 px drift across 10 frames
     And all 3 undercut starter templates are created in the Tool Library
 
   Scenario Outline: Switching the Tool Library scope filter to <scope> activates the scope pill
@@ -32,17 +32,17 @@ Feature: Tool Library Cutter Geometry Profiles, Material Presets, and Project Br
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
     When I perform Tool Library catalog action search-unmatched
-    Then the Tool Library dialog stays within 1 px drift across 10 frames
+    Then the Tool Library tab stays within 1 px drift across 10 frames
     And the Tool Library confirms catalog action search-unmatched
 
   Scenario: Clearing an unmatched Tool Library search filter empties the search query
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
-    And an unmatched search query is active in the Tool Library dialog
+    And an unmatched search query is active in the Tool Library tab
     When I perform Tool Library catalog action clear-search-filter
     Then the Tool Library confirms catalog action clear-search-filter
 
-  Scenario: Switching the active machine in the Tool Library dialog updates the machine scope
+  Scenario: Switching the active machine in the Tool Library tab updates the machine scope
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
     When I perform Tool Library catalog action switch-machine-scope
@@ -52,27 +52,27 @@ Feature: Tool Library Cutter Geometry Profiles, Material Presets, and Project Br
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
     When I perform Tool Library catalog action clone-builtin
-    Then the Tool Library dialog stays within 1 px drift across 10 frames
+    Then the Tool Library tab stays within 1 px drift across 10 frames
     And the Tool Library confirms catalog action clone-builtin
 
-  Scenario: Duplicating a custom cutter in the Tool Library dialog appends a copy
+  Scenario: Duplicating a custom cutter in the Tool Library tab appends a copy
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
-    And a built-in cutter has been cloned to My Tools in the Tool Library dialog
+    And a built-in cutter has been cloned to My Tools in the Tool Library tab
     When I perform Tool Library catalog action duplicate-selected
     Then the Tool Library confirms catalog action duplicate-selected
 
   Scenario: Adding, generating, and editing material presets updates the selected custom cutter
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
-    And a built-in cutter has been cloned to My Tools in the Tool Library dialog
+    And a built-in cutter has been cloned to My Tools in the Tool Library tab
     When I perform Tool Library preset or guard action edit-material-presets
     Then the Tool Library confirms preset or guard action edit-material-presets
 
   Scenario: Deleting a material preset from a custom cutter removes it
     Given an open desktop workspace
     And the workspace contains an operation referencing a custom cutter in the tool library
-    And a custom cutter with generated material presets is selected in the Tool Library dialog
+    And a custom cutter with generated material presets is selected in the Tool Library tab
     When I perform Tool Library preset or guard action delete-material-preset
     Then the Tool Library confirms preset or guard action delete-material-preset
 

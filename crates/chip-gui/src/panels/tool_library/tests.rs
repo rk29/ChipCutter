@@ -28,7 +28,7 @@ fn collect_text_shapes(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, eg
 fn run_modal_frame(
     ctx: &egui::Context,
     input: egui::RawInput,
-    modal: &mut ToolLibraryModalState,
+    modal: &mut ToolLibraryEditorState,
     global_lib: &mut ToolLibrary,
     project: &mut ProjectDocument,
     _history: &mut UndoHistory,
@@ -36,7 +36,16 @@ fn run_modal_frame(
 ) -> egui::FullOutput {
     let mut session = ProjectSession::new(project.clone());
     let mut out = ctx.run_ui(input, |ui| {
-        modal.show(ui.ctx(), global_lib, &mut session, logs);
+        egui::CentralPanel::default().show(ui, |ui| {
+            let _ = modal.show_tab_ui(
+                ui,
+                global_lib,
+                &mut session,
+                logs,
+                None,
+                ToolLibraryTabHeaderCtx::default(),
+            );
+        });
     });
     *project = session.doc().clone();
     out.textures_delta.clear();
@@ -50,8 +59,7 @@ fn offset_fields_show_descriptive_labels_and_hover_tooltips() {
         ctx.style_mut_of(theme, |s| s.interaction.tooltip_delay = 0.0);
     }
 
-    let mut modal = ToolLibraryModalState::new();
-    modal.open = true;
+    let mut modal = ToolLibraryEditorState::new();
     let mut global_lib = default_starter_tool_library();
     if let Some(first_tool) = global_lib.tools.first_mut() {
         first_tool.tool_number = 11;
@@ -308,8 +316,7 @@ fn thread_mill_editor_and_schematic_render_single_point_and_multi_form() {
         presets: Vec::new(),
     });
 
-    let mut modal = ToolLibraryModalState::new();
-    modal.open = true;
+    let mut modal = ToolLibraryEditorState::new();
     let mut project = ProjectDocument::new("test_tm");
     let mut history = UndoHistory::new(8);
     let mut logs = Vec::new();
@@ -372,8 +379,7 @@ fn undercut_cutters_render_editor_fields_derived_top_dia_and_schematics() {
     let dove_idx = global_lib.tools.len();
     global_lib.tools.push(starter_dovetail_60deg_12mm());
 
-    let mut modal = ToolLibraryModalState::new();
-    modal.open = true;
+    let mut modal = ToolLibraryEditorState::new();
     let mut project = ProjectDocument::new("test_undercuts");
     let mut history = UndoHistory::new(8);
     let mut logs = Vec::new();
@@ -462,8 +468,7 @@ fn m87_tool_metadata_crud_and_presets_editor_regression() {
     global_lib.tools[0].presets.truncate(1);
     global_lib.tools[0].presets[0].coolant_override = None;
 
-    let mut modal = ToolLibraryModalState::new();
-    modal.open = true;
+    let mut modal = ToolLibraryEditorState::new();
     let mut project = ProjectDocument::new("m87_tl");
     let mut history = UndoHistory::new(8);
     let mut logs = Vec::new();
@@ -811,19 +816,22 @@ fn m87_tool_metadata_crud_and_presets_editor_regression() {
     let count_before_ro = ro_lib.tools.len();
     let mut ro_session = ProjectSession::new(project.clone());
     let mut ro_out = ctx.run_ui(base_input(Vec::new(), &mut time), |ui| {
-        let _ = modal.show_with_machine(
-            ui.ctx(),
-            &mut ro_lib,
-            &mut ro_session,
-            &mut logs,
-            Some(ToolLibraryMachineContext {
-                machines: &builtin_machines,
-                active_machine_id: &builtin_id,
-                preferred_tool_ids: &ro_catalog.preferred_tool_ids,
-                user_tool_ids: &mut ro_catalog.user_tool_ids,
-                builtin_tool_ids: &ro_catalog.builtin_tool_ids,
-            }),
-        );
+        egui::CentralPanel::default().show(ui, |ui| {
+            let _ = modal.show_tab_ui(
+                ui,
+                &mut ro_lib,
+                &mut ro_session,
+                &mut logs,
+                Some(ToolLibraryMachineContext {
+                    machines: &builtin_machines,
+                    active_machine_id: &builtin_id,
+                    preferred_tool_ids: &ro_catalog.preferred_tool_ids,
+                    user_tool_ids: &mut ro_catalog.user_tool_ids,
+                    builtin_tool_ids: &ro_catalog.builtin_tool_ids,
+                }),
+                ToolLibraryTabHeaderCtx::default(),
+            );
+        });
     });
     ro_out.textures_delta.clear();
     let ro_del_pos = collect_text_shapes(&ro_out.shapes)
@@ -833,19 +841,22 @@ fn m87_tool_metadata_crud_and_presets_editor_regression() {
         .1
         .center();
     let mut ro_click = ctx.run_ui(base_input(click_at(ro_del_pos), &mut time), |ui| {
-        let _ = modal.show_with_machine(
-            ui.ctx(),
-            &mut ro_lib,
-            &mut ro_session,
-            &mut logs,
-            Some(ToolLibraryMachineContext {
-                machines: &builtin_machines,
-                active_machine_id: &builtin_id,
-                preferred_tool_ids: &ro_catalog.preferred_tool_ids,
-                user_tool_ids: &mut ro_catalog.user_tool_ids,
-                builtin_tool_ids: &ro_catalog.builtin_tool_ids,
-            }),
-        );
+        egui::CentralPanel::default().show(ui, |ui| {
+            let _ = modal.show_tab_ui(
+                ui,
+                &mut ro_lib,
+                &mut ro_session,
+                &mut logs,
+                Some(ToolLibraryMachineContext {
+                    machines: &builtin_machines,
+                    active_machine_id: &builtin_id,
+                    preferred_tool_ids: &ro_catalog.preferred_tool_ids,
+                    user_tool_ids: &mut ro_catalog.user_tool_ids,
+                    builtin_tool_ids: &ro_catalog.builtin_tool_ids,
+                }),
+                ToolLibraryTabHeaderCtx::default(),
+            );
+        });
     });
     ro_click.textures_delta.clear();
     assert_eq!(
@@ -1129,13 +1140,11 @@ fn m87_tool_metadata_crud_and_presets_editor_regression() {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 fn tool_library_window_opens_full_width_and_stays_stable_for_30_frames() {
     let ctx = egui::Context::default();
-    let mut modal = ToolLibraryModalState::new();
-    modal.open = true;
+    let mut modal = ToolLibraryEditorState::new();
     let mut global_lib = default_starter_tool_library();
-    let mut project = ProjectDocument::new("tl_size_test");
+    let project = ProjectDocument::new("tl_size_test");
     let mut history = UndoHistory::new(8);
     let mut logs = Vec::new();
-    let win_id = egui::Id::unique("chipcutter_tool_library_modal");
 
     let mut rects = Vec::new();
     for frame in 0..30 {
@@ -1147,19 +1156,26 @@ fn tool_library_window_opens_full_width_and_stays_stable_for_30_frames() {
             time: Some(frame as f64 * 0.016),
             ..Default::default()
         };
-        let _ = run_modal_frame(
-            &ctx,
-            input,
-            &mut modal,
-            &mut global_lib,
-            &mut project,
-            &mut history,
-            &mut logs,
-        );
-        let rect = ctx
-            .memory(|m| m.area_rect(win_id))
-            .expect("Tool Library window rect must exist");
-        rects.push(rect);
+        let mut panel_rect = egui::Rect::NOTHING;
+        let mut session = ProjectSession::new(project.clone());
+        let mut out = ctx.run_ui(input, |ui| {
+            panel_rect = egui::CentralPanel::default()
+                .show(ui, |ui| {
+                    let _ = modal.show_tab_ui(
+                        ui,
+                        &mut global_lib,
+                        &mut session,
+                        &mut logs,
+                        None,
+                        ToolLibraryTabHeaderCtx::default(),
+                    );
+                })
+                .response
+                .rect;
+        });
+        out.textures_delta.clear();
+        let _ = &mut history;
+        rects.push(panel_rect);
     }
 
     assert!(
@@ -1198,8 +1214,7 @@ fn m115_tool_library_search_filters_and_preserves_original_selection() {
     let t2_label = global_lib.tools[2].summary_label();
     let t2_num = global_lib.tools[2].tool_number;
 
-    let mut modal = ToolLibraryModalState::new();
-    modal.open = true;
+    let mut modal = ToolLibraryEditorState::new();
     modal.selected_tool_idx = 0;
     let mut project = ProjectDocument::new("m115_tl_search");
     let mut history = UndoHistory::new(8);
@@ -1317,11 +1332,9 @@ fn m127_tool_library_modal_with_machine_opening_stability_10_frames() {
     let active_mid = chip_machines::CARVERA_MACHINE_ID.to_string();
     let mut catalog = chip_machines::build_global_tool_catalog(None, &machines, Some(&active_mid));
     let mut global_lib = catalog.library.clone();
-    let mut modal = ToolLibraryModalState::new();
-    modal.open = true;
+    let mut modal = ToolLibraryEditorState::new();
     let mut session = ProjectSession::new(ProjectDocument::new("m127_stability"));
     let mut logs = Vec::new();
-    let win_id = egui::Id::unique("chipcutter_tool_library_modal");
 
     let mut rects = Vec::new();
     for frame in 0..10 {
@@ -1333,26 +1346,30 @@ fn m127_tool_library_modal_with_machine_opening_stability_10_frames() {
             time: Some(frame as f64 * 0.016),
             ..Default::default()
         };
+        let mut panel_rect = egui::Rect::NOTHING;
         let mut out = ctx.run_ui(input, |ui| {
-            let _ = modal.show_with_machine(
-                ui.ctx(),
-                &mut global_lib,
-                &mut session,
-                &mut logs,
-                Some(ToolLibraryMachineContext {
-                    machines: &machines,
-                    active_machine_id: &active_mid,
-                    preferred_tool_ids: &catalog.preferred_tool_ids,
-                    user_tool_ids: &mut catalog.user_tool_ids,
-                    builtin_tool_ids: &catalog.builtin_tool_ids,
-                }),
-            );
+            panel_rect = egui::CentralPanel::default()
+                .show(ui, |ui| {
+                    let _ = modal.show_tab_ui(
+                        ui,
+                        &mut global_lib,
+                        &mut session,
+                        &mut logs,
+                        Some(ToolLibraryMachineContext {
+                            machines: &machines,
+                            active_machine_id: &active_mid,
+                            preferred_tool_ids: &catalog.preferred_tool_ids,
+                            user_tool_ids: &mut catalog.user_tool_ids,
+                            builtin_tool_ids: &catalog.builtin_tool_ids,
+                        }),
+                        ToolLibraryTabHeaderCtx::default(),
+                    );
+                })
+                .response
+                .rect;
         });
         out.textures_delta.clear();
-        let rect = ctx
-            .memory(|m| m.area_rect(win_id))
-            .expect("Tool Library window rect must exist on every opening frame");
-        rects.push(rect);
+        rects.push(panel_rect);
     }
 
     assert!(
@@ -1390,8 +1407,7 @@ fn m127_global_tool_library_filters_clone_canonical_material_and_generate() {
     let active_mid = carvera.id.clone();
     let mut catalog = chip_machines::build_global_tool_catalog(None, &machines, Some(&active_mid));
     let mut global_lib = catalog.library.clone();
-    let mut modal = ToolLibraryModalState::new();
-    modal.open = true;
+    let mut modal = ToolLibraryEditorState::new();
     modal.selected_tool_idx = 0;
     let mut project = ProjectDocument::new("m127_global_tl");
     let mut history = UndoHistory::new(8);
@@ -1399,7 +1415,7 @@ fn m127_global_tool_library_filters_clone_canonical_material_and_generate() {
     let mut time = 1.0;
 
     let run_frame = |events: Vec<egui::Event>,
-                     modal: &mut ToolLibraryModalState,
+                     modal: &mut ToolLibraryEditorState,
                      global_lib: &mut ToolLibrary,
                      catalog: &mut chip_machines::GlobalToolCatalog,
                      project: &mut ProjectDocument,
@@ -1407,7 +1423,7 @@ fn m127_global_tool_library_filters_clone_canonical_material_and_generate() {
                      logs: &mut Vec<String>,
                      t: &mut f64| {
         *t += 0.2;
-        let mut acts = ToolLibraryMachineActions::default();
+        let mut acts = ToolLibraryEditorActions::default();
         let mut session = ProjectSession::new(project.clone());
         let mut out = ctx.run_ui(
             egui::RawInput {
@@ -1420,19 +1436,22 @@ fn m127_global_tool_library_filters_clone_canonical_material_and_generate() {
                 ..Default::default()
             },
             |ui| {
-                acts = modal.show_with_machine(
-                    ui.ctx(),
-                    global_lib,
-                    &mut session,
-                    logs,
-                    Some(ToolLibraryMachineContext {
-                        machines: &machines,
-                        active_machine_id: &active_mid,
-                        preferred_tool_ids: &catalog.preferred_tool_ids,
-                        user_tool_ids: &mut catalog.user_tool_ids,
-                        builtin_tool_ids: &catalog.builtin_tool_ids,
-                    }),
-                );
+                egui::CentralPanel::default().show(ui, |ui| {
+                    acts = modal.show_tab_ui(
+                        ui,
+                        global_lib,
+                        &mut session,
+                        logs,
+                        Some(ToolLibraryMachineContext {
+                            machines: &machines,
+                            active_machine_id: &active_mid,
+                            preferred_tool_ids: &catalog.preferred_tool_ids,
+                            user_tool_ids: &mut catalog.user_tool_ids,
+                            builtin_tool_ids: &catalog.builtin_tool_ids,
+                        }),
+                        ToolLibraryTabHeaderCtx::default(),
+                    );
+                });
             },
         );
         *project = session.doc().clone();

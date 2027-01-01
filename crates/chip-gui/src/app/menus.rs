@@ -336,8 +336,16 @@ impl ChipCutterApp {
                 ui.close();
             }
             if ui
-                .button("Open Project / Profile (.chip.toml, .chipz, .machine.toml, .post.toml)... (Ctrl+O)")
-                .on_hover_text("Open an existing ChipCutter project, .chipz archive, .machine.toml, or .post.toml in a new tab")
+                .button("New Tool Library")
+                .on_hover_text("Create a new custom tool library (.tools.toml) in its own document tab")
+                .clicked()
+            {
+                let _ = self.open_new_tool_library_tab();
+                ui.close();
+            }
+            if ui
+                .button("Open Project / Profile (.chip.toml, .chipz, .machine.toml, .post.toml, .tools.toml)... (Ctrl+O)")
+                .on_hover_text("Open an existing ChipCutter project, .chipz archive, .machine.toml, .post.toml, or .tools.toml in a new tab")
                 .clicked()
             {
                 ui.close();
@@ -578,6 +586,24 @@ impl ChipCutterApp {
                     false,
                     false,
                 )
+            } else if let Some(tl) = self.tab_manager.active_tool_library_tab() {
+                let undo_lbl = match tl.peek_undo_label() {
+                    Some(l) => format!("Undo {l} (Ctrl+Z)"),
+                    None => "Undo (Ctrl+Z)".to_string(),
+                };
+                let redo_lbl = match tl.peek_redo_label() {
+                    Some(l) => format!("Redo {l} (Ctrl+Y)"),
+                    None => "Redo (Ctrl+Y)".to_string(),
+                };
+                (
+                    undo_lbl,
+                    tl.can_undo(),
+                    redo_lbl,
+                    tl.can_redo(),
+                    None,
+                    false,
+                    false,
+                )
             } else if let Some(tab) = self.tab_manager.active_tab() {
                 let undo_lbl = match tab.doc_session.peek_undo_label() {
                     Some(l) => format!("Undo {l} (Ctrl+Z)"),
@@ -711,14 +737,55 @@ impl ChipCutterApp {
                 }
                 ui.close();
             }
-            if ui
-                .button("Manage Tools...")
-                .on_hover_text("Open the Tool Library & Cutting Presets manager for the active machine")
-                .clicked()
-            {
-                self.modals.tool_library.open = true;
-                ui.close();
-            }
+            ui.menu_button("Tool Library", |ui| {
+                let has_project = self
+                    .tab_manager
+                    .active_tab()
+                    .or_else(|| self.tab_manager.iter_project_tabs().last())
+                    .is_some();
+                if ui
+                    .add_enabled(has_project, egui::Button::new("Project Tools"))
+                    .on_hover_text("Open the active project's embedded/linked tools in a [T] document tab")
+                    .on_disabled_hover_text("Open or create a CAM project first")
+                    .clicked()
+                {
+                    let _ = self.open_project_tools_tab();
+                    ui.close();
+                }
+                if ui
+                    .button("Global User Tools")
+                    .on_hover_text("Open the Global User Tool Library & Cutting Presets in a [T] document tab")
+                    .clicked()
+                {
+                    let _ = self.open_global_tool_library_tab(None);
+                    ui.close();
+                }
+                if ui
+                    .button("Built-In Starter Tools")
+                    .on_hover_text("Open the read-only built-in starter tool catalog (edits auto-fork a custom copy)")
+                    .clicked()
+                {
+                    let _ = self.open_builtin_starter_tool_library_tab();
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .button("Load Tool Library File (.tools.toml)...")
+                    .on_hover_text("Open a portable .tools.toml file in a [T] Tool Library document tab")
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_tool_library_file_dialog();
+                }
+                if ui
+                    .button("New Tool Library")
+                    .on_hover_text("Create a fresh empty portable tool library in a [T] document tab")
+                    .clicked()
+                {
+                    let _ = self.open_new_tool_library_tab();
+                    ui.close();
+                }
+            });
             ui.separator();
             if ui
                 .button("Application Settings... (Ctrl+,)")

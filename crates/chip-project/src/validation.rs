@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     document::{ModelRole, ProjectDocument, compute_sha256_hex, resolve_model_path},
-    profile_resolution::{resolve_project_machine, resolve_setup_post_profile},
+    profile_resolution::{
+        resolve_project_machine, resolve_project_tools_file, resolve_setup_post_profile,
+    },
 };
 use chip_fixtures::{is_builtin_asset_uri, resolve_builtin_sample_asset_bytes};
 
@@ -171,6 +173,16 @@ fn validate_project_inner(
         {
             report.push_error(&setup_scope, err.to_string());
         }
+    }
+
+    // Validate optional portable `.tools.toml` reference (strictly rejecting traversal, invalid
+    // suffix, and missing external `.tools.toml` files).
+    if let Err(err) = project.validate_tools_file() {
+        report.push_error("Tool Library", err.to_string());
+    } else if project.tools_file.is_some()
+        && let Err(err) = resolve_project_tools_file(project, project_dir)
+    {
+        report.push_error("Tool Library", err.to_string());
     }
 
     // 1. Validate model transforms & check model files/hashes (disk paths when project_dir is set,

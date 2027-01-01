@@ -31,7 +31,7 @@ use crate::{
             resolved_summary_card::{query_setup_inspection, show_resolved_summary_card},
         },
         simulation::{SimPanelCtx, SimulationPanelState},
-        tool_library::{ToolLibraryModalState, query_tool_profile},
+        tool_library::{ToolLibraryEditorState, ToolLibraryTabHeaderCtx, query_tool_profile},
     },
     viewport::{
         MeasureSourceMode, StockCaliperMode, StockCaliperState, draw_stock_caliper_overlay_card,
@@ -383,18 +383,18 @@ fn tool_library_axial_dz_caliper_renders_zones_error_banner_and_stabilizes() {
     let err_rep = query_tool_profile(&project, &lib, &tool_id, &[-1.5]);
     assert!(err_rep.unwrap_err().contains("negative-axial-height"));
 
-    let mut modal = ToolLibraryModalState::new();
-    modal.open = true;
-    modal.caliper_dz_mm = 2.0;
+    let mut editor = ToolLibraryEditorState::new();
+    editor.caliper_dz_mm = 2.0;
 
     let ctx = egui::Context::default();
-    let mut modal_sizes = Vec::new();
+    let mut panel_sizes = Vec::new();
     let mut texts = Vec::new();
 
     for frame in 0..9 {
         if frame == 8 {
-            modal.caliper_dz_mm = -1.0;
+            editor.caliper_dz_mm = -1.0;
         }
+        let mut panel_rect = egui::Rect::NOTHING;
         let mut out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -404,15 +404,23 @@ fn tool_library_axial_dz_caliper_renders_zones_error_banner_and_stabilizes() {
                 ..Default::default()
             },
             |ui| {
-                modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
+                panel_rect = egui::CentralPanel::default()
+                    .show(ui, |ui| {
+                        let _ = editor.show_tab_ui(
+                            ui,
+                            &mut lib,
+                            &mut session,
+                            &mut logs,
+                            None,
+                            ToolLibraryTabHeaderCtx::default(),
+                        );
+                    })
+                    .response
+                    .rect;
             },
         );
         out.textures_delta.clear();
-        if let Some(rect) =
-            ctx.memory(|m| m.area_rect(egui::Id::unique("chipcutter_tool_library_modal")))
-        {
-            modal_sizes.push(rect.size());
-        }
+        panel_sizes.push(panel_rect.size());
         if frame == 7 || frame == 8 {
             let mut f_texts = Vec::new();
             collect_texts(&out.shapes, &mut f_texts);
@@ -421,13 +429,14 @@ fn tool_library_axial_dz_caliper_renders_zones_error_banner_and_stabilizes() {
             } else {
                 assert!(
                     f_texts.iter().any(|t| t.contains("negative-axial-height")),
-                    "expected negative-axial-height error banner in Tool Library modal: {f_texts:?}"
+                    "expected negative-axial-height error banner in Tool Library tab: {f_texts:?}"
                 );
             }
         }
     }
 
-    assert!(modal_sizes.len() >= 6);
+    assert!(panel_sizes.len() >= 6);
+    let modal_sizes = panel_sizes;
     let settled = modal_sizes[2];
     for sz in &modal_sizes[3..8] {
         assert!(

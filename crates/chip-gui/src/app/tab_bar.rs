@@ -181,6 +181,7 @@ fn draw_tab_pill(
         let badge_fg = match kind {
             TabKind::MachineDefinition => tok.info_fg,
             TabKind::PostProfile => tok.clean_fg,
+            TabKind::ToolLibrary => tok.accent,
             TabKind::GCodeBackplot => tok.warn_fg,
             TabKind::CamProject => tok.text_secondary,
         };

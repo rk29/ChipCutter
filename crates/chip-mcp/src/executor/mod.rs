@@ -1225,6 +1225,29 @@ pub(crate) fn project_summary_json(project: &ProjectDocument, ctx: &McpSessionCo
     {
         obj.insert("machine_file".to_string(), json!(mf));
     }
+    if let Some(tf) = project.tools_file.as_deref()
+        && let Some(obj) = payload.as_object_mut()
+    {
+        obj.insert("tools_file".to_string(), json!(tf));
+        if let Ok(resolved) =
+            chip_project::resolve_project_tools(project, ctx.project_dir.as_deref())
+            && let Some(lib) = resolved.linked_library
+        {
+            let linked_rows: Vec<Value> = lib
+                .tools
+                .iter()
+                .map(|t| {
+                    json!({
+                        "id": t.id.0,
+                        "tool_number": t.tool_number,
+                        "name": t.name,
+                        "diameter_mm": t.geometry.cutting_diameter_mm(),
+                    })
+                })
+                .collect();
+            obj.insert("linked_tools".to_string(), Value::Array(linked_rows));
+        }
+    }
     if !drift.is_empty()
         && let Some(obj) = payload.as_object_mut()
     {

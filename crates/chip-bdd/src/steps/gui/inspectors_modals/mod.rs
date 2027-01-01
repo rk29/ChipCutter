@@ -70,7 +70,6 @@ pub(super) static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 pub const MODAL_STABILITY_FRAMES: usize = 10;
 
 /// Canonical `egui::Id::unique(...)` modal window IDs audited for 10-frame layout stability.
-pub(super) const WIN_TOOL_LIBRARY: &str = "chipcutter_tool_library_modal";
 pub(super) const WIN_SETTINGS: &str = "chipcutter_application_settings_modal";
 pub(super) const WIN_PROJECT_PROPERTIES: &str = "chipcutter_project_properties_modal";
 pub(super) const WIN_FLIP_JIG_WIZARD: &str = "chipcutter_flip_jig_wizard_modal";
@@ -310,33 +309,33 @@ pub(super) fn register(reg: &mut StepRegistry) {
         then_verify_setup_inspector_tab,
     );
 
-    // Tool Library Modal + Project Tool Inspector + standalone Undo
+    // Tool Library Document Tab + Project Tool Inspector + standalone Undo
     reg.given(
-        "the Tool Library dialog is open",
+        "the Tool Library tab is open",
         when_open_tool_library_dialog,
     );
     reg.given(
-        "a custom cutter has been created in the Tool Library dialog",
+        "a custom cutter has been created in the Tool Library tab",
         when_tool_library_create_cutter,
     );
     reg.given(
-        "a custom cutter has been cloned in the Tool Library dialog",
+        "a custom cutter has been cloned in the Tool Library tab",
         given_tool_library_cloned_cutter,
     );
     reg.given(
-        "a Fusion 360 tool library has been imported in the Tool Library dialog",
+        "a Fusion 360 tool library has been imported in the Tool Library tab",
         when_tool_library_import_fusion,
     );
     reg.given(
-        "a cutter has been embedded into the active project from the Tool Library dialog",
+        "a cutter has been embedded into the active project from the Tool Library tab",
         given_tool_embedded_from_library_dialog,
     );
     reg.when_param(
-        "I perform the {action:ToolLibraryModalAction} action in the Tool Library dialog",
+        "I perform the {action:ToolLibraryModalAction} action in the Tool Library tab",
         when_tool_library_modal_action,
     );
     reg.then_param(
-        "the Tool Library dialog confirms the {action:ToolLibraryModalAction} result",
+        "the Tool Library tab confirms the {action:ToolLibraryModalAction} result",
         then_tool_library_modal_action,
     );
     reg.then(

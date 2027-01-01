@@ -1340,3 +1340,34 @@ pub(crate) fn handle_remove_project_tool_preset(
         invalidated_op_ids: inv_ops,
     })
 }
+
+pub(crate) fn handle_set_project_tools_file(
+    doc: &mut ProjectDocument,
+    history: &mut UndoHistory,
+    tools_file: Option<String>,
+    undo_label: Option<String>,
+) -> Result<CommandOutcome, CommandError> {
+    let validated = tools_file
+        .as_deref()
+        .map(chip_tools::validate_relative_tools_file_path)
+        .transpose()?;
+    if doc.tools_file == validated {
+        return Ok(CommandOutcome::ProjectToolsFileUpdated {
+            tools_file: validated,
+            changed: false,
+        });
+    }
+    let label = undo_label.unwrap_or_else(|| {
+        if validated.is_some() {
+            "Link Portable Tool Library File".to_string()
+        } else {
+            "Clear Portable Tool Library File".to_string()
+        }
+    });
+    history.record_before_edit(label, None, doc);
+    doc.tools_file = validated.clone();
+    Ok(CommandOutcome::ProjectToolsFileUpdated {
+        tools_file: validated,
+        changed: true,
+    })
+}

@@ -16,8 +16,9 @@ use crate::{
         portable_profiles_types::{
             ChipzPackObs, ChipzUnpackPostObs, ChipzUnsafeUnpackObs, MachinePostSwitchObs,
             MachinePreambleInspectObs, MachinePreambleMutationObs, PortablePostObs,
-            PortableProfilesOutcome, PortableProfilesRequest, ProfilePrecedenceObs,
-            ProfileRefRejectObs, classify_profile_ref_error, list_zip_entries, to_domain_policy,
+            PortableProfilesOutcome, PortableProfilesRequest, PortableToolsLoadObs,
+            ProfilePrecedenceObs, ProfileRefRejectObs, classify_profile_ref_error,
+            list_zip_entries, to_domain_policy,
         },
     },
     registry::StepError,
@@ -114,6 +115,20 @@ impl GuiDriver {
                 extract_dir,
             } => Ok(PortableProfilesOutcome::ChipzUnsafeUnpack(
                 self.gui_attempt_unpack_tampered(&archive_path, &extract_dir),
+            )),
+            PortableProfilesRequest::LoadPortableToolsProject { project_path } => {
+                Ok(PortableProfilesOutcome::PortableToolsLoaded(
+                    self.gui_load_portable_tools(&project_path)?,
+                ))
+            }
+            PortableProfilesRequest::ValidatePortableToolsRef { project_path } => Ok(
+                PortableProfilesOutcome::RefReject(self.gui_validate_portable_tools(&project_path)),
+            ),
+            PortableProfilesRequest::UnpackChipzAndInspectTools {
+                archive_path,
+                extract_dir,
+            } => Ok(PortableProfilesOutcome::PortableToolsLoaded(
+                self.gui_unpack_and_inspect_tools(&archive_path, &extract_dir)?,
             )),
         }
     }
@@ -442,6 +457,7 @@ impl GuiDriver {
             archive_entries: entries,
             custom_machine_files: summary.custom_machine_files,
             custom_post_files: summary.custom_post_files,
+            custom_tool_files: summary.custom_tool_files,
         })
     }
 
@@ -499,5 +515,62 @@ impl GuiDriver {
                 error_message: err.to_string(),
             },
         }
+    }
+
+    fn gui_load_portable_tools(
+        &mut self,
+        project_path: &Path,
+    ) -> Result<PortableToolsLoadObs, StepError> {
+        let proj = self
+            .app
+            .open_project_headless(project_path)
+            .map_err(|e| StepError::Execution(format!("GUI open portable tools project: {e}")))?;
+        let _ = self.app.open_project_tools_tab();
+        let resolved_tool_ids = self
+            .app
+            .active_tool_library_tab()
+            .map(|tl| tl.library.tools.iter().map(|t| t.id.0.clone()).collect())
+            .unwrap_or_default();
+        Ok(PortableToolsLoadObs {
+            tools_file: proj.tools_file.clone(),
+            resolved_tool_ids,
+            embedded_tool_ids: proj.tools.iter().map(|t| t.id.0.clone()).collect(),
+        })
+    }
+
+    fn gui_validate_portable_tools(&mut self, project_path: &Path) -> ProfileRefRejectObs {
+        match self.app.open_project_headless(project_path) {
+            Ok(_) => ProfileRefRejectObs::default(),
+            Err(err) => {
+                let msg = err.to_string();
+                ProfileRefRejectObs {
+                    rejected: true,
+                    error_code: classify_profile_ref_error(&msg),
+                    error_message: msg,
+                }
+            }
+        }
+    }
+
+    fn gui_unpack_and_inspect_tools(
+        &mut self,
+        archive_path: &Path,
+        extract_dir: &Path,
+    ) -> Result<PortableToolsLoadObs, StepError> {
+        let unpacked = self
+            .app
+            .open_chipz_headless(archive_path, extract_dir)
+            .map_err(|e| StepError::Execution(format!("GUI open_chipz_headless: {e}")))?;
+        let _ = self.app.open_project_tools_tab();
+        let resolved_tool_ids = self
+            .app
+            .active_tool_library_tab()
+            .map(|tl| tl.library.tools.iter().map(|t| t.id.0.clone()).collect())
+            .unwrap_or_default();
+        Ok(PortableToolsLoadObs {
+            tools_file: unpacked.tools_file.clone(),
+            resolved_tool_ids,
+            embedded_tool_ids: unpacked.tools.iter().map(|t| t.id.0.clone()).collect(),
+        })
     }
 }

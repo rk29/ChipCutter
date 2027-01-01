@@ -24,6 +24,7 @@ pub mod shell_panels_coverage;
 mod state;
 pub(crate) mod tabs_and_nesting_ui;
 pub(crate) mod tapered_cutters_ui;
+pub mod tool_library_editor_tabs;
 mod viewport_and_hover;
 pub mod viewport_capture;
 pub mod viewport_picking_shortcuts_sim;
@@ -80,6 +81,7 @@ pub fn register(reg: &mut StepRegistry) {
     inspectors_modals::register(reg);
     machine_post_editor_tabs::register(reg);
     machine_tab_and_diagram_clarity::register(reg);
+    tool_library_editor_tabs::register(reg);
     dedicated_backplot_tabs::register(reg);
     operation_inspector_visuals::register(reg);
     inspector_coverage::register(reg);

@@ -156,30 +156,16 @@ impl ChipCutterApp {
         }
     }
 
-    /// Imports a Fusion 360 `.json` or `.tools` archive through
-    /// [`crate::panels::tool_library::ToolLibraryModalState`] without OS dialogs or writing user
-    /// config files, merging the imported tools into `self.global_tools`.
+    /// Imports a Fusion 360 `.json` or `.tools` archive into the active `[T]` Tool Library tab
+    /// (or `self.global_tools` when no `[T]` tab is active) without OS dialogs or writing user
+    /// config files.
     pub fn import_fusion_tools_headless(
         &mut self,
         _file_ext: &str,
         bytes: &[u8],
         lib_name: &str,
     ) -> Result<FusionImportReport, FusionImportError> {
-        let logs_target = match self.tab_manager.active_tab_mut() {
-            Some(tab) => &mut tab.logs,
-            None => &mut self.global_logs,
-        };
-        let rep = self.modals.tool_library.import_fusion_bytes_headless(
-            bytes,
-            lib_name,
-            &mut self.global_tools,
-            logs_target,
-        )?;
-        let _ = self.execute_tool_library_command(ToolLibraryCommand::ImportTools {
-            tools: rep.library.tools.clone(),
-            overwrite_existing: true,
-        });
-        Ok(rep)
+        self.import_fusion_into_active_tool_library_tab_bytes(bytes, lib_name)
     }
 
     /// Clones machine `source_id` into `new_id` / `new_name` and persists the custom `.machine.toml`

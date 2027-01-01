@@ -54,13 +54,6 @@ impl ChipCutterApp {
         });
     }
 
-    fn pump_modals(&mut self, ctx: &egui::Context) {
-        self.pump_ui(ctx, egui::vec2(1280.0, 960.0), |app, ui| {
-            let c = ui.ctx().clone();
-            app.render_headless_modals_frame(&c);
-        });
-    }
-
     fn exec_ui_cmd(
         &mut self,
         ctx_aware: bool,
@@ -139,10 +132,29 @@ impl ChipCutterApp {
         ctx: &egui::Context,
         cmd: ProjectCommand,
     ) -> Result<CommandOutcome, String> {
-        self.open_tool_library_modal();
-        self.pump_modals(ctx);
+        let prev_cam_id = self.tab_manager.active_tab().map(|t| t.id);
+        let tl_id = self.open_global_tool_library_tab(None);
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 820.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let c = ui.ctx().clone();
+                self.draw_central_workspace(ui, &c);
+            },
+        );
+        if let Some(cam_id) = prev_cam_id {
+            let _ = self.switch_to_tab(cam_id);
+        }
         let res = self.exec_ui_cmd(true, cmd);
-        self.pump_modals(ctx);
+        let _ = self.tab_manager.remove_tab_by_id(tl_id);
+        if let Some(cam_id) = prev_cam_id {
+            let _ = self.switch_to_tab(cam_id);
+        }
         self.close_all_modals();
         res
     }

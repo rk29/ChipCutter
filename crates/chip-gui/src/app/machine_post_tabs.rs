@@ -54,13 +54,14 @@ pub struct FileDialogRecord {
     pub default_file_name: Option<String>,
 }
 
-/// Discriminant for the 4 first-class desktop workspace document tab kinds.
+/// Discriminant for the 5 first-class desktop workspace document tab kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TabKind {
     CamProject,
     GCodeBackplot,
     MachineDefinition,
     PostProfile,
+    ToolLibrary,
 }
 
 impl TabKind {
@@ -72,6 +73,7 @@ impl TabKind {
             Self::GCodeBackplot => Some("[NC]"),
             Self::MachineDefinition => Some("[M]"),
             Self::PostProfile => Some("[P]"),
+            Self::ToolLibrary => Some("[T]"),
         }
     }
 
@@ -83,6 +85,7 @@ impl TabKind {
             Self::GCodeBackplot => "G-code backplot",
             Self::MachineDefinition => "machine definition",
             Self::PostProfile => "post-processor profile",
+            Self::ToolLibrary => "tool library",
         }
     }
 }
@@ -1129,6 +1132,23 @@ impl ChipCutterApp {
                 }
                 true
             }
+            Some(TabKind::ToolLibrary) => {
+                let needs_save_as = self.tab_manager.active_tool_library_tab().is_some_and(|t| {
+                    t.file_path.is_none()
+                        && t.source
+                            != crate::app::tool_library_tab::ToolLibrarySourceKind::GlobalUserTools
+                });
+                if needs_save_as {
+                    return self.save_active_document_as_dialog();
+                }
+                if let Err(err) = self.save_active_tool_library_tab(None) {
+                    if let Some(tl) = self.tab_manager.active_tool_library_tab_mut() {
+                        tl.editor.status_banner = Some(format!("Save failed: {err}"));
+                    }
+                    return false;
+                }
+                true
+            }
             Some(TabKind::GCodeBackplot) | None => false,
         }
     }
@@ -1190,6 +1210,7 @@ impl ChipCutterApp {
                 }
                 false
             }
+            Some(TabKind::ToolLibrary) => self.save_active_tool_library_as_dialog(),
             Some(TabKind::GCodeBackplot) | None => false,
         }
     }
@@ -1609,7 +1630,7 @@ impl ChipCutterApp {
         if let Some(tl_mid) = actions.open_tool_library_for_machine {
             self.session.prefs.default_machine_id = tl_mid;
             self.sync_active_machine_tools();
-            self.modals.tool_library.open = true;
+            let _ = self.open_global_tool_library_tab(None);
         }
     }
 

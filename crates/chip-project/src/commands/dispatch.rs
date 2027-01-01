@@ -649,6 +649,10 @@ pub(crate) fn execute_project_command(
         ProjectCommand::RemoveProjectToolPreset { tool_id, preset_id } => {
             project_tools::handle_remove_project_tool_preset(doc, history, tool_id, preset_id)
         }
+        ProjectCommand::SetProjectToolsFile {
+            tools_file,
+            undo_label,
+        } => project_tools::handle_set_project_tools_file(doc, history, tools_file, undo_label),
 
         // D6: 2D Sketches, Typography, Vector Import, & Sketch Transforms
         ProjectCommand::AddSketch {

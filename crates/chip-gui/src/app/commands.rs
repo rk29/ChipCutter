@@ -367,7 +367,9 @@ impl ChipCutterApp {
                     self.trigger_gcode_export_from_menu();
                 }
             }
-            CommandId::OpenToolLibrary => self.modals.tool_library.open = true,
+            CommandId::OpenToolLibrary => {
+                let _ = self.open_global_tool_library_tab(None);
+            }
             CommandId::OpenMachineManager => {
                 let active_mid = self.active_machine_id_string();
                 let _ = self.open_machine_editor_tab(Some(&active_mid));

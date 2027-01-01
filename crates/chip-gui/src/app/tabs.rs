@@ -45,6 +45,7 @@ use crate::{
         ViewportOverlayPrefs, WorkbenchEvalInputs,
         backplot_tab::BackplotTab,
         machine_post_tabs::{MachineEditorTab, PostEditorTab, TabKind},
+        tool_library_tab::ToolLibraryTab,
         viewport_controller,
     },
     camera::CadCamera,
@@ -1088,10 +1089,11 @@ pub enum TabContent {
     GCodeBackplot(Box<BackplotTab>),
     MachineDefinition(Box<MachineEditorTab>),
     PostProfile(Box<PostEditorTab>),
+    ToolLibrary(Box<ToolLibraryTab>),
 }
 
-/// Unified first-class workspace tab hosting any of the four desktop document kinds
-/// (`CamProject`, `GCodeBackplot`, `MachineDefinition`, `PostProfile`).
+/// Unified first-class workspace tab hosting any of the five desktop document kinds
+/// (`CamProject`, `GCodeBackplot`, `MachineDefinition`, `PostProfile`, `ToolLibrary`).
 pub struct WorkspaceTab {
     pub id: TabId,
     pub content: TabContent,
@@ -1110,6 +1112,7 @@ impl WorkspaceTab {
             TabContent::GCodeBackplot(_) => TabKind::GCodeBackplot,
             TabContent::MachineDefinition(_) => TabKind::MachineDefinition,
             TabContent::PostProfile(_) => TabKind::PostProfile,
+            TabContent::ToolLibrary(_) => TabKind::ToolLibrary,
         }
     }
 
@@ -1174,12 +1177,28 @@ impl WorkspaceTab {
     }
 
     #[must_use]
+    pub fn as_tool_library(&self) -> Option<&ToolLibraryTab> {
+        match &self.content {
+            TabContent::ToolLibrary(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub fn as_tool_library_mut(&mut self) -> Option<&mut ToolLibraryTab> {
+        match &mut self.content {
+            TabContent::ToolLibrary(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    #[must_use]
     pub fn display_title(&self) -> String {
         match &self.content {
             TabContent::CamProject(p) => p.display_title(),
             TabContent::GCodeBackplot(b) => b.display_title(),
             TabContent::MachineDefinition(m) => m.display_title(),
             TabContent::PostProfile(p) => p.display_title(),
+            TabContent::ToolLibrary(t) => t.display_title(),
         }
     }
 
@@ -1190,6 +1209,7 @@ impl WorkspaceTab {
             TabContent::GCodeBackplot(b) => b.tooltip_text(),
             TabContent::MachineDefinition(m) => m.tooltip_text(),
             TabContent::PostProfile(p) => p.tooltip_text(),
+            TabContent::ToolLibrary(t) => t.tooltip_text(),
         }
     }
 
@@ -1200,6 +1220,7 @@ impl WorkspaceTab {
             TabContent::GCodeBackplot(_) => false,
             TabContent::MachineDefinition(m) => m.is_dirty(),
             TabContent::PostProfile(p) => p.is_dirty(),
+            TabContent::ToolLibrary(t) => t.is_dirty(),
         }
     }
 
@@ -1218,6 +1239,7 @@ impl WorkspaceTab {
                 .or(b.canonical_source_path.as_deref()),
             TabContent::MachineDefinition(m) => m.file_path.as_deref(),
             TabContent::PostProfile(p) => p.file_path.as_deref(),
+            TabContent::ToolLibrary(t) => t.file_path.as_deref(),
         }
     }
 
@@ -1228,6 +1250,7 @@ impl WorkspaceTab {
             TabContent::GCodeBackplot(b) => b.matches_canonical_path(canonical),
             TabContent::MachineDefinition(m) => m.matches_canonical_path(canonical),
             TabContent::PostProfile(p) => p.matches_canonical_path(canonical),
+            TabContent::ToolLibrary(t) => t.matches_canonical_path(canonical),
         }
     }
 }
@@ -1457,6 +1480,17 @@ impl TabManager {
     pub fn active_post_tab_mut(&mut self) -> Option<&mut PostEditorTab> {
         self.active_workspace_tab_mut()
             .and_then(WorkspaceTab::as_post_mut)
+    }
+
+    #[must_use]
+    pub fn active_tool_library_tab(&self) -> Option<&ToolLibraryTab> {
+        self.active_workspace_tab()
+            .and_then(WorkspaceTab::as_tool_library)
+    }
+
+    pub fn active_tool_library_tab_mut(&mut self) -> Option<&mut ToolLibraryTab> {
+        self.active_workspace_tab_mut()
+            .and_then(WorkspaceTab::as_tool_library_mut)
     }
 
     #[must_use]
@@ -2046,6 +2080,11 @@ impl ChipCutterApp {
             }
             Some(TabKind::PostProfile) => {
                 if self.save_active_post_tab(path).is_err() {
+                    return false;
+                }
+            }
+            Some(TabKind::ToolLibrary) => {
+                if self.save_active_tool_library_tab(path).is_err() {
                     return false;
                 }
             }

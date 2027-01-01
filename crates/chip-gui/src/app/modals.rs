@@ -1,11 +1,9 @@
 use std::{collections::VecDeque, path::PathBuf};
 
-use chip_machines::{MachineLibraryCommand, MachineLibraryOutcome};
 use chip_project::{
     CommandOutcome, MachineLibraryDriftReport, ProjectCommand, ProjectDocument, ProjectSession,
     SwapToolChoice,
 };
-use chip_tools::ToolLibraryCommand;
 
 use crate::{
     app::{
@@ -27,7 +25,6 @@ use crate::{
             ProjectPropertiesCtx, ProjectPropertiesModalState, show_project_properties_modal,
         },
         settings::{McpSettingsAction, SettingsModalCtx, SettingsModalState, show_settings_modal},
-        tool_library::{ToolLibraryMachineContext, ToolLibraryModalState},
         vector_import_modal::{VectorImportModalState, VectorModalAction, VectorModalCtx},
         welcome_gallery::{
             SampleGalleryModalState, WelcomeGalleryAction, show_sample_gallery_modal,
@@ -51,7 +48,6 @@ pub struct MachineLibraryDriftPrompt {
 
 /// Grouped modal and overlay dialog states owned by [`ChipCutterApp`].
 pub struct ModalStates {
-    pub(crate) tool_library: ToolLibraryModalState,
     pub(crate) pending_post_switch: Option<PendingPostSwitchDivergence>,
     pub(crate) pending_forked_machine_apply: Option<PendingForkedMachineApply>,
     pub(crate) headless_dialog_responses: VecDeque<Option<PathBuf>>,
@@ -81,7 +77,6 @@ impl Default for ModalStates {
 impl ModalStates {
     pub fn new() -> Self {
         Self {
-            tool_library: ToolLibraryModalState::new(),
             pending_post_switch: None,
             pending_forked_machine_apply: None,
             headless_dialog_responses: VecDeque::new(),
@@ -245,35 +240,13 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn active_machine_id_string(&self) -> String {
-        self.tab_manager.active_tab().map_or_else(
-            || self.session.prefs.default_machine_id.clone(),
-            |t| t.project().effective_machine_id().to_string(),
-        )
-    }
-
-    /// Opens the Tool Library Manager, optionally focusing and scrolling to `select_tool_id`.
-    pub(crate) fn open_tool_library_for_tool(
-        &mut self,
-        select_tool_id: Option<&chip_tools::ToolId>,
-    ) {
-        self.modals.tool_library.open = true;
-        if let Some(tid) = select_tool_id {
-            if !self.global_tools.tools.iter().any(|t| &t.id == tid)
-                && let Some(pt) = self
-                    .tab_manager
-                    .active_tab()
-                    .and_then(|t| t.project().tool(tid).cloned())
-            {
-                self.global_tools.tools.push(pt);
-            }
-            if let Some(idx) = self.global_tools.tools.iter().position(|t| &t.id == tid) {
-                self.modals.tool_library.filter =
-                    crate::panels::tool_library::ToolLibraryFilter::All;
-                self.modals.tool_library.selected_tool_idx = idx;
-                self.modals.tool_library.selected_preset_idx = 0;
-                self.modals.tool_library.scroll_to_selected = true;
-            }
-        }
+        self.tab_manager
+            .active_tab()
+            .or_else(|| self.tab_manager.iter_project_tabs().last())
+            .map_or_else(
+                || self.session.prefs.default_machine_id.clone(),
+                |t| t.project().effective_machine_id().to_string(),
+            )
     }
 
     /// Unified machine-switching entry point called by Setup Inspector, Machine Manager, and
@@ -367,161 +340,6 @@ impl ChipCutterApp {
     }
 
     pub(crate) fn show_primary_modals(&mut self, ctx: &egui::Context) {
-        let active_mid = self.active_machine_id_string();
-        let tl_actions = if let Some(tab) = self.tab_manager.active_tab_mut() {
-            self.modals.tool_library.show_with_machine(
-                ctx,
-                &mut self.global_tools,
-                &mut tab.doc_session,
-                &mut tab.logs,
-                Some(ToolLibraryMachineContext {
-                    machines: &self.machines,
-                    active_machine_id: &active_mid,
-                    preferred_tool_ids: &self.global_tool_catalog.preferred_tool_ids,
-                    user_tool_ids: &mut self.global_tool_catalog.user_tool_ids,
-                    builtin_tool_ids: &self.global_tool_catalog.builtin_tool_ids,
-                }),
-            )
-        } else if self.modals.tool_library.open {
-            let mut scratch_session = ProjectSession::new(ProjectDocument::new("Untitled Job"));
-            self.modals.tool_library.show_with_machine(
-                ctx,
-                &mut self.global_tools,
-                &mut scratch_session,
-                &mut self.global_logs,
-                Some(ToolLibraryMachineContext {
-                    machines: &self.machines,
-                    active_machine_id: &active_mid,
-                    preferred_tool_ids: &self.global_tool_catalog.preferred_tool_ids,
-                    user_tool_ids: &mut self.global_tool_catalog.user_tool_ids,
-                    builtin_tool_ids: &self.global_tool_catalog.builtin_tool_ids,
-                }),
-            )
-        } else {
-            Default::default()
-        };
-
-        if tl_actions.save_user_global_tools {
-            let selected_id = self
-                .global_tools
-                .tools
-                .get(self.modals.tool_library.selected_tool_idx)
-                .map(|t| t.id.clone());
-            let desired_user_tools: Vec<chip_tools::Tool> = self
-                .global_tools
-                .tools
-                .iter()
-                .filter(|t| {
-                    self.global_tool_catalog.is_user_tool(&t.id)
-                        && !self.global_tool_catalog.is_builtin(&t.id)
-                })
-                .cloned()
-                .collect();
-            let desired_ids: std::collections::BTreeSet<chip_tools::ToolId> =
-                desired_user_tools.iter().map(|t| t.id.clone()).collect();
-            let removed_ids: Vec<chip_tools::ToolId> = self
-                .tool_library_session
-                .library()
-                .tools
-                .iter()
-                .filter(|t| !desired_ids.contains(&t.id))
-                .map(|t| t.id.clone())
-                .collect();
-            let mut last_err: Option<String> = None;
-            for tool_id in removed_ids {
-                if let Err(err) = self
-                    .tool_library_session
-                    .execute(ToolLibraryCommand::DeleteTool { tool_id })
-                {
-                    last_err = Some(err.to_string());
-                }
-            }
-            for tool in desired_user_tools {
-                let changed = self
-                    .tool_library_session
-                    .library()
-                    .tool(&tool.id)
-                    .is_none_or(|existing| existing != &tool);
-                if changed
-                    && let Err(err) =
-                        self.tool_library_session
-                            .execute(ToolLibraryCommand::UpsertTool {
-                                tool: Box::new(tool),
-                            })
-                {
-                    last_err = Some(err.to_string());
-                }
-            }
-            if let Some(err) = last_err {
-                self.modals.tool_library.status_banner =
-                    Some(format!("Save global tool library failed: {err}"));
-            }
-            self.sync_active_machine_tools();
-            if let Some(sel_id) = selected_id
-                && let Some(new_idx) = self.global_tools.tools.iter().position(|t| t.id == sel_id)
-            {
-                self.modals.tool_library.selected_tool_idx = new_idx;
-            }
-        }
-        if let Some(new_mid) = tl_actions.switch_machine_id {
-            self.request_machine_switch(new_mid, false);
-        }
-        if tl_actions.clone_active_machine {
-            let src_id = self.active_machine_id_string();
-            let src_name = self
-                .machines
-                .iter()
-                .find(|m| m.id.eq_ignore_ascii_case(&src_id))
-                .map_or_else(|| src_id.clone(), |m| m.name.clone());
-            match self.execute_machine_library_command(MachineLibraryCommand::CloneMachine {
-                source_id: src_id,
-                new_id: None,
-                new_name: None,
-            }) {
-                Ok(MachineLibraryOutcome::MachineCloned { machine, .. }) => {
-                    let cloned = *machine;
-                    let msg = format!(
-                        "Cloned '{}' -> editable custom machine '{}' ({}).",
-                        src_name, cloned.name, cloned.id
-                    );
-                    self.push_log(format!("[MACHINES] {msg}"));
-                    self.modals.tool_library.status_banner = Some(msg);
-                    if let Some(tab) = self.tab_manager.active_tab_mut() {
-                        let _ = tab.execute_command_with_context(
-                            ProjectCommand::update_project_properties()
-                                .with_machine_id(cloned.id.clone())
-                                .with_machine_definition(cloned)
-                                .with_undo_label("Change Target Machine")
-                                .build(),
-                            Some(&self.global_tools),
-                        );
-                    }
-                    self.sync_active_machine_tools();
-                }
-                Ok(_) => {}
-                Err(err) => {
-                    self.modals.tool_library.status_banner = Some(format!("Clone error: {err}"));
-                }
-            }
-        }
-        if tl_actions.save_active_machine_tools {
-            let cur_id = self.active_machine_id_string();
-            let tools = self.global_tools.tools.clone();
-            if let Err(err) =
-                self.execute_machine_library_command(MachineLibraryCommand::UpdatePreferredTools {
-                    machine_id: cur_id,
-                    tools,
-                })
-            {
-                self.modals.tool_library.status_banner =
-                    Some(format!("Save machine tools failed: {err}"));
-            }
-        }
-        if tl_actions.open_machine_manager {
-            let cur_id = self.active_machine_id_string();
-            let _ = self.open_machine_editor_tab(Some(&cur_id));
-        }
-
         self.show_post_switch_divergence_modal(ctx);
         self.show_forked_machine_apply_modal(ctx);
 

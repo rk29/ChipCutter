@@ -39,7 +39,7 @@ Feature: Unified Tool Holder Envelope Parity Across CAM, Stock Simulation, and V
   Scenario: 3D cutter preview and 2D Tool Library schematic match the canonical tool holder and stickout envelope
     Given an open desktop workspace
     And a variable "stickout" with an arbitrary value between 18.0 and 32.0
-    When I set the active cutter stickout length to $stickout mm in the Tool Library dialog
+    When I set the active cutter stickout length to $stickout mm in the Tool Library tab
     Then the 3D viewport cutter mesh matches the canonical holder and stickout envelope within 0.01 mm
     And the 2D cutter schematic renders the holder silhouette at stickout $stickout mm within 0.01 mm
-    And the Tool Library dialog stays within 1 px drift across 10 frames
+    And the Tool Library tab stays within 1 px drift across 10 frames

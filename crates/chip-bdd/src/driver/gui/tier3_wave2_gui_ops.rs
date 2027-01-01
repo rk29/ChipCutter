@@ -572,10 +572,10 @@ fn run_desktop_panel(panel: GuiDesktopPanelInteraction) -> Result<GuiInteractive
 
     match panel {
         GuiDesktopPanelInteraction::ToolLibraryAndCaliper => {
-            app.open_tool_library_modal();
+            let tl_id = app.open_tool_library_tab();
             let (_, _, v1) =
                 pump_checked_frame(&ctx, WORKSPACE_SCREEN, &mut ft, Vec::new(), |ui| {
-                    app.render_headless_modals_frame(ui.ctx());
+                    app.render_headless_workspace_frame(ui);
                 });
             violations.extend(v1);
             let _ = click_rendered_label(
@@ -583,21 +583,14 @@ fn run_desktop_panel(panel: GuiDesktopPanelInteraction) -> Result<GuiInteractive
                 WORKSPACE_SCREEN,
                 &mut ft,
                 "Caliper",
-                |ui| app.render_headless_modals_frame(ui.ctx()),
+                |ui| app.render_headless_workspace_frame(ui),
                 &mut violations,
             );
-            let _ = click_rendered_label(
-                &ctx,
-                WORKSPACE_SCREEN,
-                &mut ft,
-                "Close",
-                |ui| app.render_headless_modals_frame(ui.ctx()),
-                &mut violations,
-            );
+            app.request_close_tab(tl_id);
             Ok(obs(
                 &violations,
                 true,
-                "Tool Library modal + caliper rendered".into(),
+                "Tool Library tab + caliper rendered".into(),
             ))
         }
         GuiDesktopPanelInteraction::MachineManagerCloneEdit => {

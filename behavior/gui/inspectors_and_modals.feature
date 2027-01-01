@@ -79,64 +79,64 @@ Feature: Desktop Operation, Setup, and Sketch Inspectors and Configuration Dialo
       | part-placement |
 
   @gui
-  Scenario: Creating a custom cutter in the Tool Library dialog increases global tool count
+  Scenario: Creating a custom cutter in the Tool Library tab increases global tool count
     Given an open desktop workspace
-    And the Tool Library dialog is open
-    When I perform the create-cutter action in the Tool Library dialog
-    Then the Tool Library dialog stays within 1 px drift across 10 frames
-    And the Tool Library dialog confirms the create-cutter result
+    And the Tool Library tab is open
+    When I perform the create-cutter action in the Tool Library tab
+    Then the Tool Library tab stays within 1 px drift across 10 frames
+    And the Tool Library tab confirms the create-cutter result
 
   @gui
-  Scenario: Editing a custom cutter geometry in the Tool Library dialog persists Ball Endmill geometry
+  Scenario: Editing a custom cutter geometry in the Tool Library tab persists Ball Endmill geometry
     Given an open desktop workspace
-    And the Tool Library dialog is open
-    And a custom cutter has been created in the Tool Library dialog
-    When I perform the edit-ball-geometry action in the Tool Library dialog
-    Then the Tool Library dialog confirms the edit-ball-geometry result
+    And the Tool Library tab is open
+    And a custom cutter has been created in the Tool Library tab
+    When I perform the edit-ball-geometry action in the Tool Library tab
+    Then the Tool Library tab confirms the edit-ball-geometry result
 
   @gui
-  Scenario: Adding a material cutting preset in the Tool Library dialog persists the new preset
+  Scenario: Adding a material cutting preset in the Tool Library tab persists the new preset
     Given an open desktop workspace
-    And the Tool Library dialog is open
-    And a custom cutter has been created in the Tool Library dialog
-    When I perform the add-preset action in the Tool Library dialog
-    Then the Tool Library dialog confirms the add-preset result
+    And the Tool Library tab is open
+    And a custom cutter has been created in the Tool Library tab
+    When I perform the add-preset action in the Tool Library tab
+    Then the Tool Library tab confirms the add-preset result
 
   @gui
-  Scenario: Cloning a custom cutter in the Tool Library dialog increases the global tool count
+  Scenario: Cloning a custom cutter in the Tool Library tab increases the global tool count
     Given an open desktop workspace
-    And the Tool Library dialog is open
-    And a custom cutter has been created in the Tool Library dialog
-    When I perform the clone-cutter action in the Tool Library dialog
-    Then the Tool Library dialog confirms the clone-cutter result
+    And the Tool Library tab is open
+    And a custom cutter has been created in the Tool Library tab
+    When I perform the clone-cutter action in the Tool Library tab
+    Then the Tool Library tab confirms the clone-cutter result
 
   @gui
-  Scenario: Deleting a cloned custom cutter in the Tool Library dialog decreases the global tool count
+  Scenario: Deleting a cloned custom cutter in the Tool Library tab decreases the global tool count
     Given an open desktop workspace
-    And the Tool Library dialog is open
-    And a custom cutter has been cloned in the Tool Library dialog
-    When I perform the delete-cutter action in the Tool Library dialog
-    Then the Tool Library dialog confirms the delete-cutter result
+    And the Tool Library tab is open
+    And a custom cutter has been cloned in the Tool Library tab
+    When I perform the delete-cutter action in the Tool Library tab
+    Then the Tool Library tab confirms the delete-cutter result
 
   @gui
-  Scenario: Importing a Fusion 360 tool library populates global tools in the Tool Library dialog
+  Scenario: Importing a Fusion 360 tool library populates global tools in the Tool Library tab
     Given an open desktop workspace
-    And the Tool Library dialog is open
-    When I perform the import-fusion action in the Tool Library dialog
-    Then the Tool Library dialog confirms the import-fusion result
+    And the Tool Library tab is open
+    When I perform the import-fusion action in the Tool Library tab
+    Then the Tool Library tab confirms the import-fusion result
 
   @gui
-  Scenario: Embedding a cutter from the Tool Library dialog populates the Project Tool Inspector
+  Scenario: Embedding a cutter from the Tool Library tab populates the Project Tool Inspector
     Given an open desktop workspace
-    And the Tool Library dialog is open
-    And a Fusion 360 tool library has been imported in the Tool Library dialog
-    When I perform the embed-cutter action in the Tool Library dialog
-    Then the Tool Library dialog confirms the embed-cutter result
+    And the Tool Library tab is open
+    And a Fusion 360 tool library has been imported in the Tool Library tab
+    When I perform the embed-cutter action in the Tool Library tab
+    Then the Tool Library tab confirms the embed-cutter result
 
   @gui
   Scenario: Undoing a Tool Library project embed restores the prior project tool count
     Given an open desktop workspace
-    And a cutter has been embedded into the active project from the Tool Library dialog
+    And a cutter has been embedded into the active project from the Tool Library tab
     When I invoke undo
     Then the active project tool count returns to its pre-embed count
 

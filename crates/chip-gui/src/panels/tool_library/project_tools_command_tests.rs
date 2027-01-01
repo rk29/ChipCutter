@@ -9,7 +9,7 @@ use chip_math::DisplayUnit;
 use chip_project::{CommandError, CommandOutcome, ProjectCommand, ProjectDocument, ProjectSession};
 use chip_tools::{ALUMINUM_6061_T6_ID, CuttingPreset, ToolId, default_starter_tool_library};
 
-use super::ToolLibraryModalState;
+use super::{ToolLibraryEditorState, ToolLibraryTabHeaderCtx};
 use crate::{
     app::ChipCutterApp,
     panels::{
@@ -346,9 +346,8 @@ fn tool_library_modal_sync_into_project_dirties_clearing_rest_carryover_and_undo
     doc.setups.push(setup2);
 
     let mut session = ProjectSession::new(doc);
-    let mut modal = ToolLibraryModalState::new();
-    modal.open = true;
-    modal.selected_tool_idx = 0;
+    let mut editor = ToolLibraryEditorState::new();
+    editor.selected_tool_idx = 0;
     let mut logs = Vec::new();
     let mut time = 1.0_f64;
 
@@ -365,7 +364,16 @@ fn tool_library_modal_sync_into_project_dirties_clearing_rest_carryover_and_undo
                 ..Default::default()
             },
             |ui| {
-                modal.show(ui.ctx(), &mut global_lib, &mut session, &mut logs);
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = editor.show_tab_ui(
+                        ui,
+                        &mut global_lib,
+                        &mut session,
+                        &mut logs,
+                        None,
+                        ToolLibraryTabHeaderCtx::default(),
+                    );
+                });
             },
         );
         out.textures_delta.clear();
@@ -413,18 +421,17 @@ fn tool_library_and_vector_import_modals_dark_light_10_frame_stability() {
     let forbidden = ['☑', '☐', '▾', '▸', '↳', '✓', '\u{FFFD}'];
 
     for theme in [AppTheme::Dark, AppTheme::Light] {
-        // 1. Tool Library Modal stability across 10 frames
+        // 1. Tool Library Tab stability across 10 frames
         let ctx_tl = egui::Context::default();
         apply_theme(&ctx_tl, theme);
         let mut lib = default_starter_tool_library();
         let mut session = ProjectSession::new(ProjectDocument::new("TL Stability"));
-        let mut modal = ToolLibraryModalState::new();
-        modal.open = true;
+        let mut editor = ToolLibraryEditorState::new();
         let mut logs = Vec::new();
-        let tl_win_id = egui::Id::unique("chipcutter_tool_library_modal");
         let mut settled_tl: Option<egui::Vec2> = None;
 
         for frame in 0..10 {
+            let mut panel_rect = egui::Rect::NOTHING;
             let mut out = ctx_tl.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -435,7 +442,19 @@ fn tool_library_and_vector_import_modals_dark_light_10_frame_stability() {
                     ..Default::default()
                 },
                 |ui| {
-                    modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
+                    panel_rect = egui::CentralPanel::default()
+                        .show(ui, |ui| {
+                            let _ = editor.show_tab_ui(
+                                ui,
+                                &mut lib,
+                                &mut session,
+                                &mut logs,
+                                None,
+                                ToolLibraryTabHeaderCtx::default(),
+                            );
+                        })
+                        .response
+                        .rect;
                 },
             );
             out.textures_delta.clear();
@@ -447,8 +466,8 @@ fn tool_library_and_vector_import_modals_dark_light_10_frame_stability() {
                     );
                 }
             }
-            if let Some(rect) = ctx_tl.memory(|m| m.area_rect(tl_win_id)) {
-                let sz = rect.size();
+            {
+                let sz = panel_rect.size();
                 if frame >= 2 {
                     if let Some(prev) = settled_tl {
                         assert!(

@@ -293,6 +293,7 @@ pub struct GuiState {
     pub machine_post_tabs: super::machine_post_editor_tabs::MachinePostTabsCapture,
     pub diagram_and_machine_tabs:
         super::machine_tab_and_diagram_clarity::MachineTabAndDiagramClarityCapture,
+    pub tool_library_tabs: super::tool_library_editor_tabs::ToolLibraryTabsCapture,
     pub dedicated_backplot_tabs: super::dedicated_backplot_tabs::DedicatedBackplotTabsCapture,
     pub op_inspector_visuals: super::operation_inspector_visuals::OperationInspectorVisualsCapture,
 }

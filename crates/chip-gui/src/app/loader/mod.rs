@@ -265,7 +265,7 @@ impl ChipCutterApp {
     pub(crate) fn open_project_dialog(&mut self, ctx: &egui::Context) {
         if let Some(path) = rfd::FileDialog::new()
             .add_filter(
-                "ChipCutter Workspace (.chip.toml, .chipz, .machine.toml, .post.toml, G-Code)",
+                "ChipCutter Workspace (.chip.toml, .chipz, .machine.toml, .post.toml, .tools.toml, G-Code)",
                 &[
                     "toml", "TOML", "chipz", "CHIPZ", "nc", "NC", "ngc", "NGC", "tap", "TAP",
                     "gcode", "GCODE", "cnc", "CNC",

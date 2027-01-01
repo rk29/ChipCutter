@@ -35,7 +35,7 @@ use crate::{
         InspectorFocus, OperationTab, SetupTab, SketchAuthorTool, ViewportPickMode,
         command_palette::CommandPaletteState, gcode_preview::GCodePreviewPanelState,
         project_properties::ProjectPropertiesModalState, settings::SettingsSection,
-        setup_inspector::SetupNestingFormState, tool_library::ToolLibraryModalState,
+        setup_inspector::SetupNestingFormState, tool_library::ToolLibraryEditorState,
         vector_import_modal::VectorImportModalState, welcome_gallery::WelcomeGalleryAction,
         workholding_wizards::FixturePlateWizardModalState,
         workholding_wizards::FlipJigWizardModalState, workholding_wizards::SoftJawWizardModalState,
@@ -494,12 +494,27 @@ impl ChipCutterApp {
 
     // ── Document Tab & Modal Openers & Mutators ──────────────────────────────────────────────────
 
-    pub fn open_tool_library_modal(&mut self) {
-        self.modals.tool_library.open = true;
+    /// Opens or focuses the Global User Tools `[T]` document tab.
+    pub fn open_tool_library_tab(&mut self) -> crate::app::TabId {
+        self.open_global_tool_library_tab(None)
     }
 
-    pub fn tool_library_modal_mut(&mut self) -> &mut ToolLibraryModalState {
-        &mut self.modals.tool_library
+    /// Read-only access to the active `[T]` Tool Library document tab, if one is active.
+    #[must_use]
+    pub fn active_tool_library_tab(&self) -> Option<&crate::app::ToolLibraryTab> {
+        self.tab_manager.active_tool_library_tab()
+    }
+
+    /// Mutable access to the active `[T]` Tool Library document tab, if one is active.
+    pub fn active_tool_library_tab_mut(&mut self) -> Option<&mut crate::app::ToolLibraryTab> {
+        self.tab_manager.active_tool_library_tab_mut()
+    }
+
+    /// Mutable access to the active `[T]` Tool Library tab's editor UI state (if active).
+    pub fn active_tool_library_editor_mut(&mut self) -> Option<&mut ToolLibraryEditorState> {
+        self.tab_manager
+            .active_tool_library_tab_mut()
+            .map(|tl| &mut tl.editor)
     }
 
     /// Returns the active workspace tab's [`TabKind`], or `None` in the zero-tab Welcome View.
@@ -670,7 +685,6 @@ impl ChipCutterApp {
     }
 
     pub fn close_all_modals(&mut self) {
-        self.modals.tool_library.open = false;
         self.modals.pending_post_switch = None;
         self.modals.pending_forked_machine_apply = None;
         self.modals.machine_tool_swap.open = false;
@@ -919,12 +933,15 @@ impl ChipCutterApp {
 
     // ── Read-Only Tapered Cutter 2D Schematic, 3D Mesh, & Backplot Override Inspection Helpers ──
 
-    /// Read-only access to the currently selected [`chip_tools::Tool`] in the Tool Library modal.
+    /// Read-only access to the currently selected [`chip_tools::Tool`] in the active Tool Library
+    /// document tab (falling back to the first tool in `global_tools`).
     #[must_use]
     pub fn selected_tool_library_tool(&self) -> Option<&chip_tools::Tool> {
-        self.global_tools
-            .tools
-            .get(self.modals.tool_library.selected_tool_idx)
+        if let Some(tl) = self.tab_manager.active_tool_library_tab() {
+            tl.library.tools.get(tl.editor.selected_tool_idx)
+        } else {
+            self.global_tools.tools.first()
+        }
     }
 
     /// Returns the canonical 2D schematic revolved half-profile stations (`mm`) for the currently

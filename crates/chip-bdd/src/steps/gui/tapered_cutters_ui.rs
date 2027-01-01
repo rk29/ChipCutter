@@ -21,7 +21,7 @@ use crate::{
 pub fn register(reg: &mut StepRegistry) {
     // ── Tool Library TaperedBallEndmill creation & 10-frame stability ────────────────
     reg.when_template(
-        "I create a tapered-ball-nose cutter with taper angle {taper_deg:VarNum} degrees in the Tool Library dialog",
+        "I create a tapered-ball-nose cutter with taper angle {taper_deg:VarNum} degrees in the Tool Library tab",
         when_create_tapered_ball_in_tool_library,
     );
     reg.then_template(
@@ -31,7 +31,7 @@ pub fn register(reg: &mut StepRegistry) {
 
     // ── Narrow engraving cutter 2D schematic & 3D mesh <= 0.01 mm parity ─────────────
     reg.when_template(
-        "I set the active engraving cutter included angle to {angle_deg:VarNum} degrees in the Tool Library dialog",
+        "I set the active engraving cutter included angle to {angle_deg:VarNum} degrees in the Tool Library tab",
         when_set_engraving_angle_in_tool_library,
     );
     reg.then(

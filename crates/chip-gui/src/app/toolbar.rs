@@ -429,7 +429,7 @@ impl ChipCutterApp {
                     )
                     .clicked()
                     {
-                        self.modals.tool_library.open = true;
+                        let _ = self.open_global_tool_library_tab(None);
                     }
 
                     // Right-aligned Utility controls (Command Palette & Application Settings)

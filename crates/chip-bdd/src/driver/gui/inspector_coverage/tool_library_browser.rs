@@ -10,7 +10,10 @@
 use std::sync::Arc;
 
 use chip_cam::{FixtureBody, Operation, OperationKind, Setup, SharedAvoidRegion, WorkOffsetSlot};
-use chip_gui::{app::ChipCutterApp, panels::InspectorFocus};
+use chip_gui::{
+    app::{ChipCutterApp, TabId, TabKind},
+    panels::InspectorFocus,
+};
 use chip_math::{DVec2, DisplayUnit, ParamLength};
 use chip_project::ToolpathCache;
 use chip_sketch::{RectAnchorMode, SketchEntity, SketchEntityEntry, SketchLayer};
@@ -21,7 +24,7 @@ use chip_tools::{
 
 use super::ui_helpers::{UiDriver, import_plate_step_into_app};
 use crate::{
-    builders::gui_harness::assert_modal_stability_and_ascii_glyphs,
+    builders::gui_harness::assert_workspace_tab_stability_and_ascii_glyphs,
     driver::{
         BrowserNonSetupMenusCapture, BrowserSetupOpsFixtureMenusCapture,
         ToolLibraryFiltersAndGuardCapture, ToolLibraryProfilesCapture,
@@ -32,7 +35,7 @@ use crate::{
     },
 };
 
-const WIN_TOOL_LIBRARY: &str = "chipcutter_tool_library_modal";
+const PANEL_TOOL_LIBRARY: &str = "central_panel";
 
 // ── Tool Library All 10 Cutter Profiles, Undercut Templates & 2D Schematics ──────────
 
@@ -52,7 +55,10 @@ pub(super) fn drive_tool_library_custom_and_profiles(
             toggles_ok = false;
         }
     }
-    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let sel_idx = ui
+        .app
+        .active_tool_library_tab()
+        .map_or(0, |tl| tl.editor.selected_tool_idx);
     let unit_and_spindle_dir_toggled = toggles_ok
         && ui.app.global_tools().tools.get(sel_idx).is_some_and(|t| {
             t.native_unit == DisplayUnit::Inch && t.spindle_direction == SpindleDirection::Ccw
@@ -198,10 +204,10 @@ pub(super) fn drive_tool_library_switch_scope(
     ctx: &egui::Context,
     scope: ToolLibraryScopeChoice,
 ) -> Result<ToolLibraryScopeChoice, StepError> {
-    if !app.tool_library_modal_mut().open {
-        app.open_tool_library_modal();
+    if app.active_tab_kind() != Some(TabKind::ToolLibrary) {
+        let _ = app.open_tool_library_tab();
     }
-    let mut ui = UiDriver::modals(app, ctx);
+    let mut ui = UiDriver::workspace(app, ctx);
     let _ = ui.settle(2, "tl_switch_scope")?;
     let clicked = match scope {
         ToolLibraryScopeChoice::All => ui.click_exact("All Tools")?,
@@ -227,23 +233,22 @@ fn open_audited_tl_modal<'a>(
     ),
     StepError,
 > {
-    if !app.tool_library_modal_mut().open {
-        app.open_tool_library_modal();
+    if app.active_tab_kind() != Some(TabKind::ToolLibrary) {
+        let _ = app.open_tool_library_tab();
     }
     let mut ft = ctx.input(|i| i.time).max(10.0);
-    let report = assert_modal_stability_and_ascii_glyphs(
+    let report = assert_workspace_tab_stability_and_ascii_glyphs(
         ctx,
         label,
-        WIN_TOOL_LIBRARY,
-        egui::vec2(1280.0, 960.0),
+        PANEL_TOOL_LIBRARY,
+        egui::vec2(1280.0, 1080.0),
         &mut ft,
         10,
         |ui| {
-            let c = ui.ctx().clone();
-            app.render_headless_modals_frame(&c);
+            app.render_headless_workspace_frame(ui);
         },
     )?;
-    let mut ui = UiDriver::modals(app, ctx);
+    let mut ui = UiDriver::workspace(app, ctx);
     ui.frame_time = ft;
     let _ = ui.settle(2, label)?;
     Ok((ui, report))
@@ -306,7 +311,9 @@ pub(super) fn drive_tool_library_search_unmatched(
 ) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
     let (mut ui, modal_stability) = open_audited_tl_modal(app, ctx, "tool_library_search_unmatch")?;
 
-    ui.app.tool_library_modal_mut().search_query = "zzz_no_such_cutter_r3".to_string();
+    if let Some(ed) = ui.app.active_tool_library_editor_mut() {
+        ed.search_query = "zzz_no_such_cutter_r3".to_string();
+    }
     let _ = ui.settle(2, "tl_search_empty")?;
     let mut cap = empty_tl_guard_capture(modal_stability);
     cap.no_matching_tools_displayed = ui.has_text_containing("No matching tools");
@@ -320,8 +327,11 @@ pub(super) fn drive_tool_library_clear_search_filter(
     let (mut ui, modal_stability) = open_audited_tl_modal(app, ctx, "tool_library_clear_filter")?;
     let cleared = ui.click_exact("Clear filter")?;
     let mut cap = empty_tl_guard_capture(modal_stability);
-    cap.search_query_currently_empty =
-        cleared && ui.app.tool_library_modal_mut().search_query.is_empty();
+    cap.search_query_currently_empty = cleared
+        && ui
+            .app
+            .active_tool_library_tab()
+            .is_some_and(|tl| tl.editor.search_query.is_empty());
     cap.search_and_clear_filter_worked = cap.search_query_currently_empty;
     Ok(cap)
 }
@@ -355,7 +365,9 @@ pub(super) fn drive_tool_library_clone_builtin(
     ctx: &egui::Context,
 ) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
     let (mut ui, modal_stability) = open_audited_tl_modal(app, ctx, "tool_library_clone_builtin")?;
-    ui.app.tool_library_modal_mut().selected_tool_idx = 0;
+    if let Some(ed) = ui.app.active_tool_library_editor_mut() {
+        ed.selected_tool_idx = 0;
+    }
     let _ = ui.settle(2, "tl_select_builtin")?;
     let before = ui.app.global_tools().tools.len();
     let cloned = ui.click_exact("Clone to My Tools")?;
@@ -411,13 +423,19 @@ pub(super) fn drive_tool_library_add_generate_edit_presets(
         let _ = ui.click_exact(hdr)?;
     }
     let _ = ui.settle(2, "tl_presets_visible")?;
-    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let sel_idx = ui
+        .app
+        .active_tool_library_tab()
+        .map_or(0, |tl| tl.editor.selected_tool_idx);
     let presets_before = ui.app.global_tools().tools[sel_idx].presets.len();
     let added_p = ui.click_exact("+ Preset")?;
     let gen_p = ui.select_combo_containing("+ Generate for Material...", "Mild Steel")?;
     let mat_custom = ui.select_row_combo_containing("Material", "Custom Material")?;
     let edited_ok = tl_edit_preset_coolant_and_opt_load(&mut ui)?;
-    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let sel_idx = ui
+        .app
+        .active_tool_library_tab()
+        .map_or(0, |tl| tl.editor.selected_tool_idx);
     let presets_after = ui.app.global_tools().tools[sel_idx].presets.len();
 
     let mut cap = empty_tl_guard_capture(modal_stability);
@@ -437,7 +455,10 @@ pub(super) fn drive_tool_library_delete_preset(
     if !ui.has_text_containing("- Delete Preset") {
         scroll_tl_detail(&mut ui, 4, 220.0, "scroll_tl_back_to_del")?;
     }
-    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let sel_idx = ui
+        .app
+        .active_tool_library_tab()
+        .map_or(0, |tl| tl.editor.selected_tool_idx);
     let before = ui.app.global_tools().tools[sel_idx].presets.len();
     let del_p = ui.click_exact("- Delete Preset")?;
     let after = ui.app.global_tools().tools[sel_idx].presets.len();
@@ -453,15 +474,26 @@ pub(super) fn prepare_synced_in_use_cutter_precondition(
     app: &mut ChipCutterApp,
     ctx: &egui::Context,
 ) -> Result<(), StepError> {
-    if !app.tool_library_modal_mut().open {
-        app.open_tool_library_modal();
+    let cam_id = app
+        .tab_summaries()
+        .into_iter()
+        .find(|t| t.kind == TabKind::CamProject)
+        .map(|t| TabId(t.tab_id));
+    if app.active_tab_kind() != Some(TabKind::ToolLibrary) {
+        let _ = app.open_tool_library_tab();
     }
-    let mut ui = UiDriver::modals(app, ctx);
+    let tl_id = app.active_tab_id();
+    let mut ui = UiDriver::workspace(app, ctx);
     let _ = ui.settle(2, "tl_guard_prep_start")?;
-    ui.app.tool_library_modal_mut().selected_tool_idx = 0;
+    if let Some(ed) = ui.app.active_tool_library_editor_mut() {
+        ed.selected_tool_idx = 0;
+    }
     let _ = ui.settle(2, "tl_guard_builtin")?;
     let _ = ui.click_exact("Clone to My Tools")?;
-    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let sel_idx = ui
+        .app
+        .active_tool_library_tab()
+        .map_or(0, |tl| tl.editor.selected_tool_idx);
     let synced_tool_id = ui.app.global_tools().tools[sel_idx].id.clone();
     let _ = ui.click_exact("Sync / Embed into Active Project")?;
 
@@ -471,12 +503,28 @@ pub(super) fn prepare_synced_in_use_cutter_precondition(
         .first_mut()
         .and_then(|s| s.operations.first_mut())
     {
-        op0.tool_id = Some(synced_tool_id);
+        op0.tool_id = Some(synced_tool_id.clone());
+    }
+    if let Some(cid) = cam_id {
+        let _ = ui.app.switch_to_tab(cid);
     }
     if let Some((cad_doc, _)) = ui.app.effective_cad_doc_and_rev() {
         let doc_arc = Arc::new(cad_doc.clone());
         ui.app
             .install_headless_scene(in_use_proj, doc_arc, 2, ToolpathCache::new(16), 0);
+    }
+    if let Some(tid) = tl_id {
+        let _ = ui.app.switch_to_tab(tid);
+    }
+    if let Some(pos) = ui
+        .app
+        .global_tools()
+        .tools
+        .iter()
+        .position(|t| t.id == synced_tool_id)
+        && let Some(ed) = ui.app.active_tool_library_editor_mut()
+    {
+        ed.selected_tool_idx = pos;
     }
     let _ = ui.settle(2, "tl_guard_prep_done")?;
     Ok(())
@@ -487,7 +535,10 @@ pub(super) fn drive_tool_library_cancel_in_use_delete(
     ctx: &egui::Context,
 ) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
     let (mut ui, modal_stability) = open_audited_tl_modal(app, ctx, "tool_library_cancel_del")?;
-    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let sel_idx = ui
+        .app
+        .active_tool_library_tab()
+        .map_or(0, |tl| tl.editor.selected_tool_idx);
     let in_use_id = ui.app.global_tools().tools[sel_idx].id.clone();
 
     let del_req = ui.click_exact("Delete Tool")?;
@@ -507,7 +558,10 @@ pub(super) fn drive_tool_library_confirm_in_use_delete(
     ctx: &egui::Context,
 ) -> Result<ToolLibraryFiltersAndGuardCapture, StepError> {
     let (mut ui, modal_stability) = open_audited_tl_modal(app, ctx, "tool_library_confirm_del")?;
-    let sel_idx = ui.app.tool_library_modal_mut().selected_tool_idx;
+    let sel_idx = ui
+        .app
+        .active_tool_library_tab()
+        .map_or(0, |tl| tl.editor.selected_tool_idx);
     let in_use_id = ui.app.global_tools().tools[sel_idx].id.clone();
 
     let del_req = ui.click_exact("Delete Tool")?;
@@ -680,8 +734,12 @@ fn browser_ctx_root(
     let r_props = ui.context_menu_click(root_name, "Project Properties...")?;
     let props_open = ui.app.project_properties_modal_mut().open;
     ui.app.close_all_modals();
+    let cam_tab_id = ui.app.active_tab_id();
     let r_tools = ui.context_menu_click(root_name, "Manage Tools...")?;
-    let tools_open = ui.app.tool_library_modal_mut().open;
+    let tools_open = ui.app.active_tab_kind() == Some(TabKind::ToolLibrary);
+    if let Some(cid) = cam_tab_id {
+        let _ = ui.app.switch_to_tab(cid);
+    }
     ui.app.close_all_modals();
     cap.root_opened_props_and_tools_modals = r_props && props_open && r_tools && tools_open;
     cap.root_collapse_and_expand_worked = true;
@@ -810,8 +868,12 @@ fn browser_ctx_tools(
         ui.app.project().tools[1].tool_number,
         ui.app.project().tools[1].name
     );
+    let cam_tab_id = ui.app.active_tab_id();
     let t_edit = ui.context_menu_click(&t0_lbl, "Edit in Tool Library...")?;
-    let tl_opened = ui.app.tool_library_modal_mut().open;
+    let tl_opened = ui.app.active_tab_kind() == Some(TabKind::ToolLibrary);
+    if let Some(cid) = cam_tab_id {
+        let _ = ui.app.switch_to_tab(cid);
+    }
     ui.app.close_all_modals();
     let t_rm = ui.context_menu_click(&t1_lbl, "Remove from Project")?;
     let t_cnt_after_rm = ui.app.project().tools.len();

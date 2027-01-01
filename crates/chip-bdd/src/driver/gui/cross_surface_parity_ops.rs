@@ -25,8 +25,9 @@ use super::ui_driver::{
 };
 use crate::{
     builders::gui_harness::{
-        assert_modal_stability_and_ascii_glyphs, click_primary, find_exotic_glyph_violations,
-        find_text_rect_containing, pump_ui_frame, trailing_widget_clusters,
+        assert_workspace_tab_stability_and_ascii_glyphs, click_primary,
+        find_exotic_glyph_violations, find_text_rect_containing, pump_ui_frame,
+        trailing_widget_clusters,
     },
     driver::{
         DriverKind, TempWorkspacePool,
@@ -47,7 +48,7 @@ use crate::{
 
 const MODAL_SCREEN: egui::Vec2 = egui::vec2(1280.0, 1500.0);
 const INSPECTOR_SCREEN: egui::Vec2 = egui::vec2(520.0, 1800.0);
-const WIN_TOOL_LIBRARY: &str = "chipcutter_tool_library_modal";
+const PANEL_TOOL_LIBRARY: &str = "central_panel";
 const STABILITY_FRAMES: usize = 10;
 
 fn measure_inspector_stability(
@@ -232,15 +233,15 @@ impl GuiDriver {
     ) -> Result<CrossSurfaceParityOutcome, StepError> {
         self.app
             .install_headless_project_only(project.clone(), None, 0);
-        self.app.open_tool_library_modal();
+        let _ = self.app.open_tool_library_tab();
         for _ in 0..2 {
             *ft += 0.016;
             let _ = pump_ui_frame(&self.ctx, MODAL_SCREEN, *ft, vec![], |ui| {
-                self.app.render_headless_modals_frame(ui.ctx());
+                self.app.render_headless_workspace_frame(ui);
             });
         }
         let _ = click_text_in_ui(&self.ctx, MODAL_SCREEN, ft, "+ New Cutter", |ui| {
-            self.app.render_headless_modals_frame(ui.ctx());
+            self.app.render_headless_workspace_frame(ui);
         })?;
         // Set target Cutting Diameter first, then switch Cutter Type so `geometry_editor` runs
         // `CutterGeometry::default_for_kind_preserving(kind, &tool.geometry)` with the requested
@@ -251,7 +252,7 @@ impl GuiDriver {
             ft,
             "Cutting Diameter",
             format!("{diameter_mm:.4}"),
-            |ui| self.app.render_headless_modals_frame(ui.ctx()),
+            |ui| self.app.render_headless_workspace_frame(ui),
         )?;
         let _ = select_combo_option_in_ui(
             &self.ctx,
@@ -259,14 +260,14 @@ impl GuiDriver {
             ft,
             "Cutter Type",
             cutter.gui_combo_label(),
-            |ui| self.app.render_headless_modals_frame(ui.ctx()),
+            |ui| self.app.render_headless_workspace_frame(ui),
         )?;
         let _ = click_text_in_ui(
             &self.ctx,
             MODAL_SCREEN,
             ft,
             "Sync / Embed into Active Project",
-            |ui| self.app.render_headless_modals_frame(ui.ctx()),
+            |ui| self.app.render_headless_workspace_frame(ui),
         )?;
         self.app.close_all_modals();
         let selected = self
@@ -517,19 +518,19 @@ impl GuiDriver {
         let mut ft = ctx.input(|i| i.time).max(1.0) + 0.016;
         match req {
             CrossSurfaceParityGuiRequest::EditToolStickoutInToolLibrary { stickout_mm } => {
-                app.open_tool_library_modal();
+                let _ = app.open_tool_library_tab();
                 for _ in 0..2 {
                     ft += 0.016;
                     let _ = pump_ui_frame(ctx, MODAL_SCREEN, ft, vec![], |ui| {
-                        app.render_headless_modals_frame(ui.ctx());
+                        app.render_headless_workspace_frame(ui);
                     });
                 }
                 let _ = click_text_in_ui(ctx, MODAL_SCREEN, &mut ft, "+ New Cutter", |ui| {
-                    app.render_headless_modals_frame(ui.ctx());
+                    app.render_headless_workspace_frame(ui);
                 })?;
                 // Collapse "Tool Identity" card so "Holder Stickout" is visible inside the scroll area.
                 let _ = click_text_in_ui(ctx, MODAL_SCREEN, &mut ft, "Tool Identity", |ui| {
-                    app.render_headless_modals_frame(ui.ctx());
+                    app.render_headless_workspace_frame(ui);
                 })?;
                 let _ = edit_drag_value_in_ui(
                     ctx,
@@ -537,16 +538,16 @@ impl GuiDriver {
                     &mut ft,
                     "Holder Stickout",
                     format!("{stickout_mm:.4}"),
-                    |ui| app.render_headless_modals_frame(ui.ctx()),
+                    |ui| app.render_headless_workspace_frame(ui),
                 )?;
-                let stability = assert_modal_stability_and_ascii_glyphs(
+                let stability = assert_workspace_tab_stability_and_ascii_glyphs(
                     ctx,
                     "Tool Library (Holder Stickout Parity)",
-                    WIN_TOOL_LIBRARY,
+                    PANEL_TOOL_LIBRARY,
                     MODAL_SCREEN,
                     &mut ft,
                     STABILITY_FRAMES,
-                    |ui| app.render_headless_modals_frame(ui.ctx()),
+                    |ui| app.render_headless_workspace_frame(ui),
                 )?;
                 let selected_tool = app.selected_tool_library_tool().cloned();
                 let (

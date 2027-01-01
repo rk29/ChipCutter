@@ -14,6 +14,7 @@ use crate::{
     builtin::{default_starter_tool_library, starter_undercut_tools},
     feeds_speeds::CuttingPreset,
     model::{Tool, ToolId, ToolValidationError},
+    profile_ref::{ProfileRefError, validate_explicit_tools_file_arg},
     storage::{
         ToolLibrary, ToolStorageError, load_user_global_tool_library_from,
         save_user_global_tool_library_to,
@@ -45,6 +46,8 @@ pub enum ToolLibraryError {
     Validation(#[from] ToolValidationError),
     #[error(transparent)]
     Storage(#[from] ToolStorageError),
+    #[error(transparent)]
+    ProfileRef(#[from] ProfileRefError),
 }
 
 /// Typed mutation commands for the user's global [`ToolLibrary`].
@@ -79,10 +82,17 @@ pub enum ToolLibraryCommand {
         new_name: Option<String>,
         new_tool_number: Option<u32>,
     },
+    /// Validates and saves a [`ToolLibrary`] atomically to an explicit `.tools.toml` file path.
+    SaveToolLibraryToFile {
+        library: Box<ToolLibrary>,
+        target_path: PathBuf,
+    },
+    /// Loads and validates a `.tools.toml` file from disk without mutating built-in starter tools.
+    LoadToolLibraryFromFile { source_path: PathBuf },
 }
 
 /// Structured result produced by [`ToolLibrarySession::execute`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ToolLibraryOutcome {
     ToolUpserted {
         tool_id: ToolId,
@@ -121,6 +131,14 @@ pub enum ToolLibraryOutcome {
         source_tool_id: ToolId,
         new_tool_id: ToolId,
         persisted_path: Option<PathBuf>,
+    },
+    ToolLibrarySavedToFile {
+        library: Box<ToolLibrary>,
+        target_path: PathBuf,
+    },
+    ToolLibraryLoadedFromFile {
+        library: Box<ToolLibrary>,
+        source_path: PathBuf,
     },
 }
 
@@ -632,6 +650,49 @@ impl ToolLibrarySession {
                     persisted_path,
                 })
             }
+            ToolLibraryCommand::SaveToolLibraryToFile {
+                library,
+                target_path,
+            } => {
+                let path_str = target_path.to_string_lossy();
+                let _ = validate_explicit_tools_file_arg(&path_str)?;
+                let mut candidate = *library;
+                if candidate.schema_version == 0 {
+                    candidate.schema_version = ToolLibrary::CURRENT_SCHEMA_VERSION;
+                }
+                if candidate.name.trim().is_empty() {
+                    candidate.name = target_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .and_then(|s| s.strip_suffix(".tools.toml"))
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("Custom Tool Library")
+                        .to_string();
+                }
+                candidate.validate_all()?;
+                for tool in &candidate.tools {
+                    validate_tool_and_presets(tool)?;
+                }
+                candidate.sort_deterministically();
+                candidate.save_to_path(&target_path)?;
+                Ok(ToolLibraryOutcome::ToolLibrarySavedToFile {
+                    library: Box::new(candidate),
+                    target_path,
+                })
+            }
+            ToolLibraryCommand::LoadToolLibraryFromFile { source_path } => {
+                let path_str = source_path.to_string_lossy();
+                let _ = validate_explicit_tools_file_arg(&path_str)?;
+                let mut loaded = ToolLibrary::load_from_path(&source_path)?;
+                for tool in &loaded.tools {
+                    validate_tool_and_presets(tool)?;
+                }
+                loaded.sort_deterministically();
+                Ok(ToolLibraryOutcome::ToolLibraryLoadedFromFile {
+                    library: Box::new(loaded),
+                    source_path,
+                })
+            }
         }
     }
 }
@@ -879,6 +940,58 @@ mod tests {
             })
             .unwrap();
         assert_eq!(session.library().tools.len(), 2);
+
+        // SaveToolLibraryToFile + LoadToolLibraryFromFile round-trip and suffix validation
+        let ext_path = tmp.join("shop_portable.tools.toml");
+        let saved_out = session
+            .execute(ToolLibraryCommand::SaveToolLibraryToFile {
+                library: Box::new(ToolLibrary {
+                    schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+                    name: "Shop Portable".to_string(),
+                    tools: vec![sample_custom_tool("shop_10mm", 25, 10.0)],
+                }),
+                target_path: ext_path.clone(),
+            })
+            .unwrap();
+        assert!(matches!(
+            saved_out,
+            ToolLibraryOutcome::ToolLibrarySavedToFile { ref target_path, .. } if target_path == &ext_path
+        ));
+        assert!(ext_path.is_file());
+
+        let loaded_out = session
+            .execute(ToolLibraryCommand::LoadToolLibraryFromFile {
+                source_path: ext_path.clone(),
+            })
+            .unwrap();
+        match loaded_out {
+            ToolLibraryOutcome::ToolLibraryLoadedFromFile {
+                library,
+                source_path,
+            } => {
+                assert_eq!(source_path, ext_path);
+                assert_eq!(library.name, "Shop Portable");
+                assert_eq!(library.tools.len(), 1);
+                assert_eq!(library.tools[0].id.0, "shop_10mm");
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+
+        // Wrong extension rejected
+        let bad_ext = session.execute(ToolLibraryCommand::SaveToolLibraryToFile {
+            library: Box::new(ToolLibrary {
+                schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+                name: "Bad".to_string(),
+                tools: vec![sample_custom_tool("shop_bad_ext", 26, 6.0)],
+            }),
+            target_path: tmp.join("wrong.toml"),
+        });
+        assert!(matches!(
+            bad_ext,
+            Err(ToolLibraryError::ProfileRef(
+                ProfileRefError::InvalidProfileFileExtension { .. }
+            ))
+        ));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

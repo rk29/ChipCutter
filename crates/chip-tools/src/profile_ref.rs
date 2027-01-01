@@ -16,6 +16,9 @@ pub const MACHINE_FILE_SUFFIX: &str = ".machine.toml";
 /// Canonical filename suffix required for external post-processor profile files.
 pub const POST_FILE_SUFFIX: &str = ".post.toml";
 
+/// Canonical filename suffix required for external portable tool library files.
+pub const TOOLS_FILE_SUFFIX: &str = ".tools.toml";
+
 /// Structured validation errors raised when parsing, constructing, or resolving [`MachineRef`]
 /// and [`PostProfileRef`] values.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -420,6 +423,18 @@ pub fn validate_explicit_profile_file_arg(
     kind: &'static str,
 ) -> Result<String, ProfileRefError> {
     check_common_profile_file_syntax(path, required_suffix, kind)
+}
+
+/// Validates a strict relative `.tools.toml` file reference stored in `.chip.toml`
+/// (rejecting absolute paths, backslashes, control characters, wrong extensions, and `..`).
+pub fn validate_relative_tools_file_path(path: &str) -> Result<String, ProfileRefError> {
+    validate_relative_profile_file_path(path, TOOLS_FILE_SUFFIX, "tools")
+}
+
+/// Validates an explicit `.tools.toml` file path argument (permits absolute paths on disk while
+/// enforcing `.tools.toml` suffix and rejecting empty/control characters).
+pub fn validate_explicit_tools_file_arg(path: &str) -> Result<String, ProfileRefError> {
+    validate_explicit_profile_file_arg(path, TOOLS_FILE_SUFFIX, "tools")
 }
 
 /// Lexically normalizes a path without hitting the filesystem (collapsing `.` and `..`).

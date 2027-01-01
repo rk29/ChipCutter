@@ -95,8 +95,10 @@ impl ProjectDocument {
             doc.schema_version = Self::CURRENT_SCHEMA_VERSION;
         }
 
-        // Validate project-level machine reference and every setup's post-processor reference.
+        // Validate project-level machine reference, optional portable tools_file, and every setup's
+        // post-processor reference.
         let _ = doc.machine_ref()?;
+        let _ = doc.validate_tools_file()?;
         let project_has_machine_file = doc.machine_file.is_some();
         for (idx, setup) in doc.setups.iter_mut().enumerate() {
             let had_key = setup_had_post_key.get(idx).copied().unwrap_or(false);
@@ -264,6 +266,16 @@ pub(crate) fn normalize_project_paths_for_save(
         )
     {
         *mfile = updated;
+    }
+    if let Some(ref mut tfile) = doc.tools_file
+        && let Some(updated) = re_relativize_stored_path(
+            tfile,
+            old_dir_norm.as_deref(),
+            &new_dir_norm,
+            &dest_project_file,
+        )
+    {
+        *tfile = updated;
     }
     for setup in &mut doc.setups {
         if let Some(ref mut pfile) = setup.post_profile_file

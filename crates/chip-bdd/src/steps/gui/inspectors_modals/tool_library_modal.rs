@@ -1,17 +1,16 @@
-//! Tool Library modal and Project Tool inspector BDD steps.
+//! Tool Library document tab and Project Tool inspector BDD steps.
 
-use chip_gui::{WorkspacePane, panels::InspectorFocus};
+use chip_gui::{WorkspacePane, app::TabKind, panels::InspectorFocus};
 use chip_tools::CutterGeometry;
 
 use super::{
-    MODAL_STABILITY_FRAMES, ToolLibraryModalCapture, WIN_TOOL_LIBRARY, next_frame_time,
-    require_app_and_ctx,
+    MODAL_STABILITY_FRAMES, ToolLibraryModalCapture, next_frame_time, require_app_and_ctx,
 };
 #[cfg(test)]
 use crate::builders::gui_harness::verify_modal_stability_report;
 use crate::{
     builders::gui_harness::{
-        assert_modal_stability_and_ascii_glyphs, click_primary, find_text_rect,
+        assert_workspace_tab_stability_and_ascii_glyphs, click_primary, find_text_rect,
         find_text_rect_containing, find_text_rect_near_row, pump_panel_and_assert_ascii_glyphs,
         pump_ui_frame,
     },
@@ -54,16 +53,16 @@ pub(super) fn when_open_tool_library_dialog(world: &mut BddWorld) -> Result<(), 
 
     let app = require_state!(world.gui_state.app.as_mut(), "app");
     app.close_all_modals();
-    app.open_tool_library_modal();
+    let _ = app.open_tool_library_tab();
 
-    let stability = assert_modal_stability_and_ascii_glyphs(
+    let stability = assert_workspace_tab_stability_and_ascii_glyphs(
         &ctx,
         "tool-library",
-        WIN_TOOL_LIBRARY,
-        egui::vec2(1280.0, 900.0),
+        "central_panel",
+        egui::vec2(1280.0, 1080.0),
         &mut ft,
         MODAL_STABILITY_FRAMES,
-        |ui| app.render_headless_modals_frame(ui.ctx()),
+        |ui| app.render_headless_workspace_frame(ui),
     )?;
 
     let global_tools_now = app.global_tools().tools.len();
@@ -107,24 +106,24 @@ pub(super) fn when_tool_library_create_cutter(world: &mut BddWorld) -> Result<()
     let mut ft = next_frame_time(world);
 
     let app = require_state!(world.gui_state.app.as_mut(), "app");
-    let screen = egui::vec2(1280.0, 900.0);
+    let screen = egui::vec2(1280.0, 1080.0);
 
     let count_before = app.global_tools().tools.len();
     ft += 0.05;
     let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     let new_rect = require_step!(
         find_text_rect_containing(&shapes, "+ New Cutter"),
-        "Tool Library modal did not render '+ New Cutter' button"
+        "Tool Library tab did not render '+ New Cutter' button"
     );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(new_rect.center()), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     let count_after = app.global_tools().tools.len();
 
@@ -143,13 +142,15 @@ pub(super) fn when_tool_library_edit_ball_geometry(world: &mut BddWorld) -> Resu
     let mut ft = next_frame_time(world);
 
     let app = require_state!(world.gui_state.app.as_mut(), "app");
-    let screen = egui::vec2(1280.0, 900.0);
+    let screen = egui::vec2(1280.0, 1080.0);
 
     ft += 0.05;
     let shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
-    let sel_idx = app.tool_library_modal_mut().selected_tool_idx;
+    let sel_idx = app
+        .active_tool_library_tab()
+        .map_or(0, |tl| tl.editor.selected_tool_idx);
     let mut edited_geometry = false;
     if let Some(type_lbl) = find_text_rect(&shapes, "Cutter Type")
         && let Some(combo_rect) = find_text_rect_near_row(
@@ -162,20 +163,20 @@ pub(super) fn when_tool_library_edit_ball_geometry(world: &mut BddWorld) -> Resu
     {
         ft += 0.05;
         let _ = pump_ui_frame(&ctx, screen, ft, click_primary(combo_rect.center()), |ui| {
-            app.render_headless_modals_frame(ui.ctx());
+            app.render_headless_workspace_frame(ui);
         });
         ft += 0.05;
         let open_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-            app.render_headless_modals_frame(ui.ctx());
+            app.render_headless_workspace_frame(ui);
         });
         if let Some(ball_rect) = find_text_rect(&open_shapes, "Ball Endmill") {
             ft += 0.05;
             let _ = pump_ui_frame(&ctx, screen, ft, click_primary(ball_rect.center()), |ui| {
-                app.render_headless_modals_frame(ui.ctx());
+                app.render_headless_workspace_frame(ui);
             });
             ft += 0.05;
             let _ = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-                app.render_headless_modals_frame(ui.ctx());
+                app.render_headless_workspace_frame(ui);
             });
             edited_geometry = app
                 .global_tools()
@@ -198,9 +199,11 @@ pub(super) fn when_tool_library_add_preset(world: &mut BddWorld) -> Result<(), S
     let mut ft = next_frame_time(world);
 
     let app = require_state!(world.gui_state.app.as_mut(), "app");
-    let screen = egui::vec2(1280.0, 900.0);
+    let screen = egui::vec2(1280.0, 1080.0);
 
-    let sel_idx = app.tool_library_modal_mut().selected_tool_idx;
+    let sel_idx = app
+        .active_tool_library_tab()
+        .map_or(0, |tl| tl.editor.selected_tool_idx);
     let presets_before = app
         .global_tools()
         .tools
@@ -224,7 +227,7 @@ pub(super) fn when_tool_library_add_preset(world: &mut BddWorld) -> Result<(), S
             ]
         };
         let preset_shapes = pump_ui_frame(&ctx, screen, ft, events, |ui| {
-            app.render_headless_modals_frame(ui.ctx());
+            app.render_headless_workspace_frame(ui);
         });
         if let Some(r) = find_text_rect(&preset_shapes, "+ Preset") {
             add_preset_rect = Some(r);
@@ -239,7 +242,7 @@ pub(super) fn when_tool_library_add_preset(world: &mut BddWorld) -> Result<(), S
             screen,
             ft,
             click_primary(add_preset_rect.center()),
-            |ui| app.render_headless_modals_frame(ui.ctx()),
+            |ui| app.render_headless_workspace_frame(ui),
         );
         ft += 0.05;
         let _ = pump_panel_and_assert_ascii_glyphs(
@@ -248,9 +251,11 @@ pub(super) fn when_tool_library_add_preset(world: &mut BddWorld) -> Result<(), S
             screen,
             &mut ft,
             2,
-            |ui| app.render_headless_modals_frame(ui.ctx()),
+            |ui| app.render_headless_workspace_frame(ui),
         )?;
-        let cur_idx = app.tool_library_modal_mut().selected_tool_idx;
+        let cur_idx = app
+            .active_tool_library_tab()
+            .map_or(0, |tl| tl.editor.selected_tool_idx);
         presets_after = app
             .global_tools()
             .tools
@@ -273,20 +278,20 @@ pub(super) fn when_tool_library_clone_cutter(world: &mut BddWorld) -> Result<(),
     let mut ft = next_frame_time(world);
 
     let app = require_state!(world.gui_state.app.as_mut(), "app");
-    let screen = egui::vec2(1280.0, 900.0);
+    let screen = egui::vec2(1280.0, 1080.0);
 
     let count_before = app.global_tools().tools.len();
     ft += 0.05;
     let clone_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     let dup_rect = require_step!(
         find_text_rect(&clone_shapes, "Duplicate Tool"),
-        "Tool Library modal did not render 'Duplicate Tool'"
+        "Tool Library tab did not render 'Duplicate Tool'"
     );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(dup_rect.center()), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     let count_after = app.global_tools().tools.len();
 
@@ -305,20 +310,20 @@ pub(super) fn when_tool_library_delete_cutter(world: &mut BddWorld) -> Result<()
     let mut ft = next_frame_time(world);
 
     let app = require_state!(world.gui_state.app.as_mut(), "app");
-    let screen = egui::vec2(1280.0, 900.0);
+    let screen = egui::vec2(1280.0, 1080.0);
 
     let count_before = app.global_tools().tools.len();
     ft += 0.05;
     let del_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     let del_rect = require_step!(
         find_text_rect(&del_shapes, "Delete Tool"),
-        "Tool Library modal did not render 'Delete Tool'"
+        "Tool Library tab did not render 'Delete Tool'"
     );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(del_rect.center()), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     let count_after = app.global_tools().tools.len();
 
@@ -363,23 +368,32 @@ pub(super) fn when_tool_library_embed_selected(world: &mut BddWorld) -> Result<(
     let mut ft = next_frame_time(world);
 
     let app = require_state!(world.gui_state.app.as_mut(), "app");
-    let screen = egui::vec2(1280.0, 900.0);
+    let screen = egui::vec2(1280.0, 1080.0);
 
     let project_tools_before = app.project().tools.len();
     ft += 0.05;
     let embed_shapes = pump_ui_frame(&ctx, screen, ft, Vec::new(), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     let embed_rect = require_step!(
         find_text_rect(&embed_shapes, "Sync / Embed into Active Project"),
-        "Tool Library modal did not render 'Sync / Embed into Active Project'"
+        "Tool Library tab did not render 'Sync / Embed into Active Project'"
     );
     ft += 0.05;
     let _ = pump_ui_frame(&ctx, screen, ft, click_primary(embed_rect.center()), |ui| {
-        app.render_headless_modals_frame(ui.ctx());
+        app.render_headless_workspace_frame(ui);
     });
     let project_tools_after_embed = app.project().tools.len();
 
+    // Switch back to the CAM project tab so Project Tool Inspector and subsequent Undo operate on it.
+    if let Some(cam_id) = app
+        .tab_summaries()
+        .into_iter()
+        .find(|t| t.kind == TabKind::CamProject)
+        .map(|t| chip_gui::app::TabId(t.tab_id))
+    {
+        let _ = app.switch_to_tab(cam_id);
+    }
     app.close_all_modals();
     let mut project_tool_inspector_rendered = false;
     if !app.project().tools.is_empty() {
@@ -476,7 +490,9 @@ pub(super) fn then_tool_library_modal_action(
         }
         A::EditBallGeometry => {
             let app = require_state!(world.gui_state.app.as_mut(), "app");
-            let sel_idx = app.tool_library_modal_mut().selected_tool_idx;
+            let sel_idx = app
+                .active_tool_library_tab()
+                .map_or(0, |tl| tl.editor.selected_tool_idx);
             ensure_step!(
                 app.global_tools()
                     .tools

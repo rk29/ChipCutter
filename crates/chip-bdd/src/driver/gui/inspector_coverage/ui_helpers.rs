@@ -32,7 +32,7 @@ pub(crate) struct UiDriver<'a> {
 #[derive(Clone, Copy)]
 enum RenderSurface {
     Pane(WorkspacePane),
-    Modals,
+    Workspace,
 }
 
 impl<'a> UiDriver<'a> {
@@ -62,16 +62,16 @@ impl<'a> UiDriver<'a> {
         }
     }
 
-    pub fn modals(app: &'a mut ChipCutterApp, ctx: &'a egui::Context) -> Self {
+    pub fn workspace(app: &'a mut ChipCutterApp, ctx: &'a egui::Context) -> Self {
         let frame_time = ctx.input(|i| i.time).max(10.0);
         Self {
             app,
             ctx,
-            screen_size: egui::vec2(1280.0, 960.0),
+            screen_size: egui::vec2(1280.0, 1080.0),
             frame_time,
             frames_audited: 0,
             last_shapes: Vec::new(),
-            mode: RenderSurface::Modals,
+            mode: RenderSurface::Workspace,
         }
     }
 
@@ -149,9 +149,8 @@ impl<'a> UiDriver<'a> {
                 events,
                 |ui| match mode {
                     RenderSurface::Pane(pane) => app.render_headless_single_pane(ui, pane),
-                    RenderSurface::Modals => {
-                        let ctx = ui.ctx().clone();
-                        app.render_headless_modals_frame(&ctx);
+                    RenderSurface::Workspace => {
+                        app.render_headless_workspace_frame(ui);
                     }
                 },
             );

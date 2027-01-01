@@ -53,22 +53,30 @@ pub fn run_tools_list(args: ToolsListArgs) -> Result<CliExitCode, Box<dyn std::e
                 Some(&eff_machine),
                 loaded.dir.as_deref(),
             );
-            let rows = loaded
-                .proj
-                .tools
+            let resolved_tools =
+                chip_project::resolve_project_tools(&loaded.proj, loaded.dir.as_deref())?;
+            let rows = resolved_tools
+                .effective_tools
                 .iter()
-                .map(|t| Row {
-                    id: t.id.0.clone(),
-                    tool_number: t.tool_number,
-                    name: t.name.clone(),
-                    kind: t.geometry.kind_label().to_string(),
-                    diameter_mm: t.geometry.cutting_diameter_mm(),
-                    flutes: t.geometry.flutes(),
-                    flute_length_mm: t.geometry.flute_length_mm(),
-                    stickout_length_mm: t.stickout_length_mm,
-                    preset_count: t.presets.len(),
-                    preferred: catalog.is_preferred(&t.id),
-                    origin: "project".to_string(),
+                .map(|t| {
+                    let origin = if loaded.proj.tool(&t.id).is_some() {
+                        "project"
+                    } else {
+                        "tools_file"
+                    };
+                    Row {
+                        id: t.id.0.clone(),
+                        tool_number: t.tool_number,
+                        name: t.name.clone(),
+                        kind: t.geometry.kind_label().to_string(),
+                        diameter_mm: t.geometry.cutting_diameter_mm(),
+                        flutes: t.geometry.flutes(),
+                        flute_length_mm: t.geometry.flute_length_mm(),
+                        stickout_length_mm: t.stickout_length_mm,
+                        preset_count: t.presets.len(),
+                        preferred: catalog.is_preferred(&t.id),
+                        origin: origin.to_string(),
+                    }
                 })
                 .collect();
             (

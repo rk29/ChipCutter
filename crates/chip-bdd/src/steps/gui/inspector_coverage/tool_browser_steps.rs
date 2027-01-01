@@ -22,15 +22,15 @@ use crate::{
 pub(super) fn register(reg: &mut StepRegistry) {
     // ── Tool Library Cutter Profiles & Undercut Templates ────────────────────────────────────────
     reg.when(
-        "I create a custom cutter and cycle all 10 cutter profiles in the Tool Library dialog",
+        "I create a custom cutter and cycle all 10 cutter profiles in the Tool Library tab",
         |w| dispatch_r3(w, Req::ToolLibraryCustomAndAllProfiles),
     );
     reg.when(
-        "I create all 3 undercut starter templates and expand detail sections in the Tool Library dialog",
+        "I create all 3 undercut starter templates and expand detail sections in the Tool Library tab",
         |w| dispatch_r3(w, Req::ToolLibraryUndercutTemplates),
     );
     reg.then(
-        "the Tool Library dialog stays within 1 px drift across 10 frames",
+        "the Tool Library tab stays within 1 px drift across 10 frames",
         then_verify_tool_library_modal_stability,
     );
     reg.then(
@@ -56,15 +56,15 @@ pub(super) fn register(reg: &mut StepRegistry) {
         },
     );
     reg.given(
-        "an unmatched search query is active in the Tool Library dialog",
+        "an unmatched search query is active in the Tool Library tab",
         |w| dispatch_r3(w, Req::ToolLibrarySearchUnmatched),
     );
     reg.given(
-        "a built-in cutter has been cloned to My Tools in the Tool Library dialog",
+        "a built-in cutter has been cloned to My Tools in the Tool Library tab",
         |w| dispatch_r3(w, Req::ToolLibraryCloneBuiltin),
     );
     reg.given(
-        "a custom cutter with generated material presets is selected in the Tool Library dialog",
+        "a custom cutter with generated material presets is selected in the Tool Library tab",
         |w| {
             dispatch_r3(w, Req::ToolLibraryCloneBuiltin)?;
             dispatch_r3(w, Req::ToolLibraryAddGenerateEditPresets)

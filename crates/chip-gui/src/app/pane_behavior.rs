@@ -1259,7 +1259,14 @@ impl PaneBehavior<'_> {
                             }
                         };
                         let cad_ref = tab.assets.model.as_ref().map(|m| m.doc.as_ref());
-                        show_operation_inspector_with_reports(
+                        let mut open_tool_manager = false;
+                        let focused_tool_id = tab
+                            .project()
+                            .setups
+                            .get(setup_idx)
+                            .and_then(|s| s.operations.get(op_idx))
+                            .and_then(|op| op.tool_id.clone());
+                        let res = show_operation_inspector_with_reports(
                             ui,
                             OperationInspectorCtx {
                                 doc_session: &mut tab.doc_session,
@@ -1286,13 +1293,18 @@ impl PaneBehavior<'_> {
                                     .session
                                     .prefs
                                     .auto_rotate_indexed_op,
-                                open_tool_manager: &mut self.app.modals.tool_library.open,
+                                open_tool_manager: &mut open_tool_manager,
                                 sim_engine: tab.sim_panel.engine,
                             },
                             cached_op_machinability.as_ref(),
                             tp_inspect_res.as_ref(),
-                        )
+                        );
+                        (res, open_tool_manager, focused_tool_id)
                     };
+                    let (op_action, open_tool_manager, focused_tool_id) = op_action;
+                    if open_tool_manager {
+                        self.app.open_tool_library_for_tool(focused_tool_id.as_ref());
+                    }
                     match op_action {
                         Some(OperationInspectorAction::CreateSketch) => {
                             self.app.create_new_setup_xy_sketch();

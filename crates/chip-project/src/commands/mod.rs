@@ -744,6 +744,14 @@ pub enum ProjectCommand {
     /// Removes a [`CuttingPreset`] from an embedded project tool, clears dangling preset
     /// references, and marks affected ops + Rest + transitive carryover dependents `Dirty`.
     RemoveProjectToolPreset { tool_id: ToolId, preset_id: String },
+    /// Links or clears the optional relative portable `.tools.toml` file reference (`tools_file`)
+    /// on the project without disturbing embedded `doc.tools` snapshots.
+    SetProjectToolsFile {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tools_file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_label: Option<String>,
+    },
 
     // ── D6: 2D Sketches, Typography, Vector Import, & Sketch Transforms (13 commands) ─────────
     /// Appends a validated [`SketchLayer`] (covering Setup-XY, Planar-Face, & DXF/SVG imports)

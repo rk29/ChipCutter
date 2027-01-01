@@ -16,8 +16,8 @@ use chip_post::{
 };
 use chip_tools::{
     MACHINE_FILE_SUFFIX, MachineRef, POST_FILE_SUFFIX, PostProfileRef, ProfileRefError,
-    resolve_contained_profile_path, validate_explicit_profile_file_arg,
-    validate_preset_id_not_path,
+    TOOLS_FILE_SUFFIX, Tool, ToolLibrary, ToolStorageError, resolve_contained_profile_path,
+    validate_explicit_profile_file_arg, validate_preset_id_not_path,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -39,6 +39,8 @@ pub enum ProfileResolutionError {
     MachineStorage(#[from] MachineStorageError),
     #[error(transparent)]
     Post(#[from] PostError),
+    #[error(transparent)]
+    ToolStorage(#[from] ToolStorageError),
     #[error("setup index {setup_idx} out of range (project has {setup_count} setup(s))")]
     SetupOutOfRange {
         setup_idx: usize,
@@ -62,6 +64,73 @@ pub struct ResolvedMachine {
     pub machine: MachineDefinition,
     pub origin: MachineOrigin,
     pub source_path: Option<PathBuf>,
+}
+
+/// Resolved portable `.tools.toml` library linked by [`ProjectDocument::tools_file`] paired with
+/// the effective merged tool list (keeping embedded `project.tools` intact for backward
+/// compatibility).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedProjectTools {
+    pub linked_library: Option<ToolLibrary>,
+    pub source_path: Option<PathBuf>,
+    pub effective_tools: Vec<Tool>,
+}
+
+/// Resolves and loads [`ProjectDocument::tools_file`] relative to `project_dir`, enforcing strict
+/// relative-path containment and `.tools.toml` suffix rules. Returns `Ok(None)` when `tools_file`
+/// is `None`.
+pub fn resolve_project_tools_file(
+    project: &ProjectDocument,
+    project_dir: Option<&Path>,
+) -> Result<Option<(ToolLibrary, PathBuf)>, ProfileResolutionError> {
+    let Some(ref raw) = project.tools_file else {
+        return Ok(None);
+    };
+    let base = project_dir.unwrap_or_else(|| Path::new("."));
+    let resolved_path =
+        resolve_contained_profile_path(base, raw, project_dir, TOOLS_FILE_SUFFIX, "tools", false)?;
+    if !resolved_path.is_file() {
+        return Err(ProfileResolutionError::MissingExternalProfileFile {
+            kind: "tools-file",
+            path: raw.clone(),
+            resolved_path,
+        });
+    }
+    let mut lib = ToolLibrary::load_from_path(&resolved_path)?;
+    lib.sort_deterministically();
+    Ok(Some((lib, resolved_path)))
+}
+
+/// Resolves a project's linked external `.tools.toml` library (if configured) and returns both
+/// the loaded external library and the merged effective tool list alongside embedded
+/// `project.tools`.
+pub fn resolve_project_tools(
+    project: &ProjectDocument,
+    project_dir: Option<&Path>,
+) -> Result<ResolvedProjectTools, ProfileResolutionError> {
+    let (linked_library, source_path) = match resolve_project_tools_file(project, project_dir)? {
+        Some((lib, path)) => (Some(lib), Some(path)),
+        None => (None, None),
+    };
+    let mut effective_tools: Vec<Tool> = Vec::new();
+    if let Some(ref lib) = linked_library {
+        effective_tools.extend(lib.tools.iter().cloned());
+    }
+    for embedded in &project.tools {
+        if !effective_tools.iter().any(|t| t.id == embedded.id) {
+            effective_tools.push(embedded.clone());
+        }
+    }
+    effective_tools.sort_by(|a, b| {
+        a.tool_number
+            .cmp(&b.tool_number)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    Ok(ResolvedProjectTools {
+        linked_library,
+        source_path,
+        effective_tools,
+    })
 }
 
 /// Provenance of a machine's effective program preamble/postamble G-code lines.
@@ -712,6 +781,117 @@ mod tests {
             zip.finish().unwrap();
         }
         let unpack_err = unpack_chipz_bundle(&bad_zip, &tmp.join("bad_out")).unwrap_err();
+        assert!(matches!(unpack_err, BundleError::UnsafeEntryPath { .. }));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn portable_tools_file_resolution_validation_save_as_and_chipz_roundtrip() {
+        use crate::{
+            bundle::{
+                BundleError, export_chipz_bundle, list_chipz_entry_names, unpack_chipz_bundle,
+            },
+            toml_io::normalize_project_paths_for_save,
+        };
+        use chip_tools::{ToolId, ToolLibrary, default_starter_tool_library};
+        use std::io::Write as _;
+
+        let tmp = std::env::temp_dir().join(format!(
+            "chip_project_portable_tools_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("tools")).unwrap();
+
+        let starter = default_starter_tool_library();
+        let mut ext_tool = starter.tools[0].clone();
+        ext_tool.id = ToolId("portable_shop_flat_6mm".to_string());
+        ext_tool.name = "Portable Shop 6mm Flat".to_string();
+        ext_tool.tool_number = 77;
+        let ext_lib = ToolLibrary {
+            schema_version: ToolLibrary::CURRENT_SCHEMA_VERSION,
+            name: "Shop Portable Tools".to_string(),
+            tools: vec![ext_tool.clone()],
+        };
+        ext_lib
+            .save_to_path(&tmp.join("tools/shop.tools.toml"))
+            .unwrap();
+
+        let mut proj = ProjectDocument::new("Portable Tools Job");
+        proj.tools.push(starter.tools[0].clone());
+        proj.set_tools_file(Some("tools/shop.tools.toml".to_string()))
+            .unwrap();
+
+        let resolved = resolve_project_tools(&proj, Some(&tmp)).unwrap();
+        assert!(resolved.linked_library.is_some());
+        assert!(
+            resolved
+                .effective_tools
+                .iter()
+                .any(|t| t.id.0 == "portable_shop_flat_6mm")
+        );
+        // Embedded project tools remain intact
+        assert_eq!(proj.tools.len(), 1);
+        assert_eq!(proj.tools[0].id, starter.tools[0].id);
+
+        // Parent traversal rejected
+        assert!(matches!(
+            proj.set_tools_file(Some("../escape.tools.toml".to_string())),
+            Err(ProfileRefError::UnsafeProfilePath { .. })
+        ));
+        assert!(
+            ProjectDocument::from_toml_str(
+                "schema_version = 3\nproject_name = \"Bad\"\ntools_file = \"../escape.tools.toml\"\n"
+            )
+            .is_err()
+        );
+
+        // Save-As re-relativizes tools_file
+        let mut copy = proj.clone();
+        normalize_project_paths_for_save(&mut copy, Some(&tmp), Some(&tmp.join("sub")));
+        assert_eq!(copy.tools_file.as_deref(), Some("../tools/shop.tools.toml"));
+
+        // .chipz pack embeds under tools/ and isolated unpack resolves cleanly
+        let archive_path = tmp.join("portable_tools.chipz");
+        let summary = export_chipz_bundle(&proj, Some(&tmp), &[], &[], &archive_path).unwrap();
+        assert!(
+            summary
+                .custom_tool_files
+                .iter()
+                .any(|f| f == "tools/shop.tools.toml")
+        );
+        let entry_names = list_chipz_entry_names(&archive_path).unwrap();
+        assert!(entry_names.iter().any(|e| e == "tools/shop.tools.toml"));
+
+        let isolated = tmp.join("isolated_tools");
+        let unpacked = unpack_chipz_bundle(&archive_path, &isolated).unwrap();
+        assert_eq!(
+            unpacked.project.tools_file.as_deref(),
+            Some("tools/shop.tools.toml")
+        );
+        let unpacked_tools = resolve_project_tools(&unpacked.project, Some(&isolated)).unwrap();
+        assert!(
+            unpacked_tools
+                .effective_tools
+                .iter()
+                .any(|t| t.id.0 == "portable_shop_flat_6mm")
+        );
+
+        // Tampered .chipz with zip-slip tools_file rejected with UnsafeEntryPath
+        let bad_zip = tmp.join("tampered_tools.chipz");
+        {
+            let file = std::fs::File::create(&bad_zip).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("project.chip.toml", opts).unwrap();
+            zip.write_all(
+                b"schema_version = 3\nproject_name = \"Bad\"\ntools_file = \"../../escape.tools.toml\"\n",
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+        let unpack_err = unpack_chipz_bundle(&bad_zip, &tmp.join("bad_tools_out")).unwrap_err();
         assert!(matches!(unpack_err, BundleError::UnsafeEntryPath { .. }));
 
         let _ = std::fs::remove_dir_all(&tmp);

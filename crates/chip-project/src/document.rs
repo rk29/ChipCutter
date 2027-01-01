@@ -20,7 +20,7 @@ use chip_tools::{
     AUTO_MATERIAL_PRESET_ID, MachineRef, PresetMatchQuality, ProfileRefError,
     ProjectMaterialSelection, Tool, ToolId, WorkpieceMaterialProfile, derive_preset_for_material,
     evaluate_preset_match, is_auto_material_preset_id, match_best_preset_with_quality,
-    resolve_workpiece_material,
+    resolve_workpiece_material, validate_relative_tools_file_path,
 };
 use serde::{Deserialize, Serialize};
 
@@ -213,6 +213,10 @@ pub struct ProjectDocument {
     /// `machine_id`, resolved relative to `.chip.toml`'s parent directory).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_file: Option<String>,
+    /// Optional explicit relative external `.tools.toml` path resolved relative to `.chip.toml`'s
+    /// parent directory; embedded `tools` snapshots remain intact for full backward compatibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_file: Option<String>,
     /// Optional project-level workpiece stock material selection (`chip_tools::materials`);
     /// omitted when `None` (defaults cleanly to Aluminum 6061-T6 via
     /// [`Self::effective_workpiece_material`] for 100% backward compatibility).
@@ -250,6 +254,7 @@ impl ProjectDocument {
             display_units: DisplayUnit::Millimeter,
             machine_id: None,
             machine_file: None,
+            tools_file: None,
             workpiece_material: None,
             models: Vec::new(),
             sketches: Vec::new(),
@@ -615,6 +620,25 @@ impl ProjectDocument {
     /// `machine_file` configurations and path-vs-preset boundary violations.
     pub fn machine_ref(&self) -> Result<Option<MachineRef>, ProfileRefError> {
         MachineRef::from_raw_fields(self.machine_id.as_deref(), self.machine_file.as_deref())
+    }
+
+    /// Validates this project's optional relative external `.tools.toml` file reference,
+    /// rejecting parent-directory traversal (`..`), absolute paths, and non-`.tools.toml` suffixes.
+    pub fn validate_tools_file(&self) -> Result<Option<String>, ProfileRefError> {
+        self.tools_file
+            .as_deref()
+            .map(validate_relative_tools_file_path)
+            .transpose()
+    }
+
+    /// Sets or clears this project's optional relative external `.tools.toml` file reference
+    /// after validating relative-path containment and `.tools.toml` suffix.
+    pub fn set_tools_file(&mut self, tools_file: Option<String>) -> Result<(), ProfileRefError> {
+        self.tools_file = tools_file
+            .as_deref()
+            .map(validate_relative_tools_file_path)
+            .transpose()?;
+        Ok(())
     }
 
     /// Sets this project's typed [`MachineRef`], clearing the opposite field immediately so

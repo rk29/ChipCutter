@@ -15,7 +15,8 @@ use chip_tools::{
 };
 
 use super::{
-    ToolLibraryModalState, build_schematic_zone_polygons, canonical_2d_schematic_stations_mm,
+    ToolLibraryEditorState, ToolLibraryTabHeaderCtx, build_schematic_zone_polygons,
+    canonical_2d_schematic_stations_mm,
 };
 use crate::{
     app::backplot::BackplotSessionState,
@@ -398,8 +399,7 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
         let v20_idx = lib.tools.len();
         lib.tools.push(carvera_t27_vbit());
 
-        let mut modal = ToolLibraryModalState::new();
-        modal.open = true;
+        let mut editor = ToolLibraryEditorState::new();
         let mut session =
             chip_project::ProjectSession::new(ProjectDocument::new("tapered_tl_stability"));
         let mut logs = Vec::new();
@@ -415,11 +415,20 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
             (tb_idx, "Tapered Ball Endmill", "Upper Dia (Derived)"),
             (v20_idx, "Chamfer / Spot Mill", "Included Angle"),
         ] {
-            modal.selected_tool_idx = idx;
+            editor.selected_tool_idx = idx;
             // Warm up 2 frames for initial layout settlement
             for _ in 0..2 {
                 let mut out = ctx.run_ui(input.clone(), |ui| {
-                    modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = editor.show_tab_ui(
+                            ui,
+                            &mut lib,
+                            &mut session,
+                            &mut logs,
+                            None,
+                            ToolLibraryTabHeaderCtx::default(),
+                        );
+                    });
                 });
                 out.textures_delta.clear();
             }
@@ -428,7 +437,16 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
             let mut max_drift = 0.0_f32;
             for frame in 0..10 {
                 let mut out = ctx.run_ui(input.clone(), |ui| {
-                    modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = editor.show_tab_ui(
+                            ui,
+                            &mut lib,
+                            &mut session,
+                            &mut logs,
+                            None,
+                            ToolLibraryTabHeaderCtx::default(),
+                        );
+                    });
                 });
                 out.textures_delta.clear();
                 let texts = collect_texts_and_rects(&out.shapes);
@@ -470,9 +488,18 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
         {
             *included_angle_deg = 5.0;
         }
-        modal.selected_tool_idx = v20_idx;
+        editor.selected_tool_idx = v20_idx;
         let mut out = ctx.run_ui(input.clone(), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = editor.show_tab_ui(
+                    ui,
+                    &mut lib,
+                    &mut session,
+                    &mut logs,
+                    None,
+                    ToolLibraryTabHeaderCtx::default(),
+                );
+            });
         });
         out.textures_delta.clear();
         match lib.tools[v20_idx].geometry {
@@ -496,49 +523,70 @@ fn tool_library_tapered_ball_and_narrow_chamfer_10_frame_stability_and_zero_exot
         };
 
         // Drive "+ New Cutter" -> Cutter Type ComboBox -> "Tapered Ball Endmill" via real egui clicks
-        let mut out_cur = ctx.run_ui(next_input(Vec::new()), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
-        });
-        out_cur.textures_delta.clear();
+        let mut pump = |events: Vec<egui::Event>,
+                        ed: &mut ToolLibraryEditorState,
+                        lib: &mut ToolLibrary,
+                        session: &mut chip_project::ProjectSession,
+                        logs: &mut Vec<String>| {
+            let mut out = ctx.run_ui(next_input(events), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = ed.show_tab_ui(
+                        ui,
+                        lib,
+                        session,
+                        logs,
+                        None,
+                        ToolLibraryTabHeaderCtx::default(),
+                    );
+                });
+            });
+            out.textures_delta.clear();
+            out
+        };
+
+        let out_cur = pump(Vec::new(), &mut editor, &mut lib, &mut session, &mut logs);
         let new_btn_pos = collect_texts_and_rects(&out_cur.shapes)
             .into_iter()
             .find(|(t, _)| t == "+ New Cutter")
             .expect("expected '+ New Cutter' button")
             .1
             .center();
-        let mut out_new = ctx.run_ui(next_input(click_events(new_btn_pos)), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
-        });
-        out_new.textures_delta.clear();
-        let mut out_settle = ctx.run_ui(next_input(Vec::new()), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
-        });
-        out_settle.textures_delta.clear();
+        let _ = pump(
+            click_events(new_btn_pos),
+            &mut editor,
+            &mut lib,
+            &mut session,
+            &mut logs,
+        );
+        let out_settle = pump(Vec::new(), &mut editor, &mut lib, &mut session, &mut logs);
         let kind_cb_pos = collect_texts_and_rects(&out_settle.shapes)
             .into_iter()
             .find(|(t, _)| t == "Flat Endmill")
             .expect("new cutter must default to 'Flat Endmill'")
             .1
             .center();
-        let mut out_cb_click = ctx.run_ui(next_input(click_events(kind_cb_pos)), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
-        });
-        out_cb_click.textures_delta.clear();
-        let mut out_cb = ctx.run_ui(next_input(Vec::new()), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
-        });
-        out_cb.textures_delta.clear();
+        let _ = pump(
+            click_events(kind_cb_pos),
+            &mut editor,
+            &mut lib,
+            &mut session,
+            &mut logs,
+        );
+        let out_cb = pump(Vec::new(), &mut editor, &mut lib, &mut session, &mut logs);
         let tb_choice_pos = collect_texts_and_rects(&out_cb.shapes)
             .into_iter()
             .find(|(t, _)| t == "Tapered Ball Endmill")
             .expect("Cutter Type dropdown must list 'Tapered Ball Endmill'")
             .1
             .center();
-        let mut out_picked = ctx.run_ui(next_input(click_events(tb_choice_pos)), |ui| {
-            modal.show(ui.ctx(), &mut lib, &mut session, &mut logs);
-        });
-        out_picked.textures_delta.clear();
-        let created = &lib.tools[modal.selected_tool_idx];
+        let _ = pump(
+            click_events(tb_choice_pos),
+            &mut editor,
+            &mut lib,
+            &mut session,
+            &mut logs,
+        );
+        let created = &lib.tools[editor.selected_tool_idx];
         assert!(
             matches!(created.geometry, CutterGeometry::TaperedBallEndmill { .. }),
             "switching Cutter Type must create TaperedBallEndmill, got {:?}",

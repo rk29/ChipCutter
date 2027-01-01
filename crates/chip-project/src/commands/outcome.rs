@@ -594,6 +594,10 @@ pub enum CommandOutcome {
         invalidated_setup_ids: Vec<String>,
         invalidated_op_ids: Vec<String>,
     },
+    ProjectToolsFileUpdated {
+        tools_file: Option<String>,
+        changed: bool,
+    },
 
     // ── D6: 2D Sketches, Typography, Vector Import, & Sketch Transforms ───────────────────────
     SketchAdded {

@@ -230,15 +230,17 @@ impl ChipCutterApp {
     }
 
     /// Tool B5: Observes the Tool Library Axial `dZ` Profile Caliper readout via
-    /// `ProjectQuery::InspectToolProfile` (also updating `modals.tool_library.caliper_dz_mm` when
-    /// `probe_dz_mm` is non-empty).
+    /// `ProjectQuery::InspectToolProfile` (also updating the active `[T]` tab's `caliper_dz_mm`
+    /// when `probe_dz_mm` is non-empty).
     pub fn observe_tool_profile_headless(
         &mut self,
         tool_id: &str,
         probe_dz_mm: &[f64],
     ) -> Result<ToolProfileReport, QueryError> {
-        if let Some(&first_dz) = probe_dz_mm.first() {
-            self.modals.tool_library.caliper_dz_mm = first_dz;
+        if let Some(&first_dz) = probe_dz_mm.first()
+            && let Some(tl) = self.tab_manager.active_tool_library_tab_mut()
+        {
+            tl.editor.caliper_dz_mm = first_dz;
         }
         extract_query_outcome!(
             self.query_active_tab(ProjectQuery::InspectToolProfile {

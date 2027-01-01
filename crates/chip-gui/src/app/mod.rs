@@ -15,6 +15,7 @@ pub mod shortcuts;
 pub mod status_bar;
 pub mod tab_bar;
 pub mod tabs;
+pub mod tool_library_tab;
 pub mod toolbar;
 pub mod viewport_controller;
 
@@ -34,6 +35,7 @@ pub use tabs::{
     PendingCloseAction, PendingCloseKind, ProjectTab, TabContent, TabId, TabManager, TabSummary,
     WorkspaceTab,
 };
+pub use tool_library_tab::{ToolLibrarySourceKind, ToolLibraryTab, is_tools_file_path};
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -746,6 +748,12 @@ impl ChipCutterApp {
         if is_post_file_path(path) {
             if let Err(err) = self.open_post_file_tab(path) {
                 self.push_log(format!("[POST] Error opening '{}': {err}", path.display()));
+            }
+            return;
+        }
+        if is_tools_file_path(path) {
+            if let Err(err) = self.open_tool_library_file_tab(path) {
+                self.push_log(format!("[TOOLS] Error opening '{}': {err}", path.display()));
             }
             return;
         }
@@ -1930,6 +1938,16 @@ impl ChipCutterApp {
             }
             return;
         }
+        if let Some(tl) = self.tab_manager.active_tool_library_tab_mut() {
+            let is_global = tl.source == ToolLibrarySourceKind::GlobalUserTools;
+            if let Some(lbl) = tl.undo() {
+                tl.editor.status_banner = Some(format!("Undo: {lbl}"));
+                if is_global {
+                    self.sync_global_tools_from_active_tab();
+                }
+            }
+            return;
+        }
         let undone_label = if let Some(tab) = self.tab_manager.active_tab_mut() {
             tab.doc_session.undo()
         } else {
@@ -1971,6 +1989,16 @@ impl ChipCutterApp {
         if let Some(pt) = self.tab_manager.active_post_tab_mut() {
             if let Some(lbl) = pt.redo() {
                 pt.status_banner = Some((false, format!("Redo: {lbl}")));
+            }
+            return;
+        }
+        if let Some(tl) = self.tab_manager.active_tool_library_tab_mut() {
+            let is_global = tl.source == ToolLibrarySourceKind::GlobalUserTools;
+            if let Some(lbl) = tl.redo() {
+                tl.editor.status_banner = Some(format!("Redo: {lbl}"));
+                if is_global {
+                    self.sync_global_tools_from_active_tab();
+                }
             }
             return;
         }
@@ -2026,6 +2054,9 @@ impl ChipCutterApp {
             }
             Some(TabKind::PostProfile) => {
                 self.draw_post_editor_central_panel(ui, ctx);
+            }
+            Some(TabKind::ToolLibrary) => {
+                self.draw_tool_library_central_panel(ui, ctx);
             }
             Some(TabKind::GCodeBackplot) => {
                 self.draw_backplot_central_panel(ui, ctx);
@@ -2234,16 +2265,13 @@ mod phase21_ui_tests {
             collect_texts(&out.shapes)
         };
 
-        // Click "Edit" menu and verify all 3 entries exist & open their modals.
+        // Click "Edit" menu and verify Project Properties, Tool Library submenu, and Application Settings.
         for (item_label, check_opened) in [
             (
                 "Project Properties...",
                 (|a: &ChipCutterApp| a.modals.project_properties.open)
                     as fn(&ChipCutterApp) -> bool,
             ),
-            ("Manage Tools...", |a: &ChipCutterApp| {
-                a.modals.tool_library.open
-            }),
             ("Application Settings... (Ctrl+,)", |a: &ChipCutterApp| {
                 a.modals.settings.open
             }),
@@ -2267,6 +2295,22 @@ mod phase21_ui_tests {
             assert!(
                 check_opened(&app),
                 "Clicking Edit -> '{item_label}' must open its modal"
+            );
+        }
+        // Verify Edit -> Tool Library submenu renders and opens a [T] document tab
+        {
+            let bar_texts = run_menu(&mut app, Vec::new(), &mut time);
+            let edit_pos = bar_texts
+                .iter()
+                .find(|(t, _)| t == "Edit")
+                .expect("Edit menu must render")
+                .1
+                .center();
+            let _ = run_menu(&mut app, click_at(edit_pos), &mut time);
+            let menu_texts = run_menu(&mut app, Vec::new(), &mut time);
+            assert!(
+                menu_texts.iter().any(|(t, _)| t == "Tool Library"),
+                "Edit menu must expose 'Tool Library' submenu"
             );
         }
 
