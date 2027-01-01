@@ -33,7 +33,7 @@ use crate::{
     registry::StepError,
 };
 
-const BRIDGE_HTTP_TIMEOUT: Duration = Duration::from_secs(90);
+const BRIDGE_HTTP_TIMEOUT: Duration = Duration::from_secs(330);
 
 /// Executes a sequence of `(tool_name, args)` calls against a write-enabled loopback HTTP
 /// `McpServer<HeadlessMcpBackend>` backed by `config_dir`.

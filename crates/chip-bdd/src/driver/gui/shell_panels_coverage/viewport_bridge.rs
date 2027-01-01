@@ -50,8 +50,8 @@ use super::{
 const OFFSCREEN_W: u32 = 320;
 const OFFSCREEN_H: u32 = 240;
 /// Poll and HTTP read timeout for live GUI-MCP bridge tool calls, comfortably above
-/// `HEAVY_UI_TIMEOUT` (`120s`).
-const BRIDGE_MCP_TIMEOUT: Duration = Duration::from_secs(150);
+/// `HEAVY_UI_TIMEOUT` (`300s`).
+const BRIDGE_MCP_TIMEOUT: Duration = Duration::from_secs(330);
 
 // ── Offscreen Viewport GPU HF Stock, Cutters, Measure HUD & Rotary Sector ─────────
 

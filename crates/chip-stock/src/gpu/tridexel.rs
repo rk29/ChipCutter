@@ -1158,7 +1158,7 @@ impl GpuTriDexelState {
         self.shared_rebind_pending = false;
 
         let pipeline = match run_kind {
-            TriDexelRunKind::CardinalStandard => &self.ctx.tridexel_pipeline,
+            TriDexelRunKind::CardinalStandard => self.ctx.tridexel_pipeline(),
             TriDexelRunKind::CardinalThreadMill => self.ctx.tridexel_threadmill_pipeline(),
             TriDexelRunKind::OrientedPose => self.ctx.tridexel_oriented_pipeline(),
         };
@@ -1888,7 +1888,7 @@ pub(crate) fn run_tridexel_pipeline_self_test(ctx: &GpuSimContext) -> Result<(),
                 label: Some("chip_td_selftest_pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&ctx.tridexel_pipeline);
+            pass.set_pipeline(ctx.tridexel_pipeline());
             pass.set_bind_group(0, &bind_groups[i], &[]);
             pass.dispatch_workgroups(1, 1, 1);
         }

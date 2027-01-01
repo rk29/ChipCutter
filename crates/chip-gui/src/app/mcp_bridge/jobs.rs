@@ -629,38 +629,13 @@ impl ChipCutterApp {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if all_setups || initial_stock_from_part {
-            let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
-                let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
-                    TAB_CLOSED_ERROR.to_string(),
-                ))));
-                return;
-            };
-            let mut session_clone = ProjectSession::new(tab.project().clone());
-            let mut assets_clone = self.snapshot_mcp_cad_assets();
-            let mut cache_clone = tab.toolpath_cache.clone();
-            let mut mcp_ctx = self.build_mcp_session_context();
-            let args_clone = args.clone();
-            let egui_ctx = ctx.clone();
-            let (res_tx, res_rx) = bounded(1);
-            std::thread::spawn(move || {
-                let mut guard = None;
-                let res = McpSessionExecutor::execute_tool_in_session(
-                    &mut session_clone,
-                    &mut assets_clone,
-                    &mut cache_clone,
-                    &mut mcp_ctx,
-                    &mut guard,
-                    "simulate",
-                    args_clone,
-                );
-                let _ = res_tx.send(res);
-                egui_ctx.request_repaint();
-            });
-            self.mcp.pending_jobs.push(PendingMcpJob::BackgroundResult {
+            self.dispatch_mcp_background_tool_for_tab(
+                ctx,
                 tab_id,
+                "simulate",
+                args.clone(),
                 reply_tx,
-                result_rx: res_rx,
-            });
+            );
             return;
         }
 
@@ -849,6 +824,79 @@ impl ChipCutterApp {
             let res = self.build_simulate_mcp_response(tab_id, setup_idx, &opts);
             let _ = reply_tx.send(GuiMcpResponse::Tool(res));
         }
+    }
+
+    /// Dispatches a heavy, non-document-mutating core MCP pipeline tool (`build_gcode`,
+    /// `verify_gcode`, multi-setup `simulate`) onto a dedicated background OS thread so the
+    /// `egui` UI thread stays non-blocking and responsive while generation/simulation/posting run.
+    pub(super) fn dispatch_mcp_background_tool(
+        &mut self,
+        ctx: &egui::Context,
+        name: &str,
+        args: Value,
+        reply_tx: Sender<GuiMcpResponse>,
+    ) {
+        let Some(tab_id) = self.tab_manager.active_tab_id() else {
+            let _ = reply_tx.send(GuiMcpResponse::Tool(Ok(CallToolResult::error(
+                NO_TAB_OPEN_ERROR,
+            ))));
+            return;
+        };
+        self.dispatch_mcp_background_tool_for_tab(ctx, tab_id, name, args, reply_tx);
+    }
+
+    fn dispatch_mcp_background_tool_for_tab(
+        &mut self,
+        ctx: &egui::Context,
+        tab_id: TabId,
+        name: &str,
+        args: Value,
+        reply_tx: Sender<GuiMcpResponse>,
+    ) {
+        let Some(tab) = self.tab_manager.tab_by_id(tab_id) else {
+            let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(
+                TAB_CLOSED_ERROR.to_string(),
+            ))));
+            return;
+        };
+        let mut session_clone = ProjectSession::new(tab.project().clone());
+        let mut assets_clone = self.snapshot_mcp_cad_assets();
+        let mut cache_clone = tab.toolpath_cache.clone();
+        let mut sim_results_clone = self.snapshot_mcp_sim_results();
+        let mut mcp_ctx = self.build_mcp_session_context();
+        let tool_name = name.to_string();
+        let egui_ctx = ctx.clone();
+        let (res_tx, res_rx) = bounded(1);
+        let run_tool = move || {
+            let mut guard = None;
+            let res = McpSessionExecutor::execute_tool_in_session_with_sim(
+                &mut session_clone,
+                &mut assets_clone,
+                &mut cache_clone,
+                &mut sim_results_clone,
+                &mut mcp_ctx,
+                &mut guard,
+                &tool_name,
+                args,
+            );
+            let _ = res_tx.send(res);
+            egui_ctx.request_repaint();
+        };
+        let spawned = std::thread::Builder::new()
+            .name(format!("chip-mcp-{name}"))
+            .spawn(run_tool);
+        if let Err(err) = spawned {
+            let _ = reply_tx.send(GuiMcpResponse::Tool(Err(McpError::Internal(format!(
+                "failed to spawn background MCP worker thread for '{name}': {err}"
+            )))));
+            return;
+        }
+        self.mcp.pending_jobs.push(PendingMcpJob::BackgroundResult {
+            tab_id,
+            reply_tx,
+            result_rx: res_rx,
+        });
+        ctx.request_repaint();
     }
 
     fn collect_setup_op_errors(&self, tab_id: TabId, setup_idx: usize) -> Vec<String> {
@@ -1158,5 +1206,53 @@ mod tab_job_tests {
             reply2,
             GuiMcpResponse::Tool(Err(McpError::Internal(ref m))) if m.contains("closed")
         ));
+    }
+
+    #[test]
+    fn background_mcp_dispatch_runs_verify_gcode_off_ui_thread_and_delivers_reply() {
+        let ctx = egui::Context::default();
+        let mut app = ChipCutterApp::new_headless(&ctx);
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        app.dispatch_mcp_background_tool(
+            &ctx,
+            "verify_gcode",
+            serde_json::json!({
+                "gcode_text": "G21 G90 G54\nT1 M6\nS12000 M3\nG0 X0 Y0 Z10\nG1 Z-1 F300\nG1 X10 F600\nG0 Z10\nM30\n",
+                "backend": "cpu",
+                "resolution": "standard"
+            }),
+            tx,
+        );
+        assert_eq!(
+            app.mcp.pending_jobs.len(),
+            1,
+            "verify_gcode must park as a non-blocking PendingMcpJob::BackgroundResult"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let reply = loop {
+            app.poll_pending_mcp_jobs(&ctx);
+            if let Ok(resp) = rx.try_recv() {
+                break resp;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for background verify_gcode job"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        match reply {
+            GuiMcpResponse::Tool(Ok(res)) => {
+                assert!(
+                    !res.is_error,
+                    "expected passing verify_gcode result, got: {res:?}"
+                );
+            }
+            GuiMcpResponse::Tool(Err(err)) => {
+                panic!("expected Ok tool reply for verify_gcode, got Err: {err}");
+            }
+            GuiMcpResponse::Resource(_) => {
+                panic!("expected Tool reply for verify_gcode, got Resource");
+            }
+        }
     }
 }

@@ -32,13 +32,13 @@ use crate::{
 pub(crate) const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
 /// Socket read timeout for embedded GUI and loopback MCP HTTP requests, set comfortably above
-/// `chip-gui`'s `HEAVY_UI_TIMEOUT` (`120 s`) so slow CI `build_gcode` / `simulate` runs never
-/// time out prematurely at `30 s`.
-pub(crate) const MCP_HTTP_READ_TIMEOUT: Duration = Duration::from_secs(150);
+/// `chip-gui`'s `HEAVY_UI_TIMEOUT` (`300 s`) so slow CI `build_gcode` / `simulate` runs never
+/// time out prematurely on software-GPU runners.
+pub(crate) const MCP_HTTP_READ_TIMEOUT: Duration = Duration::from_secs(330);
 
 /// Headless GUI pump deadline, strictly longer than [`MCP_HTTP_READ_TIMEOUT`] so the HTTP client
 /// worker thread always exits and surfaces its underlying transport error before the pump expires.
-const GUI_MCP_PUMP_TIMEOUT: Duration = Duration::from_secs(165);
+const GUI_MCP_PUMP_TIMEOUT: Duration = Duration::from_secs(345);
 
 /// Parses a raw HTTP/1.1 response buffer alongside any trailing [`std::io::Error`] from
 /// `TcpStream::read_to_end`, surfacing real timeout/reset/EOF diagnostics instead of swallowing

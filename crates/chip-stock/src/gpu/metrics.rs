@@ -270,7 +270,7 @@ impl GpuSimContext {
             ],
         });
         self.run_metrics_reduction(
-            &self.metrics_hf_pipeline,
+            self.metrics_hf_pipeline(),
             &stock_bg,
             &uniforms,
             num_wg,
@@ -341,7 +341,7 @@ impl GpuSimContext {
             ],
         });
         let mut totals = self.run_metrics_reduction(
-            &self.metrics_cyl_pipeline,
+            self.metrics_cyl_pipeline(),
             &stock_bg,
             &uniforms,
             num_wg,
@@ -444,7 +444,7 @@ impl GpuSimContext {
             ],
         });
         self.run_metrics_reduction(
-            &self.metrics_td_pipeline,
+            self.metrics_td_pipeline(),
             &stock_bg,
             &uniforms,
             num_wg,

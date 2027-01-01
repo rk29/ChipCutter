@@ -45,8 +45,9 @@ pub(super) const MCP_REQUEST_QUEUE_CAPACITY: usize = 32;
 pub(super) const MAX_RECENT_MCP_CALLS: usize = 20;
 /// Timeout for fast UI/inspection/mutation MCP requests waiting on the UI thread.
 pub(super) const FAST_UI_TIMEOUT: Duration = Duration::from_secs(15);
-/// Timeout for heavy generation/simulation/viewport-capture MCP requests.
-pub(super) const HEAVY_UI_TIMEOUT: Duration = Duration::from_secs(120);
+/// Timeout for heavy generation/simulation/build/viewport-capture MCP requests (aligned with
+/// `HEADLESS_GUI_TIMEOUT = 300 s` for slow software-GPU runners and multi-setup Tri-Dexel builds).
+pub(super) const HEAVY_UI_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Ephemeral CLI launch override (`--mcp-host` / `--mcp-port` / `--mcp-token`) that enables the
 /// embedded GUI MCP server for a single desktop session without mutating `prefs.toml`.

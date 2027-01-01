@@ -31,20 +31,25 @@ fn with_pipeline_compile_lock<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// Reusable `wgpu` compute device, queue, and pre-compiled stock simulation pipelines.
+/// Reusable `wgpu` compute device, queue, and lazily-compiled stock simulation pipelines.
 ///
 /// Can be constructed either from an existing shared `eframe`/`ViewportRenderer` device
 /// ([`Self::from_shared`]) or initialized headless ([`Self::try_new_headless`]).
+///
+/// Compute pipelines are compiled lazily on first actual use (serialized behind
+/// [`with_pipeline_compile_lock`] for Windows DX12 FXC COM refcount safety) so lightweight
+/// 2.5D Heightfield jobs never pay the multi-second FXC compilation cost of unused 3D Tri-Dexel,
+/// 4th-axis Cylindrical, BVH, or metrology shaders.
 pub struct GpuSimContext {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     adapter_info: ActiveSimBackendInfo,
     pub(crate) heightfield_bgl: wgpu::BindGroupLayout,
-    pub(crate) heightfield_pipeline: wgpu::ComputePipeline,
+    heightfield_pipeline: OnceLock<wgpu::ComputePipeline>,
     pub(crate) cylindrical_bgl: wgpu::BindGroupLayout,
-    pub(crate) cylindrical_pipeline: wgpu::ComputePipeline,
+    cylindrical_pipeline: OnceLock<wgpu::ComputePipeline>,
     pub(crate) tridexel_bgl: wgpu::BindGroupLayout,
-    pub(crate) tridexel_pipeline: wgpu::ComputePipeline,
+    tridexel_pipeline: OnceLock<wgpu::ComputePipeline>,
     tridexel_threadmill_pipeline: OnceLock<wgpu::ComputePipeline>,
     tridexel_oriented_pipeline: OnceLock<wgpu::ComputePipeline>,
     tridexel_self_test: OnceLock<Result<(), String>>,
@@ -53,16 +58,17 @@ pub struct GpuSimContext {
     pub(crate) bvh_cyl_bgl: wgpu::BindGroupLayout,
     pub(crate) bvh_hf_bgl: wgpu::BindGroupLayout,
     pub(crate) bvh_closest_bgl: wgpu::BindGroupLayout,
-    pub(crate) bvh_tridexel_pipeline: wgpu::ComputePipeline,
-    pub(crate) bvh_cyl_pipeline: wgpu::ComputePipeline,
-    pub(crate) bvh_hf_pipeline: wgpu::ComputePipeline,
-    pub(crate) bvh_closest_pipeline: wgpu::ComputePipeline,
+    bvh_tridexel_pipeline: OnceLock<wgpu::ComputePipeline>,
+    bvh_cyl_pipeline: OnceLock<wgpu::ComputePipeline>,
+    bvh_hf_pipeline: OnceLock<wgpu::ComputePipeline>,
+    bvh_closest_pipeline: OnceLock<wgpu::ComputePipeline>,
+    metrics_common_bgl: wgpu::BindGroupLayout,
     pub(crate) metrics_hf_bgl: wgpu::BindGroupLayout,
     pub(crate) metrics_cyl_bgl: wgpu::BindGroupLayout,
     pub(crate) metrics_td_bgl: wgpu::BindGroupLayout,
-    pub(crate) metrics_hf_pipeline: wgpu::ComputePipeline,
-    pub(crate) metrics_cyl_pipeline: wgpu::ComputePipeline,
-    pub(crate) metrics_td_pipeline: wgpu::ComputePipeline,
+    metrics_hf_pipeline: OnceLock<wgpu::ComputePipeline>,
+    metrics_cyl_pipeline: OnceLock<wgpu::ComputePipeline>,
+    metrics_td_pipeline: OnceLock<wgpu::ComputePipeline>,
     pub(crate) metrics_scratch: Mutex<MetricsScratchBuffers>,
 }
 
@@ -76,38 +82,29 @@ impl std::fmt::Debug for GpuSimContext {
 
 impl GpuSimContext {
     /// Creates a [`GpuSimContext`] sharing an existing `wgpu::Device` & `wgpu::Queue`
-    /// (e.g., from `eframe`/`ViewportRenderer`) and pre-compiles all compute pipelines.
+    /// (e.g., from `eframe`/`ViewportRenderer`). Bind group layouts and small metrology scratch
+    /// buffers are created immediately; WGSL compute pipelines compile lazily on first use.
     pub fn from_shared(
         device: Arc<wgpu::Device>,
         queue: Arc<wgpu::Queue>,
         adapter_info: ActiveSimBackendInfo,
     ) -> Self {
-        let (
-            (heightfield_bgl, heightfield_pipeline),
-            (cylindrical_bgl, cylindrical_pipeline),
-            (tridexel_bgl, tridexel_pipeline),
-            bvh,
-            met,
-        ) = with_pipeline_compile_lock(|| {
-            (
-                build_heightfield_pipeline(&device),
-                build_cylindrical_pipeline(&device),
-                build_tridexel_pipeline(&device),
-                build_bvh_pipelines(&device),
-                build_metrics_pipelines(&device),
-            )
-        });
+        let heightfield_bgl = build_heightfield_bgl(&device);
+        let cylindrical_bgl = build_cylindrical_bgl(&device);
+        let tridexel_bgl = build_tridexel_bgl(&device);
+        let bvh = build_bvh_layouts(&device);
+        let met = build_metrics_layouts(&device);
 
         Self {
             device,
             queue,
             adapter_info,
             heightfield_bgl,
-            heightfield_pipeline,
+            heightfield_pipeline: OnceLock::new(),
             cylindrical_bgl,
-            cylindrical_pipeline,
+            cylindrical_pipeline: OnceLock::new(),
             tridexel_bgl,
-            tridexel_pipeline,
+            tridexel_pipeline: OnceLock::new(),
             tridexel_threadmill_pipeline: OnceLock::new(),
             tridexel_oriented_pipeline: OnceLock::new(),
             tridexel_self_test: OnceLock::new(),
@@ -116,16 +113,17 @@ impl GpuSimContext {
             bvh_cyl_bgl: bvh.cyl_bgl,
             bvh_hf_bgl: bvh.hf_bgl,
             bvh_closest_bgl: bvh.closest_bgl,
-            bvh_tridexel_pipeline: bvh.td_pipeline,
-            bvh_cyl_pipeline: bvh.cyl_pipeline,
-            bvh_hf_pipeline: bvh.hf_pipeline,
-            bvh_closest_pipeline: bvh.closest_pipeline,
+            bvh_tridexel_pipeline: OnceLock::new(),
+            bvh_cyl_pipeline: OnceLock::new(),
+            bvh_hf_pipeline: OnceLock::new(),
+            bvh_closest_pipeline: OnceLock::new(),
+            metrics_common_bgl: met.common_bgl,
             metrics_hf_bgl: met.hf_bgl,
             metrics_cyl_bgl: met.cyl_bgl,
             metrics_td_bgl: met.td_bgl,
-            metrics_hf_pipeline: met.hf_pipeline,
-            metrics_cyl_pipeline: met.cyl_pipeline,
-            metrics_td_pipeline: met.td_pipeline,
+            metrics_hf_pipeline: OnceLock::new(),
+            metrics_cyl_pipeline: OnceLock::new(),
+            metrics_td_pipeline: OnceLock::new(),
             metrics_scratch: Mutex::new(met.scratch),
         }
     }
@@ -188,14 +186,6 @@ impl GpuSimContext {
             Arc::new(queue),
             adapter_info,
         ));
-        if let Err(err) = ctx.verify_tridexel_pipeline() {
-            eprintln!(
-                "[chip-stock] GPU Tri-Dexel self-test FAILED (adapter={}, backend={}): {err}; \
-                 disabling headless GPU compute context",
-                ctx.adapter_info.adapter_name, ctx.adapter_info.backend_api
-            );
-            return None;
-        }
 
         Some((ctx, backend))
     }
@@ -267,6 +257,146 @@ impl GpuSimContext {
     #[inline]
     pub fn adapter_info(&self) -> &ActiveSimBackendInfo {
         &self.adapter_info
+    }
+
+    /// Lazily compiles and caches the 2.5D Heightfield sweep compute pipeline.
+    pub(crate) fn heightfield_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.heightfield_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_heightfield_pipeline(&self.device, &self.heightfield_bgl)
+            })
+        })
+    }
+
+    /// Lazily compiles and caches the 4th-axis Cylindrical sweep compute pipeline.
+    pub(crate) fn cylindrical_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.cylindrical_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_cylindrical_pipeline(&self.device, &self.cylindrical_bgl)
+            })
+        })
+    }
+
+    /// Lazily compiles and caches the standard 3-axis/indexed Tri-Dexel sweep compute pipeline
+    /// (`main` in `tridexel_sweep.wgsl`).
+    pub(crate) fn tridexel_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.tridexel_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_tridexel_entry_pipeline(
+                    &self.device,
+                    &self.tridexel_bgl,
+                    "chip_tridexel_sweep_wgsl",
+                    "chip_td_sweep_layout",
+                    "chip_td_sweep_pipeline",
+                    "main",
+                )
+            })
+        })
+    }
+
+    /// Lazily compiles and caches the BVH Tri-Dexel target rasterization pipeline.
+    pub(crate) fn bvh_tridexel_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.bvh_tridexel_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_bvh_entry_pipeline(
+                    &self.device,
+                    &self.bvh_common_bgl,
+                    &self.bvh_td_bgl,
+                    "chip_bvh_td_pipe",
+                    "rasterize_tridexel_plane",
+                )
+            })
+        })
+    }
+
+    /// Lazily compiles and caches the BVH Cylindrical target rasterization pipeline.
+    pub(crate) fn bvh_cyl_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.bvh_cyl_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_bvh_entry_pipeline(
+                    &self.device,
+                    &self.bvh_common_bgl,
+                    &self.bvh_cyl_bgl,
+                    "chip_bvh_cyl_pipe",
+                    "rasterize_cylindrical_target",
+                )
+            })
+        })
+    }
+
+    /// Lazily compiles and caches the BVH Heightfield target rasterization pipeline.
+    pub(crate) fn bvh_hf_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.bvh_hf_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_bvh_entry_pipeline(
+                    &self.device,
+                    &self.bvh_common_bgl,
+                    &self.bvh_hf_bgl,
+                    "chip_bvh_hf_pipe",
+                    "rasterize_heightfield_target",
+                )
+            })
+        })
+    }
+
+    /// Lazily compiles and caches the BVH closest-point distance query pipeline.
+    pub(crate) fn bvh_closest_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.bvh_closest_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_bvh_entry_pipeline(
+                    &self.device,
+                    &self.bvh_common_bgl,
+                    &self.bvh_closest_bgl,
+                    "chip_bvh_closest_pipe",
+                    "closest_point_distance",
+                )
+            })
+        })
+    }
+
+    /// Lazily compiles and caches the Heightfield parallel-reduction metrology pipeline.
+    pub(crate) fn metrics_hf_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.metrics_hf_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_metrics_entry_pipeline(
+                    &self.device,
+                    &self.metrics_common_bgl,
+                    &self.metrics_hf_bgl,
+                    "chip_metrics_hf_pipe",
+                    "reduce_heightfield",
+                )
+            })
+        })
+    }
+
+    /// Lazily compiles and caches the Cylindrical parallel-reduction metrology pipeline.
+    pub(crate) fn metrics_cyl_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.metrics_cyl_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_metrics_entry_pipeline(
+                    &self.device,
+                    &self.metrics_common_bgl,
+                    &self.metrics_cyl_bgl,
+                    "chip_metrics_cyl_pipe",
+                    "reduce_cylindrical",
+                )
+            })
+        })
+    }
+
+    /// Lazily compiles and caches the Tri-Dexel parallel-reduction metrology pipeline.
+    pub(crate) fn metrics_td_pipeline(&self) -> &wgpu::ComputePipeline {
+        self.metrics_td_pipeline.get_or_init(|| {
+            with_pipeline_compile_lock(|| {
+                build_metrics_entry_pipeline(
+                    &self.device,
+                    &self.metrics_common_bgl,
+                    &self.metrics_td_bgl,
+                    "chip_metrics_td_pipe",
+                    "reduce_tridexel",
+                )
+            })
+        })
     }
 
     /// Lazily compiles and caches the cardinal ThreadMill Tri-Dexel sweep pipeline
@@ -487,16 +617,9 @@ fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn build_heightfield_pipeline(
-    device: &wgpu::Device,
-) -> (wgpu::BindGroupLayout, wgpu::ComputePipeline) {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("chip_heightfield_sweep_wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("heightfield_sweep.wgsl").into()),
-    });
-
+fn build_heightfield_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     // 1 uniform + 8 storage buffers (within WebGPU default limit of 8 storage buffers/stage)
-    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("chip_hf_sweep_bgl"),
         entries: &[
             uniform_entry(0),        // HeightfieldUniforms
@@ -509,36 +632,37 @@ fn build_heightfield_pipeline(
             storage_entry(7, true),  // tile_data (ro: offsets + chord indices)
             storage_entry(8, false), // violations (rw atomic)
         ],
+    })
+}
+
+fn build_heightfield_pipeline(
+    device: &wgpu::Device,
+    bgl: &wgpu::BindGroupLayout,
+) -> wgpu::ComputePipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("chip_heightfield_sweep_wgsl"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("heightfield_sweep.wgsl").into()),
     });
 
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("chip_hf_sweep_layout"),
-        bind_group_layouts: &[Some(&bgl)],
+        bind_group_layouts: &[Some(bgl)],
         immediate_size: 0,
     });
 
-    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("chip_hf_sweep_pipeline"),
         layout: Some(&layout),
         module: &shader,
         entry_point: Some("main"),
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
-    });
-
-    (bgl, pipeline)
+    })
 }
 
-fn build_cylindrical_pipeline(
-    device: &wgpu::Device,
-) -> (wgpu::BindGroupLayout, wgpu::ComputePipeline) {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("chip_cylindrical_sweep_wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("cylindrical_sweep.wgsl").into()),
-    });
-
+fn build_cylindrical_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     // 1 uniform + 7 storage buffers (within WebGPU default limit of 8 storage buffers/stage)
-    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("chip_cyl_sweep_bgl"),
         entries: &[
             uniform_entry(0),        // CylindricalUniforms
@@ -550,36 +674,37 @@ fn build_cylindrical_pipeline(
             storage_entry(6, true),  // tile_data (ro: offsets + pose indices)
             storage_entry(7, false), // violations (rw atomic)
         ],
+    })
+}
+
+fn build_cylindrical_pipeline(
+    device: &wgpu::Device,
+    bgl: &wgpu::BindGroupLayout,
+) -> wgpu::ComputePipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("chip_cylindrical_sweep_wgsl"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("cylindrical_sweep.wgsl").into()),
     });
 
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("chip_cyl_sweep_layout"),
-        bind_group_layouts: &[Some(&bgl)],
+        bind_group_layouts: &[Some(bgl)],
         immediate_size: 0,
     });
 
-    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("chip_cyl_sweep_pipeline"),
         layout: Some(&layout),
         module: &shader,
         entry_point: Some("main"),
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
-    });
-
-    (bgl, pipeline)
+    })
 }
 
-fn build_tridexel_pipeline(
-    device: &wgpu::Device,
-) -> (wgpu::BindGroupLayout, wgpu::ComputePipeline) {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("chip_tridexel_sweep_wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("tridexel_sweep.wgsl").into()),
-    });
-
+fn build_tridexel_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     // 1 uniform + 8 storage buffers (strictly within WebGPU default limit of 8 storage buffers/stage)
-    let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("chip_td_sweep_bgl"),
         entries: &[
             uniform_entry(0),        // TriDexelPlaneUniforms
@@ -592,24 +717,7 @@ fn build_tridexel_pipeline(
             storage_entry(7, true),  // tile_data (ro)
             storage_entry(8, false), // accum_and_overflow (rw atomic)
         ],
-    });
-
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("chip_td_sweep_layout"),
-        bind_group_layouts: &[Some(&bgl)],
-        immediate_size: 0,
-    });
-
-    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("chip_td_sweep_pipeline"),
-        layout: Some(&layout),
-        module: &shader,
-        entry_point: Some("main"),
-        compilation_options: wgpu::PipelineCompilationOptions::default(),
-        cache: None,
-    });
-
-    (bgl, pipeline)
+    })
 }
 
 fn build_tridexel_entry_pipeline(
@@ -641,24 +749,15 @@ fn build_tridexel_entry_pipeline(
     })
 }
 
-struct BuiltBvhPipelines {
+struct BuiltBvhLayouts {
     common_bgl: wgpu::BindGroupLayout,
     td_bgl: wgpu::BindGroupLayout,
     cyl_bgl: wgpu::BindGroupLayout,
     hf_bgl: wgpu::BindGroupLayout,
     closest_bgl: wgpu::BindGroupLayout,
-    td_pipeline: wgpu::ComputePipeline,
-    cyl_pipeline: wgpu::ComputePipeline,
-    hf_pipeline: wgpu::ComputePipeline,
-    closest_pipeline: wgpu::ComputePipeline,
 }
 
-fn build_bvh_pipelines(device: &wgpu::Device) -> BuiltBvhPipelines {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("chip_bvh_distance_wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("bvh_distance.wgsl").into()),
-    });
-
+fn build_bvh_layouts(device: &wgpu::Device) -> BuiltBvhLayouts {
     let common_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("chip_bvh_common_bgl"),
         entries: &[
@@ -691,64 +790,50 @@ fn build_bvh_pipelines(device: &wgpu::Device) -> BuiltBvhPipelines {
         ],
     });
 
-    let make_pipe = |label: &str, entry: &str, group1: &wgpu::BindGroupLayout| {
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(label),
-            bind_group_layouts: &[Some(&common_bgl), Some(group1)],
-            immediate_size: 0,
-        });
-        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(label),
-            layout: Some(&layout),
-            module: &shader,
-            entry_point: Some(entry),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        })
-    };
-
-    let td_pipeline = make_pipe("chip_bvh_td_pipe", "rasterize_tridexel_plane", &td_bgl);
-    let cyl_pipeline = make_pipe(
-        "chip_bvh_cyl_pipe",
-        "rasterize_cylindrical_target",
-        &cyl_bgl,
-    );
-    let hf_pipeline = make_pipe("chip_bvh_hf_pipe", "rasterize_heightfield_target", &hf_bgl);
-    let closest_pipeline = make_pipe(
-        "chip_bvh_closest_pipe",
-        "closest_point_distance",
-        &closest_bgl,
-    );
-
-    BuiltBvhPipelines {
+    BuiltBvhLayouts {
         common_bgl,
         td_bgl,
         cyl_bgl,
         hf_bgl,
         closest_bgl,
-        td_pipeline,
-        cyl_pipeline,
-        hf_pipeline,
-        closest_pipeline,
     }
 }
 
-struct BuiltMetricsPipelines {
+fn build_bvh_entry_pipeline(
+    device: &wgpu::Device,
+    common_bgl: &wgpu::BindGroupLayout,
+    group1: &wgpu::BindGroupLayout,
+    label: &'static str,
+    entry: &'static str,
+) -> wgpu::ComputePipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("chip_bvh_distance_wgsl"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("bvh_distance.wgsl").into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(common_bgl), Some(group1)],
+        immediate_size: 0,
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        module: &shader,
+        entry_point: Some(entry),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    })
+}
+
+struct BuiltMetricsLayouts {
+    common_bgl: wgpu::BindGroupLayout,
     hf_bgl: wgpu::BindGroupLayout,
     cyl_bgl: wgpu::BindGroupLayout,
     td_bgl: wgpu::BindGroupLayout,
-    hf_pipeline: wgpu::ComputePipeline,
-    cyl_pipeline: wgpu::ComputePipeline,
-    td_pipeline: wgpu::ComputePipeline,
     scratch: MetricsScratchBuffers,
 }
 
-fn build_metrics_pipelines(device: &wgpu::Device) -> BuiltMetricsPipelines {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("chip_stock_metrics_wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("stock_metrics.wgsl").into()),
-    });
-
+fn build_metrics_layouts(device: &wgpu::Device) -> BuiltMetricsLayouts {
     let common_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("chip_metrics_common_bgl"),
         entries: &[
@@ -781,26 +866,6 @@ fn build_metrics_pipelines(device: &wgpu::Device) -> BuiltMetricsPipelines {
             storage_entry(8, true), // td_t_counts (ro)
         ],
     });
-
-    let make_pipe = |label: &str, entry: &str, group1: &wgpu::BindGroupLayout| {
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(label),
-            bind_group_layouts: &[Some(&common_bgl), Some(group1)],
-            immediate_size: 0,
-        });
-        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(label),
-            layout: Some(&layout),
-            module: &shader,
-            entry_point: Some(entry),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        })
-    };
-
-    let hf_pipeline = make_pipe("chip_metrics_hf_pipe", "reduce_heightfield", &hf_bgl);
-    let cyl_pipeline = make_pipe("chip_metrics_cyl_pipe", "reduce_cylindrical", &cyl_bgl);
-    let td_pipeline = make_pipe("chip_metrics_td_pipe", "reduce_tridexel", &td_bgl);
 
     let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("chip_metrics_uniforms"),
@@ -857,13 +922,11 @@ fn build_metrics_pipelines(device: &wgpu::Device) -> BuiltMetricsPipelines {
         ],
     });
 
-    BuiltMetricsPipelines {
+    BuiltMetricsLayouts {
+        common_bgl,
         hf_bgl,
         cyl_bgl,
         td_bgl,
-        hf_pipeline,
-        cyl_pipeline,
-        td_pipeline,
         scratch: MetricsScratchBuffers {
             uniform_buf,
             partials_buf,
@@ -873,6 +936,32 @@ fn build_metrics_pipelines(device: &wgpu::Device) -> BuiltMetricsPipelines {
             common_bg,
         },
     }
+}
+
+fn build_metrics_entry_pipeline(
+    device: &wgpu::Device,
+    common_bgl: &wgpu::BindGroupLayout,
+    group1: &wgpu::BindGroupLayout,
+    label: &'static str,
+    entry: &'static str,
+) -> wgpu::ComputePipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("chip_stock_metrics_wgsl"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("stock_metrics.wgsl").into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(common_bgl), Some(group1)],
+        immediate_size: 0,
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        module: &shader,
+        entry_point: Some(entry),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    })
 }
 
 /// Reusable GPU storage buffer that grows geometrically to avoid per-batch allocations.
@@ -1214,5 +1303,47 @@ mod tests {
         for (label, src) in shaders {
             assert_fxc_safe_wgsl(label, src);
         }
+    }
+
+    #[test]
+    fn try_new_headless_defers_pipeline_compilation_until_first_use() {
+        let Some(ctx) = super::GpuSimContext::try_new_headless() else {
+            return;
+        };
+        assert!(
+            ctx.heightfield_pipeline.get().is_none(),
+            "heightfield pipeline must stay lazy until first heightfield sweep"
+        );
+        assert!(
+            ctx.cylindrical_pipeline.get().is_none(),
+            "cylindrical pipeline must stay lazy until first cylindrical sweep"
+        );
+        assert!(
+            ctx.tridexel_pipeline.get().is_none(),
+            "tridexel pipeline must stay lazy until first tridexel sweep/self-test"
+        );
+        assert!(
+            ctx.tridexel_self_test.get().is_none(),
+            "tridexel self-test must stay lazy until tridexel is actually requested"
+        );
+        assert!(
+            ctx.bvh_tridexel_pipeline.get().is_none()
+                && ctx.bvh_cyl_pipeline.get().is_none()
+                && ctx.bvh_hf_pipeline.get().is_none()
+                && ctx.bvh_closest_pipeline.get().is_none(),
+            "BVH rasterization/distance pipelines must stay lazy until first use"
+        );
+        assert!(
+            ctx.metrics_hf_pipeline.get().is_none()
+                && ctx.metrics_cyl_pipeline.get().is_none()
+                && ctx.metrics_td_pipeline.get().is_none(),
+            "metrics pipelines must stay lazy until first use"
+        );
+
+        // Requesting only Heightfield sweep compiles ONLY the Heightfield pipeline.
+        let _ = ctx.heightfield_pipeline();
+        assert!(ctx.heightfield_pipeline.get().is_some());
+        assert!(ctx.tridexel_pipeline.get().is_none());
+        assert!(ctx.cylindrical_pipeline.get().is_none());
     }
 }

@@ -129,13 +129,17 @@ impl ChipCutterApp {
                 let _ = reply_tx.send(GuiMcpResponse::Tool(res));
                 return;
             }
-            // 2. Non-blocking heavy pipeline tools (`generate` & `simulate`)
+            // 2. Non-blocking heavy pipeline tools (`generate`, `simulate`, `build_gcode`, `verify_gcode`)
             "generate" => {
                 self.dispatch_mcp_generate(ctx, &args, reply_tx);
                 return;
             }
             "simulate" if !is_simulate_query_only => {
                 self.dispatch_mcp_simulate(ctx, &args, reply_tx);
+                return;
+            }
+            "build_gcode" | "verify_gcode" => {
+                self.dispatch_mcp_background_tool(ctx, name, args, reply_tx);
                 return;
             }
             _ => {}

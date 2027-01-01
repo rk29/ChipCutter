@@ -317,7 +317,7 @@ impl GpuSimContext {
                     label: Some("chip_bvh_td_pass"),
                     timestamp_writes: None,
                 });
-                pass.set_pipeline(&self.bvh_tridexel_pipeline);
+                pass.set_pipeline(self.bvh_tridexel_pipeline());
                 pass.set_bind_group(0, &common_bgs[ax], &[]);
                 pass.set_bind_group(1, &td_bgs[ax], &[]);
                 pass.dispatch_workgroups(
@@ -565,7 +565,7 @@ impl GpuSimContext {
                 label: Some("chip_bvh_cyl_pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.bvh_cyl_pipeline);
+            pass.set_pipeline(self.bvh_cyl_pipeline());
             pass.set_bind_group(0, &common_bg, &[]);
             pass.set_bind_group(1, &cyl_bg, &[]);
             pass.dispatch_workgroups(
@@ -697,7 +697,7 @@ impl GpuSimContext {
                 label: Some("chip_bvh_hf_pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.bvh_hf_pipeline);
+            pass.set_pipeline(self.bvh_hf_pipeline());
             pass.set_bind_group(0, &common_bg, &[]);
             pass.set_bind_group(1, &hf_bg, &[]);
             pass.dispatch_workgroups(
@@ -804,7 +804,7 @@ impl GpuSimContext {
                 label: Some("chip_bvh_closest_pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.bvh_closest_pipeline);
+            pass.set_pipeline(self.bvh_closest_pipeline());
             pass.set_bind_group(0, &common_bg, &[]);
             pass.set_bind_group(1, &io_bg, &[]);
             pass.dispatch_workgroups(points.len().div_ceil(64) as u32, 1, 1);

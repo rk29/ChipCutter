@@ -536,7 +536,7 @@ impl GpuCylindricalState {
                 label: Some("chip_cyl_sweep_pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.ctx.cylindrical_pipeline);
+            pass.set_pipeline(self.ctx.cylindrical_pipeline());
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.dispatch_workgroups(self.tiles_theta as u32, self.tiles_u as u32, 1);
         }

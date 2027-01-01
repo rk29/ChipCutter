@@ -357,7 +357,7 @@ impl GpuHeightfieldState {
                 label: Some("chip_hf_sweep_pass"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.ctx.heightfield_pipeline);
+            pass.set_pipeline(self.ctx.heightfield_pipeline());
             pass.set_bind_group(0, &self.bind_group, &[]);
             pass.dispatch_workgroups(self.tiles_x as u32, self.tiles_y as u32, 1);
         }

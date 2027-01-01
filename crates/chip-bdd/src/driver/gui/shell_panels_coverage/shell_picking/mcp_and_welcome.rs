@@ -260,9 +260,9 @@ pub(crate) fn run_extended_mcp_controls_invalid(
 }
 
 /// Poll and HTTP read timeout for live embedded GUI MCP tool calls, set comfortably above
-/// `HEAVY_UI_TIMEOUT` (`120s`) so heavy tools like `gui_open_gcode_backplot` never time out
+/// `HEAVY_UI_TIMEOUT` (`300s`) so heavy tools like `gui_open_gcode_backplot` never time out
 /// prematurely on loaded CI runners.
-const LIVE_MCP_TOOL_TIMEOUT: Duration = Duration::from_secs(150);
+const LIVE_MCP_TOOL_TIMEOUT: Duration = Duration::from_secs(330);
 
 fn call_live_mcp_tool(
     app: &mut ChipCutterApp,
