@@ -1,8 +1,8 @@
 [Roadmap](../../specs/10-roadmap.md) | [Backlog](../../BACKLOG.md)
 
-# Phase 64 — Friendly Operation Inspector, Dedicated Backplot Tabs, & Portable Tabbed Machine/Post Definitions (Completed — p64-m1–p64-m5)
+# Phase 64 — Friendly Operation Inspector, Dedicated Backplot Tabs, & Portable Tabbed Machine/Post/Tool Definitions (p64-m1–p64-m5 Complete; Addendum p64-m6–p64-m8 Planned)
 
-**Bottom Line:** Phase 64 delivers three cohesive desktop UX, external G-code verification, and portable profile-management capabilities across five sequential milestones (`p64-m1`–`p64-m5`) while keeping Live CAD Auto-Reload & Diff Preview unscheduled in [`BACKLOG.md`](../../BACKLOG.md). Unifying external G-code backplotting and machine/post editing onto a single **4-kind `WorkspaceTab` document architecture** (`CamProject`, `GCodeBackplot`, `MachineDefinition`, `PostProfile`) provides first-class tabs for external NC programs, machine definitions, and post-processors; copy-on-write auto-forking of strictly read-only built-in presets on first edit; unambiguous typed `MachineRef` and `PostProfileRef` references (`PresetId` vs. mutually exclusive external `.machine.toml` / `.post.toml` `File` paths) with transitive `.chipz` archiving; machine preamble/postamble G-code overrides with explicit post-switch divergence prompts; dedicated `[NC]` backplot tabs free of CAM chrome leaks; and a friendly Operation Inspector with a pinned Summary & Health Strip, procedural `ThemeTokens` diagrams, strategy-first `[Passes]` ordering, and progressive disclosure — all with **zero new external Rust crates**, **zero `chip-post <-> chip-machines` coupling**, **zero `.chip.toml` schema-version breaks**, **`0 / 0 / 0 / 0` command encapsulation preserved**, and **`20 / 20` workspace crates maintained `>= 80.0%` live LLVM line coverage**.
+**Bottom Line:** Phase 64 delivers cohesive desktop UX, external G-code verification, and portable profile-management capabilities across five completed milestones (`p64-m1`–`p64-m5`) plus a three-milestone Addendum (`p64-m6`–`p64-m8`), while keeping Live CAD Auto-Reload & Diff Preview unscheduled in [`BACKLOG.md`](../../BACKLOG.md). Unifying external G-code backplotting, machine/post editing, and (in the Addendum) Tool Library editing onto a single **5-kind `WorkspaceTab` document architecture** (`CamProject`, `GCodeBackplot`, `MachineDefinition`, `PostProfile`, `ToolLibrary`) provides first-class tabs for external NC programs, machine definitions, post-processors, and portable `.tools.toml` tool libraries; copy-on-write auto-forking of strictly read-only built-in presets on first edit; unambiguous typed `MachineRef` and `PostProfileRef` references (`PresetId` vs. mutually exclusive external `.machine.toml` / `.post.toml` `File` paths) plus optional portable `ProjectDocument::tools_file` with transitive `.chipz` archiving; machine preamble/postamble G-code overrides with explicit post-switch divergence prompts; dedicated `[NC]` backplot tabs free of CAM chrome leaks; single-document `[M]`/`[P]` tabs driven by menu submenus, first-time `Save -> Save As`, and forked built-in Apply-to-Setups prompts; and a friendly Operation Inspector with a pinned Summary & Health Strip, plain-English procedural `ThemeTokens` diagrams (including angle-accurate chamfer bevels and finish-stepdown bands), strategy-first `[Passes]` ordering, and progressive disclosure — all with **zero new external Rust crates**, **zero `chip-post <-> chip-machines` coupling**, **zero `.chip.toml` schema-version breaks**, **`0 / 0 / 0 / 0` command encapsulation preserved**, and **`20 / 20` workspace crates maintained `>= 80.0%` live LLVM line coverage**.
 
 ---
 
@@ -43,20 +43,25 @@ Every layer of ChipCutter — Rust domain types, TOML serialization, CLI flags, 
 - **Procedural `ThemeTokens`-Only `egui::Painter` Diagrams (`crates/chip-gui/src/widgets/diagrams.rs`):** Fixed-height (`<= 1 px` 10-frame drift), zero exotic Unicode glyphs, Dark & Light WCAG-AA contrast across four schematics: (1) Z-Height Clearance Stack / 4th-axis concentric radial clearance diagram on `[Heights]`, (2) Cut Engagement, Stepdown/Stepover, 3D cusp, & chamfer bevel schematic on `[Passes]`, (3) Compact Spindle Load & Tip Deflection meter bars on `[Tool]` / `Machinability`, and (4) Entry, Ramp, Lead-In, & Seam Overlap schematic on `[Linking]`.
 - **Strategy-First `[Passes]` Ordering & Progressive Disclosure:** Places the strategy-specific primary card first on `[Passes]` ahead of `Depth Passes & Stock to Leave`, collapses secondary/advanced cards by default unless active or overridden (`Advanced Feeds & Overrides`, `Rest Machining`, `4th-Axis Indexing / Wrapping`, `Holding Tabs`, 3D kernel tuning, `Toolpath Geometry & Clearance Inspector`), and updates `GuiDriver` (`crates/chip-bdd/src/driver/gui/inspector_coverage/operation_inspector.rs`) to expand disclosure cards cleanly (`0` `.feature` removals).
 
+### 2.4 Phase 64 Addendum: Diagram Clarity, Single-Document Machine/Post Tabs, & First-Class Tool Library `[T]` Tabs (`p64-m6`–`p64-m8`, Planned)
+- **Cut Engagement Diagram Clarity (`p64-m6`):** Render both the workpiece chamfer bevel and blue (`tok.accent`) tapered V-cutter at the actual `chamfer_angle_deg` / `included_angle_deg` slope so the cutter flank sits flush along the bevel; replace `"ap"` / `"ae"` / `"ae/D"` shorthand with plain-English ASCII labels (`Stepdown`, `Floor`, `Stepover`, `Wall`, `Cusp`); and wire `finish_stepdown_mm` / `finish_passes` from Facing and 2.5D strategies into `CutEngagementDiagramData` with a distinct finish-pass band and readout.
+- **Single-Document `[M]` / `[P]` Tabs, Submenus, First-Time `Save -> Save As`, & Apply-to-Setups Prompt (`p64-m6`):** Convert `Setup -> Machine Manager` (and symmetric `Post -> Post-Processor`) into preset submenus (`Current`, built-in/custom presets, `Load ... File`), remove the redundant left sidebar from `[M]` and `[P]` tabs, rename Setup Inspector's `"Manage Machines…"` button to **`Edit`** alongside **`Link .machine.toml File...`**, trigger `Save As...` (displaying the saved path or `"Unsaved"`) on first-time `Save` when `file_path.is_none()`, and show a bounded `ModalShell` Apply-to-Setups confirmation dialog listing every affected setup by name when saving a machine forked from a built-in.
+- **Unified 5-Kind `WorkspaceTab` & First-Class `[T]` Tool Library Document Tabs (`p64-m7`):** Add `ToolLibraryCommand::{SaveToolLibraryToFile, LoadToolLibraryFromFile}` and optional portable `ProjectDocument::tools_file` with `.chipz` `tools/*.tools.toml` archiving (preserving embedded `ProjectDocument::tools` losslessly), extract `ToolLibraryTab` state and handlers into a dedicated `crates/chip-gui/src/app/tool_library_tab.rs` (`< 2,500` LOC ceiling), migrate `ToolLibraryModalState` out of `ModalShell` into a first-class `[T]` tab with copy-on-write built-in auto-forking, first-time `Save -> Save As (.tools.toml)`, per-tab Undo/Redo, dirty close prompts, Fusion 360 import, `Tools` / `Edit -> Tool Library` submenu, and all `9` GUI entry points rewired.
+
 ---
 
-## 3. Verified Baseline (`v0.63.0` / Phase 63) vs. Phase 64 Target
+## 3. Verified Baseline (`v0.63.0` / `p64-m5`) vs. Phase 64 Addendum Target (`p64-m8`)
 
-| Metric | Baseline (`p63-m5`) | Phase 64 Target (`p64-m5`) |
-| :--- | :--- | :--- |
-| Desktop document tab kinds | `1` (`ProjectTab` only; backplot hijacks CAM tab; Machine/Post locked in modals) | **`4` (`CamProject`, `GCodeBackplot`, `MachineDefinition`, `PostProfile`)** |
-| Profile reference typing (`MachineRef` / `PostProfileRef`) | Untyped `String` IDs only; no relative `.machine.toml` / `.post.toml` linking | **Strongly typed `PresetId` vs. mutually exclusive `File` across TOML/CLI/MCP/GUI** |
-| Machine preamble/postamble G-code overrides | Not supported; post-processor switches blind to custom machine headers | **Display, custom override, reset, & post-switch divergence prompt across GUI/CLI/MCP** |
-| Operation Inspector visual hierarchy | Flat text forms; no pinned strip; advanced cards expanded inline | **Pinned Summary Strip + `4` procedural `ThemeTokens` diagrams + strategy-first `[Passes]` + progressive disclosure** |
-| Pre-existing `.feature` edits | `194` pre-existing `.feature` files | **Strictly `9` user-approved modal-to-editor-tab prose updates (`p64-m2`); `0` removals; `4` new domain `.feature` files** |
-| Active BDD scenarios & `@ignore` count | `2,276` Active (`0` `@ignore`) | **`2,375` Active (`+99`, `1,308` outline rows, `198` `.feature` files; `6,380/6,380` per seed = `19,140/19,140` across 3 seeds; `0` `@ignore`, `0` `@disabled`, `0` NYS)** |
-| Live 4-backend LLVM coverage (`20` crates) | `20 / 20 >= 80.0%` L (`All 20: 84.03%` L / `63.96%` B) | **`20 / 20 >= 80.0%` L maintained (`Core 18: 83.26%` L / `63.91%` B; `All 20: 83.80%` L / `63.85%` B; `4/20 >= 80.0%` B; `5/5` exact proofs, `0` double-counting)** |
-| Static, encapsulation, & LOC guards | `19/19` `honesty_guards`, `7/7` `command_encapsulation_guard` (`0/0/0/0`), `0` files `> 2,500` LOC | **`19/19` `honesty_guards` at `0` allowlists, `7/7` encapsulation (`0/0/0/0`, `1,373` cmd/query), `5/5` `ui_hygiene_guards`, `0` files `> 2,500` LOC (max `2,438`), `0` new crates** |
+| Metric | Baseline (`p63-m5`) | Core Complete (`p64-m5`) | Addendum Target (`p64-m8`) |
+| :--- | :--- | :--- | :--- |
+| Desktop document tab kinds | `1` (`ProjectTab` only; backplot hijacks CAM tab; Machine/Post/Tools locked in modals) | `4` (`CamProject`, `GCodeBackplot`, `MachineDefinition`, `PostProfile`) | **`5` (`CamProject`, `GCodeBackplot`, `MachineDefinition`, `PostProfile`, `ToolLibrary`)** |
+| Profile & tool file linking | Untyped `String` IDs only; no relative `.machine.toml` / `.post.toml` / `.tools.toml` linking | Typed `MachineRef` / `PostProfileRef` (`PresetId` vs. `File`) + transitive `.chipz` | **Adds optional portable `ProjectDocument::tools_file` + `.chipz` `tools/*.tools.toml` & `ToolLibraryCommand` file I/O** |
+| Machine/Post tab UX & preamble controls | Modal dialogs; post switches blind to custom machine headers | Tabbed editors with preamble/postamble overrides & post-switch divergence prompt | **Single-document `[M]`/`[P]` tabs (no sidebar), menu submenus, Setup `Edit` + `Link`, first-time `Save -> Save As`, forked Apply-to-Setups dialog** |
+| Operation Inspector visual hierarchy | Flat text forms; no pinned strip; advanced cards expanded inline | Pinned Summary Strip + `4` `ThemeTokens` diagrams + strategy-first `[Passes]` + disclosure | **Angle-accurate chamfer bevel/cutter, plain-English `Stepdown`/`Stepover` labels, Facing/2.5D finish-pass band** |
+| Pre-existing `.feature` edits | `194` pre-existing `.feature` files | `9` user-approved modal-to-editor-tab updates (`p64-m2`); `0` removals; `4` new files | **Adds pending user-approved updates: `1` outline (`2` rows, `p64-m6`) + `20` scenarios across `4` files (`p64-m7`); `0` removals; `2` new files** |
+| Active BDD scenarios & `@ignore` count | `2,276` Active (`0` `@ignore`) | `2,375` Active (`+99`, `198` `.feature` files; `6,380/6,380` per seed; `0` `@ignore`) | **`2,411` Active (`+36` Addendum, `200` `.feature` files; `0` `@ignore`, `0` `@disabled`, `0` NYS across 4 drivers × 3 seeds)** |
+| Live 4-backend LLVM coverage (`20` crates) | `20 / 20 >= 80.0%` L (`All 20: 84.03%` L / `63.96%` B) | `20 / 20 >= 80.0%` L (`Core 18: 83.26%` L / `63.91%` B; `All 20: 83.80%` L / `63.85%` B) | **`20 / 20 >= 80.0%` L maintained (`5/5` exact proofs, `0` double-counting)** |
+| Static, encapsulation, & LOC guards | `19/19` `honesty_guards`, `7/7` encapsulation (`0/0/0/0`), `0` files `> 2,500` LOC | `19/19` `honesty_guards`, `7/7` (`0/0/0/0`, `1,373` cmd/query), `5/5` `ui_hygiene_guards`, max `2,438` LOC | **`19/19` `honesty_guards` at `0` allowlists, `7/7` (`0/0/0/0`), `5/5` `ui_hygiene_guards`, `0` files `> 2,500` LOC, `0` new crates** |
 
 ---
 
@@ -65,50 +70,61 @@ Every layer of ChipCutter — Rust domain types, TOML serialization, CLI flags, 
 ```text
 main (v0.63.0 + Phase 64 planning baseline)
  │
- ├── Wave 1 (p64-m1 — Portable Profile Refs, .chipz Transitive Archiving, & Preamble Core):
- │    crates/{chip-tools, chip-machines, chip-post, chip-cam, chip-project, chip-cli, chip-mcp, chip-bdd}/,
- │    docs/cli-reference.{md,html}, skills/chipcutter-cli/,
- │    behavior/post/machine_preamble_and_portable_profile_refs.feature
+ ├── Wave 1–5 (p64-m1–p64-m5 — COMPLETE):
+ │    Portable Machine/Post Refs & Preamble Core -> 4-Kind WorkspaceTab & [M]/[P] Tabs ->
+ │    Dedicated [NC] Backplot Tabs -> Friendly Operation Inspector -> Core Convergence Gate
  │
- ├── Wave 2 (p64-m2 — Unified 4-Kind WorkspaceTab Shell & First-Class Machine/Post Tabs):
- │    crates/chip-gui/src/{app/, panels/machine_manager/, panels/post_profile_inspector.rs, widgets/},
- │    behavior/gui/machine_and_post_editor_tabs.feature,
- │    user-approved prose update on 9 scenarios in inspectors_and_modals.feature & desktop_camera_navigation_and_panels.feature,
+ ├── Wave 6 (p64-m6 — Cut Engagement Diagram Clarity & Single-Document Machine/Post Tab UX):
+ │    crates/chip-gui/src/{widgets/diagrams.rs, panels/operation_inspector/passes_tab/mod.rs,
+ │    panels/setup_inspector/mod.rs, panels/machine_manager/, panels/post_profile_inspector.rs,
+ │    app/{menus.rs, machine_post_tabs.rs, modals.rs}},
+ │    behavior/gui/machine_tab_save_as_and_diagram_clarity.feature,
+ │    pending user-approved update on 1 Scenario Outline (2 rows) in machine_and_post_editor_tabs.feature,
  │    crates/chip-bdd/
  │
- ├── Wave 3 (p64-m3 — Dedicated [NC] Backplot Tabs & Ergonomic Workspace):
- │    crates/chip-project/src/backplot.rs,
- │    crates/chip-gui/src/{app/, panels/backplot_inspector.rs, panels/backplot_listing.rs},
- │    behavior/gui/dedicated_backplot_tabs_and_workspace.feature,
+ ├── Wave 7 (p64-m7 — First-Class Tool Library [T] Document Tabs & Portable .tools.toml):
+ │    crates/{chip-tools, chip-project, chip-cli, chip-mcp}/,
+ │    crates/chip-gui/src/{app/tool_library_tab.rs, app/{tabs.rs, tab_bar.rs, menus.rs, toolbar.rs,
+ │    commands.rs, pane_behavior.rs, machine_post_tabs.rs, modals.rs, self_test.rs, headless_api/},
+ │    panels/tool_library/, panels/operation_inspector/tool_tab.rs},
+ │    behavior/gui/tool_library_editor_tabs.feature,
+ │    pending user-approved wording update on 20 scenarios across 4 pre-existing .feature files,
  │    crates/chip-bdd/
  │
- ├── Wave 4 (p64-m4 — Friendly Operation Inspector Summary Strip, Diagrams, & Progressive Disclosure):
- │    crates/chip-gui/src/{widgets/diagrams.rs, panels/operation_inspector/},
- │    behavior/gui/friendly_operation_inspector_visuals.feature,
- │    crates/chip-bdd/
- │
- └── Wave 5 (p64-m5 — Convergence Gate, 4-Driver x 3-Seed + Live LLVM Coverage, & Docs):
+ └── Wave 8 (p64-m8 — Addendum Convergence Gate, 4-Driver x 3-Seed + Live LLVM Coverage, & Docs):
       Workspace-wide verification, docs/{bdd-coverage.json, progression.html, progression-analysis.md, bdd-step-graph.html},
-      specs/{07,08,09,10,12,13}, plans/p064-desktop-ux-backplot-and-portable-profiles/000-overview.md
+      specs/{04,07,08,09,10,12,13}, plans/p064-desktop-ux-backplot-and-portable-profiles/000-overview.md
 ```
 
-| Milestone | Wave | Branch / Worktree | Incoming `.feature` File Untagged | Primary Crates / Surfaces |
-| :--- | :---: | :--- | :--- | :--- |
-| `p64-m1` | 1 | `phase-64-m1` / `../ChipCutter-wt-p64-m1` | `behavior/post/machine_preamble_and_portable_profile_refs.feature` (`16` scenarios / `26` expanded rows) | `chip-tools`, `chip-machines`, `chip-post`, `chip-cam`, `chip-project`, `chip-cli`, `chip-mcp`, `chip-bdd` |
-| `p64-m2` | 2 | `phase-64-m2` / `../ChipCutter-wt-p64-m2` | `behavior/gui/machine_and_post_editor_tabs.feature` (`11` scenarios / `22` expanded rows) + `9` approved modal-to-tab updates | `chip-gui`, `chip-bdd` |
-| `p64-m3` | 3 | `phase-64-m3` / `../ChipCutter-wt-p64-m3` | `behavior/gui/dedicated_backplot_tabs_and_workspace.feature` (`16` scenarios / `23` expanded rows) | `chip-project`, `chip-gui`, `chip-bdd` |
-| `p64-m4` | 4 | `phase-64-m4` / `../ChipCutter-wt-p64-m4` | `behavior/gui/friendly_operation_inspector_visuals.feature` (`7` scenarios / `28` expanded rows) | `chip-gui`, `chip-bdd` |
-| `p64-m5` | 5 | `phase-64-m5` / `../ChipCutter-wt-p64-m5` | `0` (`0` `@ignore` gate) | Workspace-wide, `docs/`, `specs/`, `skills/chipcutter-cli/` |
+| Milestone | Wave | Status | Branch / Worktree | Incoming `.feature` File Untagged | Primary Crates / Surfaces |
+| :--- | :---: | :---: | :--- | :--- | :--- |
+| `p64-m1` | 1 | Complete | `phase-64-m1` / `../ChipCutter-wt-p64-m1` | `behavior/post/machine_preamble_and_portable_profile_refs.feature` (`16` scenarios / `26` expanded rows) | `chip-tools`, `chip-machines`, `chip-post`, `chip-cam`, `chip-project`, `chip-cli`, `chip-mcp`, `chip-bdd` |
+| `p64-m2` | 2 | Complete | `phase-64-m2` / `../ChipCutter-wt-p64-m2` | `behavior/gui/machine_and_post_editor_tabs.feature` (`11` scenarios / `22` expanded rows) + `9` approved modal-to-tab updates | `chip-gui`, `chip-bdd` |
+| `p64-m3` | 3 | Complete | `phase-64-m3` / `../ChipCutter-wt-p64-m3` | `behavior/gui/dedicated_backplot_tabs_and_workspace.feature` (`16` scenarios / `23` expanded rows) | `chip-project`, `chip-gui`, `chip-bdd` |
+| `p64-m4` | 4 | Complete | `phase-64-m4` / `../ChipCutter-wt-p64-m4` | `behavior/gui/friendly_operation_inspector_visuals.feature` (`7` scenarios / `28` expanded rows) | `chip-gui`, `chip-bdd` |
+| `p64-m5` | 5 | Complete | `phase-64-m5` / `../ChipCutter-wt-p64-m5` | `0` (`0` `@ignore` gate) | Workspace-wide, `docs/`, `specs/`, `skills/chipcutter-cli/` |
+| `p64-m6` | 6 | Planned | `phase-64-m6` / `../ChipCutter-wt-p64-m6` | `behavior/gui/machine_tab_save_as_and_diagram_clarity.feature` (`9` scenarios / `18` expanded rows) + `1` outline (`2` rows) pending approval | `chip-gui`, `chip-bdd` |
+| `p64-m7` | 7 | Planned | `phase-64-m7` / `../ChipCutter-wt-p64-m7` | `behavior/gui/tool_library_editor_tabs.feature` (`12` scenarios / `18` expanded rows) + `20` dialog-to-tab scenarios pending approval | `chip-tools`, `chip-project`, `chip-cli`, `chip-mcp`, `chip-gui`, `chip-bdd` |
+| `p64-m8` | 8 | Planned | `phase-64-m8` / `../ChipCutter-wt-p64-m8` | `0` (`0` `@ignore` Addendum convergence gate) | Workspace-wide, `docs/`, `specs/`, `skills/chipcutter-cli/` |
 
 ---
 
-## 5. User-Approved Existing BDD Contract Updates (Scheduled for `p64-m2`)
+## 5. Existing BDD Contract Updates
 
-Per the contract-stability rule (`behavior/RULES.md`), replacing the Machine Manager and Post-Processor modal dialogs with first-class document tabs requires updating the prose of `9` pre-existing scenarios across `2` `.feature` files from `"dialog"` / `"modal"` to `"editor tab"` (preserving every behavioral assertion, read-only check, clone/edit/delete flow, and `<= 1 px` 10-frame layout stability check):
+### 5.1 Completed in `p64-m2` (User-Approved)
+Replaced Machine Manager and Post-Processor modal dialog prose (`"dialog"` / `"modal"` -> `"editor tab"`) across `9` pre-existing scenarios in `2` `.feature` files:
 - [`behavior/gui/inspectors_and_modals.feature`](../../behavior/gui/inspectors_and_modals.feature#L144-L208) (`8` scenarios for Machine Manager and Post-Processor Profile interactions).
 - [`behavior/gui/desktop_camera_navigation_and_panels.feature`](../../behavior/gui/desktop_camera_navigation_and_panels.feature#L129-L133) (`1` scenario asserting Post-Processor tab layout stability).
 
-These two pre-existing `.feature` files remain **untouched during planning** and are updated strictly in `p64-m2` alongside the tab migration. All other pre-existing `.feature` files remain untouched across the entire phase.
+### 5.2 Scheduled for Addendum `p64-m6` & `p64-m7` (Pending Explicit User Review & Approval Before Execution)
+Per the contract-stability rule (`behavior/RULES.md`), all pre-existing `.feature` files below remain **untouched during planning** and require explicit user review and approval before editing during implementation (`0` scenario removals; all functional assertions preserved):
+- **Scheduled in `p64-m6` (`1` Scenario Outline / `2` rows in `1` file):**
+  - [`behavior/gui/machine_and_post_editor_tabs.feature`](../../behavior/gui/machine_and_post_editor_tabs.feature#L7-L17) — remove the left collapsible preset library sidebar assertion from the opening Scenario Outline (`machine-definition`, `post-processor`) alongside [`crates/chip-bdd/src/driver/gui/shell_panels_coverage/settings_sim_vp.rs`](../../crates/chip-bdd/src/driver/gui/shell_panels_coverage/settings_sim_vp.rs#L214-L223).
+- **Scheduled in `p64-m7` (`20` scenarios across `4` files — `"Tool Library dialog"` -> `"Tool Library tab"`):**
+  - [`behavior/gui/inspectors_and_modals.feature`](../../behavior/gui/inspectors_and_modals.feature#L82-L141) (`8` scenarios).
+  - [`behavior/gui/tool_library_and_browser_context_menus.feature`](../../behavior/gui/tool_library_and_browser_context_menus.feature#L4-L77) (`9` scenarios across `L7-L77` plus Feature description `L4`).
+  - [`behavior/gui/tapered_cutter_visuals_and_editors.feature`](../../behavior/gui/tapered_cutter_visuals_and_editors.feature#L7-L19) (`2` scenarios).
+  - [`behavior/simulation/tool_holder_envelope_parity.feature`](../../behavior/simulation/tool_holder_envelope_parity.feature#L38-L45) (`1` scenario).
 
 ---
 
@@ -129,6 +145,15 @@ These two pre-existing `.feature` files remain **untouched during planning** and
 ### Milestone p64-m5 — Convergence Gate, Live 4-Backend LLVM Coverage, & Synchronized Docs ([`005-convergence-coverage-and-docs.md`](005-convergence-coverage-and-docs.md))
 - Verify `0` `@ignore` scenarios across all 4 drivers × 3 seeds + memory-safe live 4-backend LLVM coverage maintaining `20 / 20` crates `>= 80.0%` L and `5/5` exact proofs, verify `19/19` `honesty_guards`, `7/7` `command_encapsulation_guard` (`0 / 0 / 0 / 0`), `cli_docs_parity`, `cli_skill_parity`, `ui_hygiene_guards`, `0` `.rs` files `> 2,500` LOC, `0` new external crates, and synchronize all `docs/`, `skills/chipcutter-cli/`, and `specs/`.
 
+### Milestone p64-m6 — Cut Engagement Diagram Clarity & Single-Document Machine/Post Tab Ergonomics ([`006-diagram-clarity-and-machine-tab-ux.md`](006-diagram-clarity-and-machine-tab-ux.md))
+- Align chamfer bevel and tapered V-cutter geometry to configured bevel/tool angles, replace `"ap"` / `"ae"` / `"ae/D"` with plain-English ASCII labels (`Stepdown`, `Floor`, `Stepover`, `Wall`, `Cusp`), render Facing and 2.5D finish-pass stepdown bands, convert `Setup -> Machine Manager` and `Post -> Post-Processor` into preset submenus, remove the redundant left sidebar from `[M]` and `[P]` tabs, rename Setup Inspector `"Manage Machines…"` to `Edit` alongside `Link .machine.toml File...`, route first-time `Save` to `Save As` with visible path indicators, add the forked built-in machine Apply-to-Setups confirmation modal, and untag `behavior/gui/machine_tab_save_as_and_diagram_clarity.feature` (plus the user-approved `1`-outline sidebar removal update in `machine_and_post_editor_tabs.feature`).
+
+### Milestone p64-m7 — First-Class Tool Library `[T]` Document Tabs & Portable `.tools.toml` Support ([`007-first-class-tool-library-tabs.md`](007-first-class-tool-library-tabs.md))
+- Add `ToolLibraryCommand::{SaveToolLibraryToFile, LoadToolLibraryFromFile}` and optional portable `ProjectDocument::tools_file` with lossless `.chipz` `tools/*.tools.toml` archiving, evolve `WorkspaceTab` to 5 document kinds with dedicated `crates/chip-gui/src/app/tool_library_tab.rs`, migrate `ToolLibraryModalState` out of `ModalShell` into first-class `[T]` tabs with copy-on-write built-in auto-forking, first-time `Save -> Save As`, per-tab Undo/Redo, dirty close prompts, Fusion 360 import, `Tools` / `Edit -> Tool Library` submenu, and all `9` entry points rewired, and untag `behavior/gui/tool_library_editor_tabs.feature` (plus the user-approved `20`-scenario dialog-to-tab prose update across `4` files).
+
+### Milestone p64-m8 — Phase 64 Addendum Convergence Gate, Live 4-Backend LLVM Coverage, & Synchronized Docs ([`008-addendum-convergence-and-docs.md`](008-addendum-convergence-and-docs.md))
+- Verify `0` `@ignore` scenarios across all 4 drivers × 3 seeds + memory-safe 2-wave live 4-backend LLVM coverage maintaining `20 / 20` crates `>= 80.0%` L (`5/5` exact proofs), verify `19/19` `honesty_guards`, `5/5` `ui_hygiene_guards`, `7/7` `command_encapsulation_guard` (`0 / 0 / 0 / 0`), `0` `.rs` files `> 2,500` LOC, `cli_docs_parity`, `cli_skill_parity`, `107/107` Python unit tests, dual `clippy`/`deny`/`fmt`, and synchronize `docs/`, `skills/chipcutter-cli/`, and `specs/{04,07,08,09,10,12,13}`.
+
 ---
 
 ## 7. Phase Exit Criteria
@@ -138,4 +163,7 @@ These two pre-existing `.feature` files remain **untouched during planning** and
 - [x] **Unified 4-kind `WorkspaceTab` & Machine/Post tabs (`p64-m2`):** `CamProject`, `GCodeBackplot`, `MachineDefinition` (`[M]`), and `PostProfile` (`[P]`) tabs share uniform dirty/save/close/Undo semantics; built-in presets remain read-only and auto-fork on first edit; collapsible Library sidebar opens/focuses any preset into its own tab; and the `9` user-approved modal-to-editor-tab scenario prose updates pass.
 - [x] **Dedicated `[NC]` Backplot tabs (`p64-m3`):** External G-code files open in standalone `[NC]` tabs beside CAM projects with zero CAM chrome leaks across all `6` shell surfaces, simultaneous G-code listing + playback scrubber + diagnostics + `DisplayUnit`-aware inspector, stale-config re-verify + opt-in auto-reverify, `ParseOptions` / `Box Min/Max` / `Auto/CPU/GPU`, `Reload from Disk`, JSON export, `Open Recent`, and `Space`/`Esc` shortcuts.
 - [x] **Friendly Operation Inspector (`p64-m4`):** Pinned Operation Summary & Health Strip, all `4` `ThemeTokens`-only procedural `egui::Painter` diagrams (`<= 1 px` 10-frame drift, zero exotic glyphs, Dark & Light contrast), strategy-first `[Passes]` ordering, and progressive disclosure cards pass headless layout and `ui_hygiene_guards` checks with `0` `.feature` removals.
-- [x] **Phase 64 convergence gate (`p64-m5`):** `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported` across all 4 drivers × 3 seeds (`6,380/6,380` per seed = `19,140/19,140` total across `2,375` Active scenarios / `198` `.feature` files); live 4-backend LLVM `23.1.8` coverage maintains `20 / 20` crates `>= 80.0%` L (`Core 18: 83.26%` L / `63.91%` B; `All 20: 83.80%` L / `63.85%` B; `4/20 >= 80.0%` B; `5/5` exact proofs); `19/19` `honesty_guards` at `0` allowlists; `7/7` `command_encapsulation_guard` at `0 / 0 / 0 / 0` (`1,373` cmd/query = `100.0%`); `5/5` `ui_hygiene_guards`; `cli_docs_parity` (`3/3`) & `cli_skill_parity` (`4/4`) green; `0` `.rs` files `> 2,500` LOC (max `2,438`); `0` new external crates; dual `clippy`/`deny`/`fmt` and `107/107` Python unit tests pass; and `docs/` + `specs/` are synchronized.
+- [x] **Phase 64 core convergence gate (`p64-m5`):** `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported` across all 4 drivers × 3 seeds (`6,380/6,380` per seed = `19,140/19,140` total across `2,375` Active scenarios / `198` `.feature` files); live 4-backend LLVM `23.1.8` coverage maintains `20 / 20` crates `>= 80.0%` L (`Core 18: 83.26%` L / `63.91%` B; `All 20: 83.80%` L / `63.85%` B; `4/20 >= 80.0%` B; `5/5` exact proofs); `19/19` `honesty_guards` at `0` allowlists; `7/7` `command_encapsulation_guard` at `0 / 0 / 0 / 0` (`1,373` cmd/query = `100.0%`); `5/5` `ui_hygiene_guards`; `cli_docs_parity` (`3/3`) & `cli_skill_parity` (`4/4`) green; `0` `.rs` files `> 2,500` LOC (max `2,438`); `0` new external crates; dual `clippy`/`deny`/`fmt` and `107/107` Python unit tests pass; and `docs/` + `specs/` are synchronized.
+- [ ] **Cut engagement diagram clarity & single-document Machine/Post tab UX (`p64-m6`):** Chamfer bevel and blue tapered V-cutter align to configured chamfer/tool angles; plain-English ASCII labels (`Stepdown`, `Floor`, `Stepover`, `Wall`, `Cusp`) replace `"ap"` / `"ae"` shorthand; Facing and 2.5D finish-pass stepdowns render a distinct finish band; `Setup -> Machine Manager` and `Post -> Post-Processor` submenus replace the left sidebar on `[M]`/`[P]` tabs; Setup Inspector exposes `Edit` + `Link .machine.toml File...`; first-time `Save` triggers `Save As` with visible file paths (`"Unsaved"` until saved); and saving a forked built-in machine prompts with a bounded Apply-to-Setups dialog listing affected setups by name.
+- [ ] **Unified 5-kind `WorkspaceTab` & first-class Tool Library `[T]` tabs (`p64-m7`):** `ToolLibraryCommand::{SaveToolLibraryToFile, LoadToolLibraryFromFile}` and optional portable `ProjectDocument::tools_file` + `.chipz` `tools/*.tools.toml` archiving preserve `0 / 0 / 0 / 0` command encapsulation and `21 / 21` golden parity; `ToolLibraryTab` lives in dedicated `crates/chip-gui/src/app/tool_library_tab.rs` (`< 2,500` LOC ceiling); all `9` GUI entry points open `[T]` tabs with copy-on-write built-in auto-forking, first-time `Save -> Save As`, per-tab Undo/Redo, dirty close prompts, and Fusion 360 import; and all `12` new scenarios (`18` rows) plus the `20` user-approved dialog-to-tab scenarios pass.
+- [ ] **Phase 64 Addendum convergence gate (`p64-m8`):** `0` `@ignore`, `0` `@disabled`, `0` `Not Yet Supported` across all 4 drivers × 3 seeds (`2,411` Active scenarios across `200` `.feature` files); memory-safe 2-wave live 4-backend LLVM coverage maintains `20 / 20` crates `>= 80.0%` L (`5/5` exact proofs); `19/19` `honesty_guards` at `0` allowlists; `5/5` `ui_hygiene_guards`; `7/7` `command_encapsulation_guard` (`0 / 0 / 0 / 0`); `0` `.rs` files `> 2,500` LOC; `0` new external crates; `cli_docs_parity`, `cli_skill_parity`, `107/107` Python unit tests, dual `clippy`/`deny`/`fmt` pass; and `docs/` + `specs/{04,07,08,09,10,12,13}` are synchronized.
