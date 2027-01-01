@@ -498,6 +498,16 @@ NEW_RELEASE_SUMMARIES: dict[str, str] = {
         "+26,429 Rust SLOC (+26,404 in chip-bdd, +24 in test SLOC, +1 in prod SLOC; 4,067 distinct tests: 1,791 #[test] + 2,276 Active BDD), "
         "107/107 Python tests, 0 new Rust deps, first-ever avg_fn_cx < 4.00 at 3.98 (-0.08), max prod file 2,201 (+/-0), p95 1,755 (+/-0), 0 files >2.5k"
     ),
+    "v0.64.0": (
+        "Phase 64 (p64-m1\u2013p64-m8): Friendly Operation Inspector, Dedicated Backplot Tabs, & Portable Tabbed Machine/Post/Tool Definitions \u2014 "
+        "unified the desktop shell onto a 5-kind WorkspaceTab document architecture (CamProject [3D], GCodeBackplot [NC], MachineDefinition [M], PostProfile [P], ToolLibrary [T]) with zero-ambiguity typed MachineRef/PostProfileRef (PresetId vs. mutually exclusive external .machine.toml/.post.toml File) references across TOML/CLI/MCP/GUI, optional portable ProjectDocument::tools_file (.tools.toml) with ToolLibraryCommand file I/O, transitive .chipz archiving (machines/, posts/, tools/), Explicit File > ProjectOrBundle > UserConfig > BuiltIn precedence, copy-on-write built-in auto-forking, and custom machine preamble/postamble G-code overrides with explicit post-switch divergence prompts (p64-m1\u2013p64-m2, p64-m7); "
+        "elevated external G-code backplotting into dedicated [NC] workspace tabs with zero CAM chrome leaks across all 6 shell surfaces, simultaneous searchable G-code listing + docked playback scrubber + diagnostics + DisplayUnit-aware backplot_inspector, sticky stale-config re-verify + opt-in auto-reverify, Reload from Disk, JSON export, and Open Recent (p64-m3); "
+        "upgraded the Operation Inspector with a persistent Summary & Health Strip, 4 fixed-height ThemeTokens-only procedural egui::Painter diagrams (angle-accurate chamfer bevels/V-cutters, plain-English ASCII Stepdown/Finish/Floor/Stepover/Wall/Cusp labels, Facing/2.5D finish-pass bands), strategy-first [Passes] ordering, and progressive disclosure (p64-m4, p64-m6); "
+        "completed Addendum ergonomics: preset submenus for Setup/Post/Tools, single-document [M]/[P]/[T] tabs without redundant sidebars, Setup Inspector Edit + Link .machine.toml File..., first-time Save -> Save As, forked built-in Apply-to-Setups confirmation modal, and all 9 GUI Tool Library entry points migrated out of ModalShell into [T] tabs (p64-m6\u2013p64-m7); "
+        "promoted +135 Active BDD scenarios (+94 expanded Scenario Outline rows) across 6 new domain .feature files (200 files, 2,411 Active scenarios; strictly user-approved modal-to-tab / sidebar updates, 0 removals; 6,460/6,460 per seed = 19,380/19,380 across 3 seeds: 1,841 IP, 1,454 CLI, 1,809 GUI, 1,356 MCP; 0 failed, 0 NYS, 0 @ignore, 0 @disabled), 19/19 honesty_guards at 0 allowlists, 7/7 command_encapsulation_guard at 0/0/0/0 direct sites / 1,377 cmd-query routed (100.0%), 5/5 ui_hygiene_guards, template-aware step reuse lifted to 38.67% / 3.73x across 1,115 templates and 11,800 invocations (0 unused bindings/variants), and live 4-backend LLVM 23.1.8 (rustc 1.101.0) coverage stamped at tagged v0.64.0 via NON_CODE_RELEASE_BUMP single-seed 4-driver gate maintaining 20/20 crates >= 80.0% L (Core 18: 83.29% L [+6,922 cov, 193,150/231,898] / 63.93% B [+1,054 cov, 31,288/48,942]; All 20: 83.83% L [204,052/243,421] / 63.88% B [32,085/50,230]; chip-gui 81.53% L / 59.93% B; 4/20 >= 80.0% B, 5/5 proofs, 0 double-counting, 42 history); "
+        "+24,863 Rust SLOC (+11,046 prod SLOC, +878 test SLOC, +12,939 in chip-bdd; 4,237 distinct tests: 1,826 #[test] + 2,411 Active BDD), "
+        "107/107 Python tests, 0 new Rust deps, new all-time low avg_fn_cx 3.95 (-0.03), max prod file 2,389, p95 1,763, 0 files >2.5k"
+    ),
 }
 
 # Explicit milestone attributions for commits whose subjects are multi-part or non-standard
@@ -685,6 +695,18 @@ MILESTONE_OVERRIDES: dict[str, list[int]] = {
     "c91eac0": [287],  # p63-m5
     "3a155d0": [],     # docs(backlog) 1.4
     "4251577": [],     # release(v0.63.0)
+    "882e0b6": [],     # docs(v0.63.0) telemetry refresh
+    "8e7cc02": [],     # plan(p64)
+    "e051567": [288],  # p64-m1
+    "2ff6c47": [289],  # p64-m2
+    "fc8e8c5": [290],  # p64-m3
+    "c860898": [291],  # p64-m4
+    "3912b63": [292],  # p64-m5
+    "d2c93ca": [],     # plan(p64) addendum
+    "dbdeff1": [293],  # p64-m6
+    "5f8999a": [294],  # p64-m7
+    "d2139ce": [295],  # p64-m8
+    "4eb4282": [],     # release(v0.64.0)
 }
 
 NEW_ANNOTATIONS: list[dict[str, Any]] = [
@@ -896,6 +918,12 @@ NEW_ANNOTATIONS: list[dict[str, Any]] = [
         "ts": 1798714255,
         "label": "Phase 63 \u00b7 v0.63.0 20/20 Crate Line & Reachable Branch Coverage",
         "detail": "p63-m1\u2013p63-m5: Achieved 20/20 workspace library crates >= 80.0% live deduplicated 4-backend LLVM line coverage (lowest chip-cad 80.62%) and lifted all 4 structurally reachable branch crates >= 80.0% B (chip-mesh-io 84.52%, chip-sim 81.02%, chip-gcode 80.98%, chip-fixtures 80.83%, plus chip-stock 77.55% B); transparently excluded non-runtime docgen/ & app/self_test.rs in bdd_coverage.py; added +625 rule-compliant Active BDD scenarios (+546 Scenario Outline rows) across 28 new domain .feature files -> 2,276 Active across 194 features (0 edits to 166 pre-existing .feature files; 6,136/6,136 per seed = 18,408/18,408 across 3 seeds: 1,708 IP, 1,425 CLI, 1,676 GUI, 1,327 MCP; 0 NYS, 0 @ignore, 19/19 honesty_guards at 0 allowlists, 7/7 command_encapsulation_guard at 0/0/0/0 direct / 1,372 cmd-query routed = 100.0%); live 4-backend LLVM 23.1.8 stamped at v0.63.0: Core 18 83.48% L (+3.10 pp, 186,228/223,080) / 64.01% B (+3.36 pp, 30,234/47,230), All 20 84.03% L (+3.60 pp, 197,130/234,603) / 63.96% B (+3.44 pp, 31,031/48,518) (20/20 >= 80% L, 4/20 >= 80% B, 5/5 proofs, 0 double-counting, 39 history); reuse 1,101/2,923 (37.67%, 3.83x across 11,182 inv, 1,042 templates), 4,067 distinct tests (+655) + 107 Py, first avg_fn_cx < 4.00 at 3.98 (-0.08), max prod 2,201, 0 >2.5k, 0 new deps",
+        "kind": "milestone",
+    },
+    {
+        "ts": 1798800906,
+        "label": "Phase 64 \u00b7 v0.64.0 Desktop UX, Backplot Tabs, & Portable Profiles",
+        "detail": "p64-m1\u2013p64-m8: Unified desktop shell onto 5-kind WorkspaceTab (CamProject [3D], GCodeBackplot [NC], MachineDefinition [M], PostProfile [P], ToolLibrary [T]) with zero-ambiguity typed MachineRef/PostProfileRef (PresetId vs. mutually exclusive external .machine.toml/.post.toml File), optional portable ProjectDocument::tools_file (.tools.toml), transitive .chipz archiving, copy-on-write built-in auto-forking, & machine preamble/postamble overrides with post-switch divergence prompts; dedicated [NC] Backplot tabs with zero CAM chrome leaks across all 6 shell surfaces; friendly Operation Inspector with pinned Summary Strip, 4 ThemeTokens procedural diagrams (angle-accurate chamfer bevels/V-cutters, plain-English ASCII Stepdown/Finish/Floor/Stepover/Wall/Cusp labels, Facing/2.5D finish-pass bands), strategy-first [Passes], & progressive disclosure; Addendum single-document [M]/[P]/[T] tabs, preset submenus, Setup Edit + Link, first-time Save -> Save As, forked built-in Apply-to-Setups dialog, & all 9 Tool Library entry points migrated out of ModalShell; +135 Active BDD scenarios (+94 outline rows) across 6 new .feature files -> 2,411 Active across 200 features (6,460/6,460 per seed = 19,380/19,380 across 3 seeds: 1,841 IP, 1,454 CLI, 1,809 GUI, 1,356 MCP; 0 NYS, 0 @ignore, 19/19 honesty_guards at 0 allowlists, 7/7 command_encapsulation_guard at 0/0/0/0 direct / 1,377 cmd-query routed = 100.0%, 5/5 ui_hygiene_guards); live 4-backend LLVM 23.1.8 stamped at v0.64.0 maintaining 20/20 crates >= 80% L: Core 18 83.29% L (193,150/231,898) / 63.93% B (31,288/48,942), All 20 83.83% L (204,052/243,421) / 63.88% B (32,085/50,230), chip-gui 81.53% L / 59.93% B (4/20 >= 80% B, 5/5 proofs, 0 double-counting, 42 history); reuse 1,223/3,163 (38.67%, 3.73x across 11,800 inv, 1,115 templates), 4,237 distinct tests (+170) + 107 Py, new all-time low avg_fn_cx 3.95 (-0.03), max prod 2,389, 0 >2.5k, 0 new deps",
         "kind": "milestone",
     },
 ]
@@ -2423,6 +2451,8 @@ def parse_milestones_from_subject(sha: str, subj: str, old_ms_map: dict[str, lis
         found.add(277 + int(m.group(1)))
     for m in re.finditer(r"\bp63-m([1-5])\b", subj, re.I):
         found.add(282 + int(m.group(1)))
+    for m in re.finditer(r"\bp64-m([1-8])\b", subj, re.I):
+        found.add(287 + int(m.group(1)))
     return sorted(found)
 
 
@@ -2479,6 +2509,8 @@ def fmt_ms_id(m: int) -> str:
         return f"p62-m{m - 277}"
     if 283 <= m <= 287:
         return f"p63-m{m - 282}"
+    if 288 <= m <= 295:
+        return f"p64-m{m - 287}"
     return f"M{m}"
 
 

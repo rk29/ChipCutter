@@ -557,7 +557,9 @@
     "2027-01-01T05": {"calls": 37, "input_tokens": 161563, "cache_read_tokens": 5299504, "output_tokens": 18588},
     "2027-01-01T06": {"calls": 34, "input_tokens": 831428, "cache_read_tokens": 4894203, "output_tokens": 33924},
     "2027-01-01T07": {"calls": 6, "input_tokens": 14951, "cache_read_tokens": 1494916, "output_tokens": 2254},
-    "2027-01-01T08": {"calls": 3, "input_tokens": 7391, "cache_read_tokens": 762333, "output_tokens": 1204}
+    "2027-01-01T08": {"calls": 15, "input_tokens": 102356, "cache_read_tokens": 3558984, "output_tokens": 27858},
+    "2027-01-01T10": {"calls": 28, "input_tokens": 220459, "cache_read_tokens": 2942922, "output_tokens": 19148},
+    "2027-01-01T11": {"calls": 8, "input_tokens": 39694, "cache_read_tokens": 1646961, "output_tokens": 22042}
   },
   "daily_by_model": {
     "2026-11-17": {
@@ -727,7 +729,7 @@
       "unspecified": {"calls": 3, "input_tokens": 21485, "cache_read_tokens": 1530928, "output_tokens": 17927}
     },
     "2027-01-01": {
-      "gemini-4-neon-high": {"calls": 306, "input_tokens": 3154894, "cache_read_tokens": 76909842, "output_tokens": 438552},
+      "gemini-4-neon-high": {"calls": 354, "input_tokens": 3510012, "cache_read_tokens": 84296376, "output_tokens": 506396},
       "unspecified": {"calls": 2, "input_tokens": 518352, "cache_read_tokens": 511475, "output_tokens": 11254}
     }
   },
@@ -736,7 +738,7 @@
     "gemini-4-carbon-medium": {"calls": 1523, "input_tokens": 17110475, "cache_read_tokens": 362804504, "output_tokens": 2278265},
     "gemini-4-hydrogen-medium": {"calls": 793, "input_tokens": 5802890, "cache_read_tokens": 97540710, "output_tokens": 528405},
     "gemini-4-hydrogen-tiered-high": {"calls": 9, "input_tokens": 26690, "cache_read_tokens": 19367, "output_tokens": 7688},
-    "gemini-4-neon-high": {"calls": 43350, "input_tokens": 384540632, "cache_read_tokens": 9593347601, "output_tokens": 63274083},
+    "gemini-4-neon-high": {"calls": 43398, "input_tokens": 384895750, "cache_read_tokens": 9600734135, "output_tokens": 63341927},
     "unspecified": {"calls": 370, "input_tokens": 10572280, "cache_read_tokens": 96356501, "output_tokens": 1237861}
   }
 }
