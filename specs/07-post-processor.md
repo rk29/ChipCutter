@@ -194,7 +194,7 @@ When `setup_in.fixture_datum: Option<PostFixtureDatumSummary>` is populated (fro
 
 ---
 
-## Phase 64 (Completed — p64-m1–p64-m2) — Zero-Ambiguity `PostProfileRef`, Machine Preamble/Postamble Overrides, & Divergence Guard
+## Phase 64 (Completed — p64-m1–p64-m8) — Zero-Ambiguity `PostProfileRef`, Machine Preamble/Postamble Overrides, Divergence Guard, & Single-Document `[P]` Tab UX
 
 1. **Strongly Typed `PostProfileRef` & `ProjectOrBundle > UserConfig` Precedence (`chip-tools/src/profile_ref.rs`, `chip-tools/src/preset_store.rs`, `chip-post`):**
    - Separates internal preset identifiers (`PostProfileRef::PresetId(String)`) from explicit external `.post.toml` paths (`PostProfileRef::File(String)`) across Rust domain types, TOML serialization, CLI flags (`--post` vs. `--post-file`), MCP schemas (`post_profile` vs. `post_profile_file`), and GUI controls—with zero heuristic filesystem probing and strict `AmbiguousPostReference` rejection whenever both appear together.
@@ -204,3 +204,6 @@ When `setup_in.fixture_datum: Option<PostFixtureDatumSummary>` is populated (fro
    - `MachineDefinition` carries optional `program_header_override: Option<Vec<String>>` and `program_footer_override: Option<Vec<String>>` (`None` inherits verbatim from the linked post-processor).
    - `chip-project::resolve_setup_post_profile` applies active machine preamble/postamble overrides cleanly across both 3-axis and 4-axis setups unless an explicit CLI `--post` / `--post-file` (or MCP `post` / `post_profile_file`) override bypasses the machine default.
    - Switching a machine's default post-processor while custom preamble/postamble overrides exist runs `detect_machine_post_preamble_divergence`: GUI surfaces a bounded confirmation modal (`Overwrite with New Post G-Code` / `Keep Custom G-Code` / `Cancel`), CLI requires explicit `--gcode-conflict-policy keep|overwrite`, and MCP returns a structured `confirmation_required` divergence payload unless `gcode_conflict_policy` (`"keep"` | `"overwrite"`) is supplied.
+3. **Single-Document `[P]` Tab UX & First-Time `Save -> Save As` (`chip-gui`, `p64-m6`):**
+   - Opens each post-processor profile as a clean single-document `[P]` tab (removing the redundant left preset sidebar), driven by the scrollable **`Post -> Post-Processor`** submenu (`Current`, built-in/custom presets, `Load .post.toml File...`).
+   - Routes first-time `Save` (`Ctrl+S` or toolbar `Save`) on any unsaved or newly auto-forked `[P]` tab directly to `Save As` defaulting to the active project directory, displaying `"Built-in Preset"` / `"Unsaved"` until saved and the concrete `.post.toml` path afterward.
