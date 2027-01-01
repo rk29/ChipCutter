@@ -4793,6 +4793,14 @@ def build_progression_data(
         csha = git_out(["rev-parse", f"{t}^{{commit}}"], repo_dir).strip()
         tag_by_full_sha[csha] = t
         all_tags.append(t)
+    # Include intentional local-only / untagged historical release commits so
+    # fresh clones without unpushed tags produce identical release timelines.
+    seen_tags = set(all_tags)
+    for tag, commit_sha in cb.UNTAGGED_RELEASE_COMMITS.items():
+        if tag not in seen_tags and commit_sha not in tag_by_full_sha:
+            tag_by_full_sha[commit_sha] = tag
+            all_tags.append(tag)
+            seen_tags.add(tag)
 
     # Collect trees & unique blob SHAs
     trees: list[list[tuple[str, str]]] = []

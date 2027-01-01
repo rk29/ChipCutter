@@ -509,6 +509,110 @@ class TestEmbeddedProgressionHtmlAndFreshness(unittest.TestCase):
             math_errs = cb.validate_command_burndown_schema(bad_math)
             self.assertTrue(any("sum(breakdown)" in e for e in math_errs), math_errs)
 
+    def test_ci_clone_without_untagged_v060_tag_preserves_timeline_and_drift_detection(self) -> None:
+        """Simulate GitHub Actions `fetch-depth: 0` clone lacking local-only tag `v0.60.0`."""
+        v60_sha = cb.UNTAGGED_RELEASE_COMMITS["v0.60.0"]
+        missing = _missing_git_tags(REPO_ROOT, "v0.52.0", "v0.53.0")
+        if missing:
+            self.skipTest(
+                f"shallow git checkout is missing historical release tag(s): {', '.join(missing)}"
+            )
+        has_v60_commit = (
+            subprocess.run(
+                ["git", "merge-base", "--is-ancestor", v60_sha, "HEAD"],
+                cwd=str(REPO_ROOT),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            ).returncode
+            == 0
+        )
+        if not has_v60_commit:
+            self.skipTest(f"git checkout does not contain historical commit {v60_sha}")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_dir = Path(tmpdir)
+            clone_dir = tmp_dir / "ci-clone"
+            subprocess.run(
+                ["git", "clone", "-q", "--shared", "--no-checkout", str(REPO_ROOT), str(clone_dir)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            # Strip the local-only `v0.60.0` tag so the clone matches `origin` on CI.
+            subprocess.run(
+                ["git", "tag", "-d", "v0.60.0"],
+                cwd=str(clone_dir),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(_missing_git_tags(clone_dir, "v0.60.0"), ["v0.60.0"])
+
+            # Untagged `v0.60.0` resolves by commit SHA in ascending semver order
+            refs = cb.list_release_refs_since(clone_dir)
+            self.assertIn(("v0.60.0", v60_sha), refs)
+            labels = [lbl for lbl, _ in refs]
+            self.assertEqual(labels, cb.list_release_tags_since(clone_dir))
+            self.assertEqual(labels, cb.list_release_tags_since(REPO_ROOT))
+            self.assertEqual(labels[labels.index("v0.59.0") + 1], "v0.60.0")
+
+            # Older refs (e.g. v0.53.0) must NOT include future untagged v0.60.0
+            self.assertEqual(
+                cb.list_release_refs_since(clone_dir, ref="v0.53.0"),
+                [("v0.52.0", "v0.52.0"), ("v0.53.0", "v0.53.0")],
+            )
+
+            # Building directly at the untagged v0.60.0 commit marks it as both release and HEAD
+            at_v60 = cb.build_command_burndown(
+                clone_dir, ref=v60_sha, baseline_tag="v0.60.0", scan_working_tree=False
+            )
+            self.assertEqual(cb.validate_command_burndown_schema(at_v60), [])
+            self.assertEqual([p["label"] for p in at_v60["points"]], ["v0.60.0"])
+            self.assertEqual(at_v60["points"][0]["sha"], v60_sha[:7])
+            self.assertTrue(at_v60["points"][0]["is_release"])
+            self.assertTrue(at_v60["points"][0]["is_head"])
+
+            # Embedded HTML freshness passes cleanly without the `v0.60.0` tag
+            html_path = REPO_ROOT / "docs" / "progression.html"
+            self.assertEqual(
+                cb.check_command_burndown_freshness(
+                    clone_dir, html_path, scan_working_tree=False
+                ),
+                [],
+            )
+
+            # Tampered GUI count is caught with exact `surface \`gui\`` drift (not timeline mismatch)
+            raw = html_path.read_text(encoding="utf-8")
+            m = re.search(r"^const DATA = (\{.*\});$", raw, re.M)
+            self.assertIsNotNone(m)
+            assert m is not None
+            tampered_data: dict[str, Any] = json.loads(m.group(1))
+            last_gui = tampered_data["command_burndown"]["points"][-1]["surfaces"]["gui"]
+            last_gui["breakdown"]["legacy_doc_mut"] += 1
+            last_gui["direct_sites"] += 1
+            last_gui["command_pct"] = cb.compute_command_pct(
+                last_gui["command_sites"], last_gui["direct_sites"]
+            )
+            last_tot = tampered_data["command_burndown"]["points"][-1]["total"]
+            last_tot["direct_sites"] += 1
+            last_tot["command_pct"] = cb.compute_command_pct(
+                last_tot["command_sites"], last_tot["direct_sites"]
+            )
+            tampered_html = tmp_dir / "tampered.html"
+            payload = "const DATA = " + json.dumps(tampered_data, separators=(",", ":")) + ";"
+            tampered_html.write_text(
+                re.sub(r"^const DATA = \{.*\};$", lambda _: payload, raw, count=1, flags=re.M),
+                encoding="utf-8",
+            )
+            violations = cb.check_command_burndown_freshness(
+                clone_dir, tampered_html, scan_working_tree=False
+            )
+            self.assertTrue(
+                any("surface `gui`" in v for v in violations),
+                f"Expected GUI drift violation in tagless-v0.60.0 clone, got: {violations}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

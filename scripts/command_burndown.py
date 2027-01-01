@@ -20,6 +20,14 @@ SCHEMA_VERSION = 1
 DEFAULT_BASELINE_TAG = "v0.52.0"
 SURFACE_ORDER: tuple[str, ...] = ("gui", "cli", "mcp", "bdd")
 
+# Historical releases present on linear main history whose Git tags were
+# intentionally kept local-only (never pushed to `origin`). Resolving them by
+# commit SHA when they are ancestors of `ref` guarantees identical release
+# timelines across local checkouts and tag-stripped / fresh CI clones.
+UNTAGGED_RELEASE_COMMITS: dict[str, str] = {
+    "v0.60.0": "77c82eec62d784716eafed5406b3c175f27b45b0",
+}
+
 SURFACE_CONFIG: dict[str, dict[str, Any]] = {
     "gui": {
         "label": "GUI",
@@ -437,24 +445,59 @@ def measure_worktree(repo_dir: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     return measure_all_surfaces(read_worktree_surface_sources(repo_dir))
 
 
+def _is_ancestor(repo_dir: Path, ancestor_ref: str, descendant_ref: str) -> bool:
+    """Return True iff `ancestor_ref` exists in `repo_dir` and is an ancestor of `descendant_ref`."""
+    probe = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor_ref, descendant_ref],
+        cwd=str(repo_dir),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return probe.returncode == 0
+
+
+def list_release_refs_since(
+    repo_dir: Path,
+    baseline_tag: str = DEFAULT_BASELINE_TAG,
+    ref: str = "HEAD",
+) -> list[tuple[str, str]]:
+    """Return ascending `(label, git_ref)` pairs for releases `>= baseline_tag` reachable from `ref`.
+
+    Uses `git tag --merged <ref>` first, then supplements any intentional
+    untagged historical release commits in `UNTAGGED_RELEASE_COMMITS` whose
+    commit is an ancestor of `ref`.
+    """
+    min_ver = parse_semver_tag(baseline_tag)
+    if min_ver is None:
+        raise ValueError(f"Invalid baseline_tag {baseline_tag!r}; expected vMAJOR.MINOR.PATCH")
+    tags_raw = _git_out(["tag", "--merged", ref], repo_dir).splitlines()
+    matched: list[tuple[tuple[int, int, int], str, str]] = []
+    seen_labels: set[str] = set()
+    for raw in tags_raw:
+        tag = raw.strip()
+        parsed = parse_semver_tag(tag)
+        if parsed is not None and parsed >= min_ver and tag not in seen_labels:
+            matched.append((parsed, tag, tag))
+            seen_labels.add(tag)
+    for tag, commit_sha in UNTAGGED_RELEASE_COMMITS.items():
+        if tag in seen_labels:
+            continue
+        parsed = parse_semver_tag(tag)
+        if parsed is not None and parsed >= min_ver and _is_ancestor(repo_dir, commit_sha, ref):
+            matched.append((parsed, tag, commit_sha))
+            seen_labels.add(tag)
+    matched.sort(key=lambda item: item[0])
+    return [(label, git_ref) for _, label, git_ref in matched]
+
+
 def list_release_tags_since(
     repo_dir: Path,
     baseline_tag: str = DEFAULT_BASELINE_TAG,
     ref: str = "HEAD",
 ) -> list[str]:
-    """Return ascending semver tags `>= baseline_tag` reachable from `ref`."""
-    min_ver = parse_semver_tag(baseline_tag)
-    if min_ver is None:
-        raise ValueError(f"Invalid baseline_tag {baseline_tag!r}; expected vMAJOR.MINOR.PATCH")
-    tags_raw = _git_out(["tag", "--merged", ref], repo_dir).splitlines()
-    matched: list[tuple[tuple[int, int, int], str]] = []
-    for raw in tags_raw:
-        tag = raw.strip()
-        parsed = parse_semver_tag(tag)
-        if parsed is not None and parsed >= min_ver:
-            matched.append((parsed, tag))
-    matched.sort(key=lambda item: item[0])
-    return [tag for _, tag in matched]
+    """Return ascending semver release labels `>= baseline_tag` reachable from `ref`."""
+    return [label for label, _ in list_release_refs_since(repo_dir, baseline_tag=baseline_tag, ref=ref)]
 
 
 def _resolve_commit_info(repo_dir: Path, ref: str) -> tuple[str, str, int]:
@@ -471,18 +514,18 @@ def build_command_burndown(
     scan_working_tree: bool = True,
 ) -> dict[str, Any]:
     """Build the complete `DATA.command_burndown` payload across releases and live `HEAD`."""
-    tags = list_release_tags_since(repo_dir, baseline_tag=baseline_tag, ref=ref)
+    release_refs = list_release_refs_since(repo_dir, baseline_tag=baseline_tag, ref=ref)
     ref_full_sha, ref_short_sha, ref_ts = _resolve_commit_info(repo_dir, ref)
 
     points: list[dict[str, Any]] = []
     last_tag_full_sha: str | None = None
-    for tag in tags:
-        tag_full_sha, tag_short_sha, tag_ts = _resolve_commit_info(repo_dir, tag)
-        surfaces_out, total_out = measure_ref(repo_dir, tag)
+    for label, git_ref in release_refs:
+        tag_full_sha, tag_short_sha, tag_ts = _resolve_commit_info(repo_dir, git_ref)
+        surfaces_out, total_out = measure_ref(repo_dir, git_ref)
         points.append(
             {
-                "label": tag,
-                "tag": tag,
+                "label": label,
+                "tag": label,
                 "sha": tag_short_sha,
                 "ts": tag_ts,
                 "is_release": True,
@@ -780,8 +823,8 @@ def check_command_burndown_freshness(
             violations.extend(_compare_point_metrics(emb_pts[-1], live_head, live_head["label"]))
         return violations
 
-    # Case 3a: Shallow clone (or tagless checkout) where `list_release_tags_since`
-    # returned no historical tags even though embedded HTML has release points.
+    # Case 3a: Shallow clone (or tagless checkout) where `list_release_refs_since`
+    # returned no historical releases even though embedded HTML has release points.
     # Still validate live HEAD surface counts against `emb_pts[-1]`.
     if (
         not exp_has_releases
