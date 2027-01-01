@@ -4,7 +4,6 @@ Feature: Cut Engagement Diagram Clarity, Single-Document Machine Tabs, and First
   I want the Cut Engagement diagram to draw chamfer cutters flush with the bevel angle using plain-English Stepdown and Stepover labels and finish-pass bands, Machine and Post tabs to open directly from menus and Setup Inspector without a redundant sidebar, first-time Save to prompt Save As with a visible file path, and saving a forked built-in machine to ask whether to apply it to affected setups
   So that cutting parameters are readable at a glance and machine or post-processor files stay organized and unambiguous across projects
 
-  @ignore
   Scenario: Cut engagement diagram aligns chamfer bevel and tapered cutter flank to the configured chamfer angle
     Given an open desktop workspace
     And a variable "chamfer_angle" with an arbitrary value between 30.0 and 60.0
@@ -14,7 +13,6 @@ Feature: Cut Engagement Diagram Clarity, Single-Document Machine Tabs, and First
     And the tapered cutter flank sits flush along the chamfer bevel slope
     And the cut engagement diagram stays within 1 px drift across 10 frames
 
-  @ignore
   Scenario Outline: Cut engagement diagram uses plain-English Stepdown and Stepover labels without shorthand in <theme> theme
     Given an open desktop workspace
     And the workspace contains a setup with a selected 2D Pocket operation
@@ -29,7 +27,6 @@ Feature: Cut Engagement Diagram Clarity, Single-Document Machine Tabs, and First
       | light |
       | dark  |
 
-  @ignore
   Scenario: Cut engagement diagram renders a distinct finish-pass band when Facing finish stepdown is enabled
     Given an open desktop workspace
     And a variable "finish_step" with an arbitrary value between 0.15 and 0.40
@@ -39,7 +36,6 @@ Feature: Cut Engagement Diagram Clarity, Single-Document Machine Tabs, and First
     And the cut engagement diagram readout includes the $finish_step mm finish stepdown
     And the cut engagement diagram stays within 1 px drift across 10 frames
 
-  @ignore
   Scenario Outline: Opening <menu_target> from the profile manager submenu focuses a single-document tab without a sidebar
     Given an open desktop workspace
     And saved custom machine and post-processor files exist on disk
@@ -57,7 +53,6 @@ Feature: Cut Engagement Diagram Clarity, Single-Document Machine Tabs, and First
       | builtin-post      |
       | load-post-file    |
 
-  @ignore
   Scenario: Setup Inspector Target CNC Machine row exposes Edit and Link machine file controls
     Given an open desktop workspace
     And the Setup Inspector is displaying the active setup target machine
@@ -66,7 +61,6 @@ Feature: Cut Engagement Diagram Clarity, Single-Document Machine Tabs, and First
     And the Setup Inspector Target CNC Machine row displays the Link .machine.toml File button
     And the Setup Inspector omits the Manage Machines button
 
-  @ignore
   Scenario: Clicking Edit on Target CNC Machine in the Setup Inspector opens the active machine definition tab
     Given an open desktop workspace
     And the Setup Inspector is displaying the active setup target machine
@@ -74,7 +68,6 @@ Feature: Cut Engagement Diagram Clarity, Single-Document Machine Tabs, and First
     Then the active workspace tab displays the selected setup machine definition
     And the active machine definition tab omits the left preset library sidebar
 
-  @ignore
   Scenario Outline: Unsaved forked <profile_kind> document tab displays an Unsaved path indicator before saving
     Given an open desktop workspace
     And a built-in <profile_kind> preset is open in a workspace document tab
@@ -87,7 +80,6 @@ Feature: Cut Engagement Diagram Clarity, Single-Document Machine Tabs, and First
       | machine-definition |
       | post-processor     |
 
-  @ignore
   Scenario Outline: First-time Save on an unsaved <profile_kind> tab opens Save As and displays the saved file path
     Given an open desktop workspace
     And an unsaved forked <profile_kind> document tab displaying the Unsaved path badge is active
@@ -102,7 +94,6 @@ Feature: Cut Engagement Diagram Clarity, Single-Document Machine Tabs, and First
       | machine-definition |
       | post-processor     |
 
-  @ignore
   Scenario Outline: Saving a forked built-in machine prompts to update affected setups and resolves <apply_choice>
     Given an open desktop workspace with two setups assigned to the same built-in machine
     And an unsaved forked copy of that built-in machine is open in a machine definition tab

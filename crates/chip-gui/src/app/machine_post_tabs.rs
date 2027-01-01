@@ -29,6 +29,10 @@ use crate::{
     panels::{
         machine_manager::{
             MachineEditorPanelCtx, MachineEditorTab as MachineSubTab,
+            apply_to_setups_modal::{
+                AffectedProjectSetups, ForkedMachineApplyResolution, PendingForkedMachineApply,
+                show_forked_machine_apply_modal_ui,
+            },
             preamble_and_post::{
                 PostSwitchDivergenceResolution, join_gcode_lines,
                 show_post_switch_divergence_modal_ui,
@@ -40,6 +44,15 @@ use crate::{
     theme::ThemeTokens,
     widgets::InlineCloneState,
 };
+
+/// Metadata recorded whenever a profile Save As / Load File dialog is invoked (enabling headless
+/// verification of default directory and filename without blocking on OS portals).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileDialogRecord {
+    pub is_save: bool,
+    pub default_dir: Option<PathBuf>,
+    pub default_file_name: Option<String>,
+}
 
 /// Discriminant for the 4 first-class desktop workspace document tab kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -118,9 +131,8 @@ fn fallback_grbl_profile() -> PostProfile {
     }
 }
 
-/// First-class **Machine Definition** document tab (`[M]`) editing a single [`MachineDefinition`]
-/// with a collapsible read-only Library sidebar, copy-on-write built-in auto-forking, and per-tab
-/// Undo/Redo history.
+/// First-class single-document **Machine Definition** document tab (`[M]`) editing a single
+/// [`MachineDefinition`] with copy-on-write built-in auto-forking and per-tab Undo/Redo history.
 pub struct MachineEditorTab {
     pub machine: MachineDefinition,
     pub clean_snapshot: MachineDefinition,
@@ -132,8 +144,6 @@ pub struct MachineEditorTab {
     pub undo_stack: Vec<(String, MachineDefinition)>,
     pub redo_stack: Vec<(String, MachineDefinition)>,
     pub active_sub_tab: MachineSubTab,
-    pub sidebar_open: bool,
-    pub search_query: String,
     pub clone_state: InlineCloneState,
     pub copy_source_machine_idx: usize,
     pub new_shank_draft_mm: f64,
@@ -186,8 +196,6 @@ impl MachineEditorTab {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             active_sub_tab: MachineSubTab::SpecsKinematics,
-            sidebar_open: true,
-            search_query: String::new(),
             clone_state: InlineCloneState::default(),
             copy_source_machine_idx: 0,
             new_shank_draft_mm: 6.0,
@@ -380,9 +388,8 @@ impl MachineEditorTab {
     }
 }
 
-/// First-class **Post-Processor Profile** document tab (`[P]`) editing a single [`PostProfile`]
-/// with a collapsible read-only Library sidebar, copy-on-write built-in auto-forking, and per-tab
-/// Undo/Redo history.
+/// First-class single-document **Post-Processor Profile** document tab (`[P]`) editing a single
+/// [`PostProfile`] with copy-on-write built-in auto-forking and per-tab Undo/Redo history.
 pub struct PostEditorTab {
     pub profile: PostProfile,
     pub clean_snapshot: PostProfile,
@@ -394,8 +401,6 @@ pub struct PostEditorTab {
     pub undo_stack: Vec<(String, PostProfile)>,
     pub redo_stack: Vec<(String, PostProfile)>,
     pub active_sub_tab: PostProfileTab,
-    pub sidebar_open: bool,
-    pub search_query: String,
     pub clone_state: InlineCloneState,
     pub status_banner: Option<(bool, String)>,
     pub custom_save_dir: Option<PathBuf>,
@@ -421,8 +426,6 @@ impl PostEditorTab {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             active_sub_tab: PostProfileTab::GeneralFormat,
-            sidebar_open: true,
-            search_query: String::new(),
             clone_state: InlineCloneState::default(),
             status_banner: None,
             custom_save_dir: None,
@@ -776,12 +779,13 @@ impl ChipCutterApp {
             return Err("No active Machine Definition document tab.".to_string());
         };
         let machine = tab.machine.clone();
+        let forked_from_builtin_id = tab.forked_from_builtin_id.clone();
         let explicit_path = target_path
             .map(Path::to_path_buf)
             .or_else(|| tab.file_path.clone());
         let custom_save_dir = tab.custom_save_dir.clone();
 
-        if let Some(dest) = explicit_path {
+        let (saved_machine, saved_path) = if let Some(dest) = explicit_path {
             let mut session = self.machine_session_for(custom_save_dir.as_deref());
             let out = session
                 .execute(MachineLibraryCommand::SaveMachineToFile {
@@ -812,7 +816,7 @@ impl ChipCutterApp {
             }
             self.record_recent_file(&saved_path);
             self.refresh_open_cam_project_catalogs();
-            Ok(saved_path)
+            ((*saved).clone(), saved_path)
         } else {
             let mut session = self.machine_session_for(custom_save_dir.as_deref());
             let out = session
@@ -839,15 +843,28 @@ impl ChipCutterApp {
             if let Some(mt) = self.tab_manager.active_machine_tab_mut() {
                 mt.machine = (*saved).clone();
                 mt.clean_snapshot = (*saved).clone();
+                mt.file_path = Some(result_path.clone());
+                mt.canonical_source_path = Some(TabManager::canonicalize_path(&result_path));
                 mt.is_builtin_readonly_view = false;
                 mt.forked_from_builtin_id = None;
                 mt.dirty = false;
-                mt.status_banner =
-                    Some((false, format!("Saved '{}' to user library.", saved.name)));
+                mt.status_banner = Some((
+                    false,
+                    format!("Saved '{}' to {}.", saved.name, result_path.display()),
+                ));
             }
             self.refresh_open_cam_project_catalogs();
-            Ok(result_path)
+            ((*saved).clone(), result_path)
+        };
+
+        if let Some(orig_builtin_id) = forked_from_builtin_id {
+            self.maybe_prompt_apply_forked_machine_to_setups(
+                &orig_builtin_id,
+                saved_machine,
+                saved_path.clone(),
+            );
         }
+        Ok(saved_path)
     }
 
     /// Saves the active Post-Processor tab to `target_path` (if `Some`), its existing `file_path`
@@ -930,11 +947,164 @@ impl ChipCutterApp {
         }
     }
 
+    /// Returns the default starting directory for `Save As...` / `Load ... File` dialogs on
+    /// Machine or Post tabs: the active/most-recent open CAM project directory when saved on disk,
+    /// falling back to the OS user configuration folder (`~/.config/chipcutter/{machines,posts}/`).
+    #[must_use]
+    pub(crate) fn default_profile_dialog_dir(&self, is_machine: bool) -> Option<PathBuf> {
+        let project_dir = self
+            .tab_manager
+            .active_tab()
+            .and_then(|t| t.active_project_dir().map(Path::to_path_buf))
+            .or_else(|| {
+                self.tab_manager
+                    .tabs
+                    .iter()
+                    .rev()
+                    .filter_map(WorkspaceTab::as_project)
+                    .find_map(|t| t.active_project_dir().map(Path::to_path_buf))
+            });
+        if project_dir.is_some() {
+            return project_dir;
+        }
+        if is_machine {
+            self.tab_manager
+                .active_machine_tab()
+                .and_then(|t| t.custom_save_dir.clone())
+                .or_else(user_machines_dir)
+        } else {
+            self.tab_manager
+                .active_post_tab()
+                .and_then(|t| t.custom_save_dir.clone())
+                .or_else(user_post_profiles_dir)
+        }
+    }
+
+    pub(crate) fn run_save_profile_file_dialog(
+        &mut self,
+        default_dir: Option<PathBuf>,
+        suggested_name: &str,
+        filter_label: &str,
+    ) -> Option<PathBuf> {
+        self.modals.last_file_dialog_record = Some(FileDialogRecord {
+            is_save: true,
+            default_dir: default_dir.clone(),
+            default_file_name: Some(suggested_name.to_string()),
+        });
+        if let Some(queued) = self.modals.headless_dialog_responses.pop_front() {
+            return queued;
+        }
+        let mut dlg = rfd::FileDialog::new()
+            .set_file_name(suggested_name)
+            .add_filter(filter_label, &["toml"]);
+        if let Some(dir) = default_dir.filter(|d| d.is_dir()) {
+            dlg = dlg.set_directory(dir);
+        }
+        dlg.save_file()
+    }
+
+    pub(crate) fn run_open_profile_file_dialog(
+        &mut self,
+        default_dir: Option<PathBuf>,
+        filter_label: &str,
+    ) -> Option<PathBuf> {
+        self.modals.last_file_dialog_record = Some(FileDialogRecord {
+            is_save: false,
+            default_dir: default_dir.clone(),
+            default_file_name: None,
+        });
+        if let Some(queued) = self.modals.headless_dialog_responses.pop_front() {
+            return queued;
+        }
+        let mut dlg = rfd::FileDialog::new().add_filter(filter_label, &["toml"]);
+        if let Some(dir) = default_dir.filter(|d| d.is_dir()) {
+            dlg = dlg.set_directory(dir);
+        }
+        dlg.pick_file()
+    }
+
+    /// Prompts for a `.machine.toml` file and opens it in a single-document `[M]` tab.
+    pub(crate) fn open_machine_file_dialog(&mut self) {
+        let dir = self.default_profile_dialog_dir(true);
+        if let Some(path) = self.run_open_profile_file_dialog(dir, "ChipCutter Machine")
+            && let Err(err) = self.open_machine_file_tab(&path)
+        {
+            self.push_log(format!(
+                "[MACHINES] Failed to open '{}': {err}",
+                path.display()
+            ));
+        }
+    }
+
+    /// Prompts for a `.post.toml` file and opens it in a single-document `[P]` tab.
+    pub(crate) fn open_post_file_dialog(&mut self) {
+        let dir = self.default_profile_dialog_dir(false);
+        if let Some(path) = self.run_open_profile_file_dialog(dir, "ChipCutter Post Profile")
+            && let Err(err) = self.open_post_file_tab(&path)
+        {
+            self.push_log(format!("[POST] Failed to open '{}': {err}", path.display()));
+        }
+    }
+
+    /// Prompts for a `.machine.toml` file and links it to the CAM project tab `tab_id` via
+    /// [`ProjectCommand::UpdateProjectProperties`].
+    pub(crate) fn link_machine_file_dialog_for_tab(&mut self, tab_id: TabId) {
+        let proj_dir = self
+            .tab_manager
+            .tab_by_id(tab_id)
+            .and_then(|t| t.active_project_dir().map(Path::to_path_buf));
+        let default_dir = proj_dir.clone().or_else(user_machines_dir);
+        let Some(picked) = self.run_open_profile_file_dialog(default_dir, "ChipCutter Machine")
+        else {
+            return;
+        };
+        let rel = proj_dir
+            .as_deref()
+            .and_then(|dir| picked.strip_prefix(dir).ok())
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| {
+                picked
+                    .file_name()
+                    .map(|n| format!("machines/{}", n.to_string_lossy()))
+                    .unwrap_or_else(|| picked.to_string_lossy().replace('\\', "/"))
+            });
+        let loaded_def = MachineDefinition::load_from_path(&picked).ok();
+        if let Some(tab) = self.tab_manager.tab_by_id_mut(tab_id) {
+            let mut builder = ProjectCommand::update_project_properties()
+                .with_machine_file(rel.clone())
+                .with_undo_label("Link External Machine File");
+            if let Some(def) = loaded_def {
+                builder = builder.with_machine_definition(def);
+            }
+            if let Err(err) =
+                tab.execute_command_with_context(builder.build(), Some(&self.global_tools))
+            {
+                tab.logs
+                    .push(format!("[MACHINES] Failed to link '{rel}': {err}"));
+            } else {
+                tab.logs
+                    .push(format!("[MACHINES] Linked external machine file '{rel}'."));
+            }
+        }
+        self.sync_active_machine_tools();
+    }
+
     /// Unified `Save (Ctrl+S)` handler across all workspace tab kinds.
+    ///
+    /// When an active Machine Definition (`[M]`) or Post-Processor (`[P]`) tab has no file path
+    /// on disk yet (`file_path.is_none()`), first-time `Save` automatically opens `Save As...`
+    /// so the user chooses the exact filename and location.
     pub(crate) fn save_active_document_dialog(&mut self) -> bool {
         match self.tab_manager.active_tab_kind() {
             Some(TabKind::CamProject) => self.save_project_dialog(),
             Some(TabKind::MachineDefinition) => {
+                let has_path = self
+                    .tab_manager
+                    .active_machine_tab()
+                    .is_some_and(|t| t.file_path.is_some());
+                if !has_path {
+                    return self.save_active_document_as_dialog();
+                }
                 if let Err(err) = self.save_active_machine_tab(None) {
                     if let Some(mt) = self.tab_manager.active_machine_tab_mut() {
                         mt.status_banner = Some((true, format!("Save failed: {err}")));
@@ -944,6 +1114,13 @@ impl ChipCutterApp {
                 true
             }
             Some(TabKind::PostProfile) => {
+                let has_path = self
+                    .tab_manager
+                    .active_post_tab()
+                    .is_some_and(|t| t.file_path.is_some());
+                if !has_path {
+                    return self.save_active_document_as_dialog();
+                }
                 if let Err(err) = self.save_active_post_tab(None) {
                     if let Some(pt) = self.tab_manager.active_post_tab_mut() {
                         pt.status_banner = Some((true, format!("Save failed: {err}")));
@@ -974,12 +1151,19 @@ impl ChipCutterApp {
                     || "custom.machine.toml".to_string(),
                     |t| format!("{}{MACHINE_FILE_SUFFIX}", t.machine.id),
                 );
-                if let Some(dest) = rfd::FileDialog::new()
-                    .set_file_name(suggested)
-                    .add_filter("ChipCutter Machine", &["toml"])
-                    .save_file()
+                let default_dir = self.default_profile_dialog_dir(true);
+                if let Some(dest) =
+                    self.run_save_profile_file_dialog(default_dir, &suggested, "ChipCutter Machine")
                 {
-                    return self.save_active_machine_tab(Some(&dest)).is_ok();
+                    match self.save_active_machine_tab(Some(&dest)) {
+                        Ok(_) => return true,
+                        Err(err) => {
+                            if let Some(mt) = self.tab_manager.active_machine_tab_mut() {
+                                mt.status_banner = Some((true, format!("Save failed: {err}")));
+                            }
+                            return false;
+                        }
+                    }
                 }
                 false
             }
@@ -988,16 +1172,134 @@ impl ChipCutterApp {
                     || "custom.post.toml".to_string(),
                     |t| format!("{}{POST_FILE_SUFFIX}", t.profile.id),
                 );
-                if let Some(dest) = rfd::FileDialog::new()
-                    .set_file_name(suggested)
-                    .add_filter("ChipCutter Post Profile", &["toml"])
-                    .save_file()
-                {
-                    return self.save_active_post_tab(Some(&dest)).is_ok();
+                let default_dir = self.default_profile_dialog_dir(false);
+                if let Some(dest) = self.run_save_profile_file_dialog(
+                    default_dir,
+                    &suggested,
+                    "ChipCutter Post Profile",
+                ) {
+                    match self.save_active_post_tab(Some(&dest)) {
+                        Ok(_) => return true,
+                        Err(err) => {
+                            if let Some(pt) = self.tab_manager.active_post_tab_mut() {
+                                pt.status_banner = Some((true, format!("Save failed: {err}")));
+                            }
+                            return false;
+                        }
+                    }
                 }
                 false
             }
             Some(TabKind::GCodeBackplot) | None => false,
+        }
+    }
+
+    /// Inspects open CAM project tabs for setups currently assigned to `original_builtin_id` and
+    /// opens the bounded Apply-to-Setups confirmation modal when one or more setups match.
+    fn maybe_prompt_apply_forked_machine_to_setups(
+        &mut self,
+        original_builtin_id: &str,
+        saved_machine: MachineDefinition,
+        saved_path: PathBuf,
+    ) {
+        let mut affected_projects = Vec::new();
+        for tab in &self.tab_manager.tabs {
+            if let TabContent::CamProject(proj_tab) = &tab.content {
+                let doc = proj_tab.project();
+                if doc.machine_file.is_none()
+                    && doc
+                        .effective_machine_id()
+                        .eq_ignore_ascii_case(original_builtin_id)
+                    && !doc.setups.is_empty()
+                {
+                    affected_projects.push(AffectedProjectSetups {
+                        tab_id: tab.id,
+                        project_name: doc.project_name.clone(),
+                        setup_names: doc.setups.iter().map(|s| s.name.clone()).collect(),
+                    });
+                }
+            }
+        }
+        if affected_projects.is_empty() {
+            return;
+        }
+        let original_builtin_name = self
+            .machines
+            .iter()
+            .find(|m| m.id.eq_ignore_ascii_case(original_builtin_id))
+            .map_or_else(|| original_builtin_id.to_string(), |m| m.name.clone());
+        self.modals.pending_forked_machine_apply = Some(PendingForkedMachineApply {
+            original_builtin_id: original_builtin_id.to_string(),
+            original_builtin_name,
+            saved_machine,
+            saved_path,
+            affected_projects,
+        });
+    }
+
+    /// Renders and resolves the bounded Apply-to-Setups confirmation modal when a forked built-in
+    /// machine was saved while open CAM setups still reference the original built-in machine.
+    pub(crate) fn show_forked_machine_apply_modal(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.modals.pending_forked_machine_apply.clone() else {
+            return;
+        };
+        let Some(resolution) = show_forked_machine_apply_modal_ui(ctx, &pending) else {
+            return;
+        };
+        self.modals.pending_forked_machine_apply = None;
+
+        match resolution {
+            ForkedMachineApplyResolution::ApplyToListedSetups => {
+                // Ensure the saved custom machine definition is also known to the workspace roster.
+                if let Some(slot) = self
+                    .machines
+                    .iter_mut()
+                    .find(|m| m.id.eq_ignore_ascii_case(&pending.saved_machine.id))
+                {
+                    if !slot.is_builtin {
+                        *slot = pending.saved_machine.clone();
+                    }
+                } else {
+                    self.machines.push(pending.saved_machine.clone());
+                }
+
+                for affected in &pending.affected_projects {
+                    let Some(proj_tab) = self.tab_manager.tab_by_id_mut(affected.tab_id) else {
+                        continue;
+                    };
+                    let rel_file = proj_tab
+                        .active_project_dir()
+                        .and_then(|dir| pending.saved_path.strip_prefix(dir).ok())
+                        .map(|r| r.to_string_lossy().replace('\\', "/"));
+                    let mut builder = ProjectCommand::update_project_properties()
+                        .with_machine_definition(pending.saved_machine.clone())
+                        .with_undo_label("Apply Custom Machine to Setups");
+                    if let Some(rel) = rel_file {
+                        builder = builder.with_machine_file(rel);
+                    } else {
+                        builder = builder.with_machine_id(pending.saved_machine.id.clone());
+                    }
+                    if let Err(err) = proj_tab
+                        .execute_command_with_context(builder.build(), Some(&self.global_tools))
+                    {
+                        proj_tab.logs.push(format!(
+                            "[MACHINES] Failed to apply custom machine '{}': {err}",
+                            pending.saved_machine.name
+                        ));
+                    } else {
+                        proj_tab.workers.cached_frame_geo = None;
+                        proj_tab.logs.push(format!(
+                            "[MACHINES] Applied custom machine '{}' to {} setup(s).",
+                            pending.saved_machine.name,
+                            affected.setup_names.len()
+                        ));
+                    }
+                }
+                self.refresh_open_cam_project_catalogs();
+            }
+            ForkedMachineApplyResolution::KeepCurrentMachine => {
+                // Leave all affected setups on their current built-in machine assignment.
+            }
         }
     }
 
@@ -1174,9 +1476,6 @@ impl ChipCutterApp {
         }
         if actions.save_as_clicked {
             let _ = self.save_active_document_as_dialog();
-        }
-        if let Some(open_id) = actions.open_library_machine_id {
-            let _ = self.open_machine_editor_tab(Some(&open_id));
         }
         if let Some((new_id, new_name)) = actions.clone_confirmed {
             let (source_id, custom_save_dir) = self.tab_manager.active_machine_tab().map_or_else(
@@ -1491,9 +1790,6 @@ impl ChipCutterApp {
         }
         if actions.save_as_clicked {
             let _ = self.save_active_document_as_dialog();
-        }
-        if let Some(open_id) = actions.open_library_post_id {
-            let _ = self.open_post_editor_tab(Some(&open_id));
         }
         if let Some((new_id, new_name)) = actions.clone_confirmed {
             let (source_id, custom_save_dir) = self.tab_manager.active_post_tab().map_or_else(

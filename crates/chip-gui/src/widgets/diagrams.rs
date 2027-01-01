@@ -48,6 +48,20 @@ fn fmt_len_compact(val_mm: f64, unit: DisplayUnit) -> String {
     }
 }
 
+fn fmt_len_precise(val_mm: f64, unit: DisplayUnit) -> String {
+    match unit {
+        DisplayUnit::Millimeter => format!("{val_mm:.2} mm"),
+        DisplayUnit::Inch => format!("{:.3} in", val_mm / MM_PER_INCH),
+    }
+}
+
+fn fmt_len_fine(val_mm: f64, unit: DisplayUnit) -> String {
+    match unit {
+        DisplayUnit::Millimeter => format!("{val_mm:.3} mm"),
+        DisplayUnit::Inch => format!("{:.4} in", val_mm / MM_PER_INCH),
+    }
+}
+
 /// Allocates a fixed-height framed diagram canvas filled with `tok.code_bg` and bordered with
 /// `tok.border`, stamping `title` at the top-left corner.
 fn begin_diagram_canvas(
@@ -445,14 +459,89 @@ pub struct CutEngagementDiagramData {
     pub stepover_ae_mm: f64,
     pub stock_axial_mm: f64,
     pub stock_radial_mm: f64,
+    pub finish_stepdown_mm: Option<f64>,
+    pub finish_passes: u32,
     pub chamfer_width_mm: Option<f64>,
     pub chamfer_angle_deg: Option<f64>,
+    pub cutter_included_angle_deg: Option<f64>,
     pub cusp_height_mm: Option<f64>,
     pub display_unit: DisplayUnit,
 }
 
-/// Renders Diagram 2 at the top of `[Passes]`: axial stepdown cross-section on the left paired
-/// with radial `ae/D` engagement, 3D ball-nose cusp `h`, or chamfer bevel preview on the right.
+/// Visual clamp bounds (degrees from vertical) keeping extreme chamfer angles readable while
+/// preserving exact angles across the full practical range (15..=75 deg, including 30..=60 deg).
+const CHAMFER_VISUAL_MIN_HALF_ANGLE_DEG: f64 = 15.0;
+const CHAMFER_VISUAL_MAX_HALF_ANGLE_DEG: f64 = 75.0;
+
+#[derive(Debug, Clone, Copy)]
+struct ChamferDiagramGeometry {
+    workpiece: [Pos2; 5],
+    bevel_top: Pos2,
+    bevel_bot: Pos2,
+    cutter_tip: Pos2,
+    cutter_left_top: Pos2,
+    cutter_right_top: Pos2,
+}
+
+fn compute_chamfer_diagram_geometry(
+    r_plot: Rect,
+    bevel_angle_deg: f64,
+    cutter_half_angle_deg: f64,
+) -> ChamferDiagramGeometry {
+    let bevel_deg = bevel_angle_deg
+        .clamp(
+            CHAMFER_VISUAL_MIN_HALF_ANGLE_DEG,
+            CHAMFER_VISUAL_MAX_HALF_ANGLE_DEG,
+        )
+        .to_radians();
+    let cutter_deg = cutter_half_angle_deg
+        .clamp(
+            CHAMFER_VISUAL_MIN_HALF_ANGLE_DEG,
+            CHAMFER_VISUAL_MAX_HALF_ANGLE_DEG,
+        )
+        .to_radians();
+    let tan_b = bevel_deg.tan() as f32;
+    let tan_c = cutter_deg.tan() as f32;
+
+    let work_left = r_plot.left() + 6.0;
+    let work_bottom = r_plot.bottom() - 3.0;
+    let bevel_top_y = r_plot.top() + 10.0;
+    let tip_offset_y = 4.0_f32;
+    let max_dy = (work_bottom - bevel_top_y - tip_offset_y - 4.0).clamp(10.0, 24.0);
+    let max_dx = (r_plot.width() * 0.28).clamp(10.0, 34.0);
+    let bevel_dy = max_dy.min(max_dx / tan_b.max(0.1)).max(6.0);
+    let bevel_dx = bevel_dy * tan_b;
+
+    let min_p3_x = work_left + 10.0 + bevel_dx;
+    let max_p3_x = (r_plot.right() - 24.0).max(min_p3_x);
+    let p3_x = (r_plot.center().x + bevel_dx * 0.25).clamp(min_p3_x, max_p3_x);
+
+    let p0 = Pos2::new(work_left, work_bottom);
+    let p1 = Pos2::new(work_left, bevel_top_y);
+    let p2 = Pos2::new(p3_x - bevel_dx, bevel_top_y);
+    let p3 = Pos2::new(p3_x, bevel_top_y + bevel_dy);
+    let p4 = Pos2::new(p3_x, work_bottom);
+
+    let cutter_tip = Pos2::new(p3.x + tip_offset_y * tan_c, p3.y + tip_offset_y);
+    let cutter_top_y = r_plot.top() + 1.0;
+    let cutter_h = (cutter_tip.y - cutter_top_y).max(10.0);
+    let flank_dx = cutter_h * tan_c;
+    let cutter_left_top = Pos2::new(cutter_tip.x - flank_dx, cutter_top_y);
+    let cutter_right_top = Pos2::new(cutter_tip.x + flank_dx, cutter_top_y);
+
+    ChamferDiagramGeometry {
+        workpiece: [p0, p1, p2, p3, p4],
+        bevel_top: p2,
+        bevel_bot: p3,
+        cutter_tip,
+        cutter_left_top,
+        cutter_right_top,
+    }
+}
+
+/// Renders Diagram 2 at the top of `[Passes]`: axial stepdown cross-section (with optional finish
+/// pass band and floor stock) on the left paired with radial stepover engagement, 3D ball-nose
+/// cusp height, or angle-accurate chamfer bevel preview on the right.
 pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData) -> Rect {
     let (rect, _resp, painter, tok) =
         begin_diagram_canvas(ui, CUT_ENGAGEMENT_DIAGRAM_H, TITLE_CUT_ENGAGEMENT);
@@ -476,7 +565,7 @@ pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData)
         Stroke::new(1.0, tok.border),
     );
 
-    // Left half: Axial Stepdown (ap) + Axial Stock to Leave cross-section.
+    // Left half: Axial Stepdown + optional Finish-Pass band + Floor Stock to Leave cross-section.
     let block = Rect::from_min_max(
         Pos2::new(left_box.left() + 6.0, left_box.top() + 8.0),
         Pos2::new(left_box.right() - 6.0, left_box.bottom() - 16.0),
@@ -490,14 +579,23 @@ pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData)
     );
 
     let pass_count = 3usize;
+    let finish_step_opt = data
+        .finish_stepdown_mm
+        .filter(|&v| v.is_finite() && v > 1e-4);
+    let has_finish_band = finish_step_opt.is_some() || data.finish_passes > 0;
     let floor_band_h = if data.stock_axial_mm > 1e-4 { 7.0 } else { 0.0 };
-    let cut_h = (block.height() - floor_band_h).max(12.0);
-    let step_h = cut_h / pass_count as f32;
+    let finish_band_h = if has_finish_band { 8.0 } else { 0.0 };
+    let rough_cut_h = (block.height() - floor_band_h - finish_band_h).max(12.0);
+    let step_h = rough_cut_h / pass_count as f32;
+    let total_cut_h = rough_cut_h + finish_band_h;
 
     // Carved stepdown zone inside workpiece.
     let cavity = Rect::from_min_max(
         Pos2::new(block.left() + block.width() * 0.18, block.top()),
-        Pos2::new(block.right() - block.width() * 0.18, block.top() + cut_h),
+        Pos2::new(
+            block.right() - block.width() * 0.18,
+            block.top() + total_cut_h,
+        ),
     );
     painter.rect_filled(cavity, CornerRadius::ZERO, tok.code_bg);
     for i in 1..=pass_count {
@@ -508,6 +606,20 @@ pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData)
                 Pos2::new(cavity.right() - 2.0, y),
             ],
             Stroke::new(1.3, tok.gcode_feed),
+        );
+    }
+    if has_finish_band {
+        let fin_rect = Rect::from_min_max(
+            Pos2::new(cavity.left(), cavity.top() + rough_cut_h),
+            Pos2::new(cavity.right(), cavity.top() + total_cut_h),
+        );
+        painter.rect_filled(fin_rect, CornerRadius::ZERO, tok.clean_bg);
+        painter.line_segment(
+            [
+                Pos2::new(fin_rect.left() + 1.0, fin_rect.bottom()),
+                Pos2::new(fin_rect.right() - 1.0, fin_rect.bottom()),
+            ],
+            Stroke::new(1.6, tok.clean_fg),
         );
     }
     if floor_band_h > 0.0 {
@@ -535,27 +647,48 @@ pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData)
         StrokeKind::Inside,
     );
 
-    let ap_txt = if data.stock_axial_mm > 1e-4 {
-        format!(
-            "ap {} | stk {}",
+    let stepdown_txt = match (finish_step_opt, data.stock_axial_mm > 1e-4) {
+        (Some(fin_mm), true) => format!(
+            "Stepdown {} | Finish {} | Floor {}",
+            fmt_len_compact(data.stepdown_ap_mm, data.display_unit),
+            fmt_len_precise(fin_mm, data.display_unit),
+            fmt_len_compact(data.stock_axial_mm, data.display_unit)
+        ),
+        (Some(fin_mm), false) => format!(
+            "Stepdown {} | Finish {}",
+            fmt_len_compact(data.stepdown_ap_mm, data.display_unit),
+            fmt_len_precise(fin_mm, data.display_unit)
+        ),
+        (None, true) if data.finish_passes > 0 => format!(
+            "Stepdown {} | {} Fin | Floor {}",
+            fmt_len_compact(data.stepdown_ap_mm, data.display_unit),
+            data.finish_passes,
+            fmt_len_compact(data.stock_axial_mm, data.display_unit)
+        ),
+        (None, false) if data.finish_passes > 0 => format!(
+            "Stepdown {} | {} Fin",
+            fmt_len_compact(data.stepdown_ap_mm, data.display_unit),
+            data.finish_passes
+        ),
+        (None, true) => format!(
+            "Stepdown {} | Floor {}",
             fmt_len_compact(data.stepdown_ap_mm, data.display_unit),
             fmt_len_compact(data.stock_axial_mm, data.display_unit)
-        )
-    } else {
-        format!(
-            "ap {}",
+        ),
+        (None, false) => format!(
+            "Stepdown {}",
             fmt_len_compact(data.stepdown_ap_mm, data.display_unit)
-        )
+        ),
     };
     painter.text(
         Pos2::new(left_box.center().x, left_box.bottom() - 6.0),
         Align2::CENTER_CENTER,
-        ap_txt,
-        FontId::monospace(9.5),
+        stepdown_txt,
+        FontId::monospace(9.0),
         tok.text_secondary,
     );
 
-    // Right half: Strategy-specific preview (Chamfer bevel, 3D ball cusp h, or radial ae/D).
+    // Right half: Strategy-specific preview (Chamfer bevel, 3D ball cusp, or radial Stepover).
     let r_plot = Rect::from_min_max(
         Pos2::new(right_box.left() + 6.0, right_box.top() + 6.0),
         Pos2::new(right_box.right() - 6.0, right_box.bottom() - 16.0),
@@ -564,31 +697,37 @@ pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData)
         data.op_kind,
         OperationKind::ChamferTrace | OperationKind::Deburr3D
     ) {
-        // Chamfer bevel profile preview.
-        let bevel = (r_plot.height() * 0.42).clamp(10.0, 22.0);
-        let p0 = Pos2::new(r_plot.left() + 8.0, r_plot.bottom() - 4.0);
-        let p1 = Pos2::new(r_plot.left() + 8.0, r_plot.top() + 8.0);
-        let p2 = Pos2::new(r_plot.center().x - bevel * 0.4, r_plot.top() + 8.0);
-        let p3 = Pos2::new(r_plot.center().x + bevel * 0.6, r_plot.top() + 8.0 + bevel);
-        let p4 = Pos2::new(r_plot.center().x + bevel * 0.6, r_plot.bottom() - 4.0);
+        let ch_w = data.chamfer_width_mm.unwrap_or(0.5);
+        let ch_ang = data.chamfer_angle_deg.unwrap_or(45.0);
+        let cutter_half_ang = data
+            .cutter_included_angle_deg
+            .map(|inc| 0.5 * inc)
+            .unwrap_or(ch_ang);
+        let geom = compute_chamfer_diagram_geometry(r_plot, ch_ang, cutter_half_ang);
+
         painter.add(egui::Shape::convex_polygon(
-            vec![p0, p1, p2, p3, p4],
+            geom.workpiece.to_vec(),
             tok.elevated_bg,
             Stroke::new(1.2, tok.border_strong),
         ));
-        painter.line_segment([p2, p3], Stroke::new(2.0, tok.warn_fg));
-        // Tapered V-cutter tip touching bevel.
-        let tip = Pos2::new(p3.x + 2.0, p3.y + 4.0);
         painter.line_segment(
-            [tip, Pos2::new(tip.x - 16.0, r_plot.top())],
-            Stroke::new(1.4, tok.accent),
+            [geom.bevel_top, geom.bevel_bot],
+            Stroke::new(2.0, tok.warn_fg),
+        );
+        // Blue tapered V-cutter body & flanks lying flush along the configured bevel angle.
+        painter.add(egui::Shape::convex_polygon(
+            vec![geom.cutter_left_top, geom.cutter_tip, geom.cutter_right_top],
+            tok.accent_soft,
+            Stroke::NONE,
+        ));
+        painter.line_segment(
+            [geom.cutter_tip, geom.cutter_left_top],
+            Stroke::new(1.6, tok.accent),
         );
         painter.line_segment(
-            [tip, Pos2::new(tip.x + 16.0, r_plot.top())],
-            Stroke::new(1.4, tok.accent),
+            [geom.cutter_tip, geom.cutter_right_top],
+            Stroke::new(1.6, tok.accent),
         );
-        let ch_w = data.chamfer_width_mm.unwrap_or(0.5);
-        let ch_ang = data.chamfer_angle_deg.unwrap_or(45.0);
         painter.text(
             Pos2::new(right_box.center().x, right_box.bottom() - 6.0),
             Align2::CENTER_CENTER,
@@ -597,7 +736,7 @@ pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData)
                 fmt_len_compact(ch_w, data.display_unit),
                 ch_ang
             ),
-            FontId::monospace(9.5),
+            FontId::monospace(9.0),
             tok.warn_fg,
         );
     } else if data.cusp_height_mm.is_some()
@@ -612,7 +751,7 @@ pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData)
                     | OperationKind::Rotary4AxisSim
             ))
     {
-        // Two adjacent ball-nose scallops highlighting theoretical cusp height h.
+        // Two adjacent ball-nose scallops highlighting theoretical cusp height.
         let rad = (r_plot.height() * 0.42).clamp(12.0, 22.0);
         let sep = rad * 1.15;
         let cy = r_plot.top() + rad + 2.0;
@@ -654,22 +793,22 @@ pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData)
                 .ball_radius_mm
                 .unwrap_or(data.tool_diameter_mm * 0.5)
                 .max(0.25);
-            let ae = data.stepover_ae_mm.min(2.0 * r);
-            r - (r * r - 0.25 * ae * ae).max(0.0).sqrt()
+            let step = data.stepover_ae_mm.min(2.0 * r);
+            r - (r * r - 0.25 * step * step).max(0.0).sqrt()
         });
         painter.text(
             Pos2::new(right_box.center().x, right_box.bottom() - 6.0),
             Align2::CENTER_CENTER,
             format!(
-                "ae {} | h {:.3} mm",
+                "Stepover {} | Cusp {}",
                 fmt_len_compact(data.stepover_ae_mm, data.display_unit),
-                cusp_mm
+                fmt_len_fine(cusp_mm, data.display_unit)
             ),
-            FontId::monospace(9.5),
+            FontId::monospace(9.0),
             tok.info_fg,
         );
     } else {
-        // Radial ae/D engagement schematic.
+        // Radial Stepover engagement schematic.
         let d = data.tool_diameter_mm.max(0.1);
         let ratio = (data.stepover_ae_mm / d).clamp(0.05, 1.0);
         let pct = ratio * 100.0;
@@ -684,7 +823,7 @@ pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData)
         let r_px = (r_plot.height() * 0.44).clamp(13.0, 24.0);
         let cx = r_plot.center().x;
         let cy = r_plot.center().y;
-        // Workpiece stock on the right overlapped by ae.
+        // Workpiece stock on the right overlapped by radial stepover.
         let mat_left = cx + r_px - (2.0 * r_px * ratio as f32);
         let mat_rect = Rect::from_min_max(
             Pos2::new(mat_left.clamp(cx - r_px, cx + r_px), cy - r_px),
@@ -703,28 +842,28 @@ pub fn show_cut_engagement_diagram(ui: &mut Ui, data: &CutEngagementDiagramData)
             tok.accent_soft,
             Stroke::new(1.4, eng_col),
         );
-        // Highlighted radial engagement chord width ae.
+        // Highlighted radial engagement chord width.
         painter.line_segment(
             [Pos2::new(mat_left, cy), Pos2::new(cx + r_px, cy)],
             Stroke::new(2.2, eng_col),
         );
 
-        let ae_txt = if data.stock_radial_mm > 1e-4 {
+        let stepover_txt = if data.stock_radial_mm > 1e-4 {
             format!(
-                "ae/D {pct:.0}% | wall {}",
+                "Stepover {pct:.0}% | Wall {}",
                 fmt_len_compact(data.stock_radial_mm, data.display_unit)
             )
         } else {
             format!(
-                "ae {} ({pct:.0}% D)",
+                "Stepover {} ({pct:.0}%)",
                 fmt_len_compact(data.stepover_ae_mm, data.display_unit)
             )
         };
         painter.text(
             Pos2::new(right_box.center().x, right_box.bottom() - 6.0),
             Align2::CENTER_CENTER,
-            ae_txt,
-            FontId::monospace(9.5),
+            stepover_txt,
+            FontId::monospace(9.0),
             eng_col,
         );
     }
@@ -1178,8 +1317,11 @@ mod tests {
                                     stepover_ae_mm: 2.4,
                                     stock_axial_mm: 0.2,
                                     stock_radial_mm: 0.2,
+                                    finish_stepdown_mm: None,
+                                    finish_passes: 0,
                                     chamfer_width_mm: None,
                                     chamfer_angle_deg: None,
+                                    cutter_included_angle_deg: None,
                                     cusp_height_mm: None,
                                     display_unit: DisplayUnit::Millimeter,
                                 },
@@ -1256,6 +1398,88 @@ mod tests {
                 pair[1] - pair[0] >= 17.9,
                 "labels overlapped despite clamping: {ys:?}"
             );
+        }
+    }
+
+    #[test]
+    fn cut_engagement_chamfer_bevel_and_cutter_flank_align_to_configured_angle() {
+        let plot = Rect::from_min_max(Pos2::new(200.0, 26.0), Pos2::new(365.0, 82.0));
+        for angle_deg in [30.0_f64, 45.0, 60.0] {
+            let geom = compute_chamfer_diagram_geometry(plot, angle_deg, angle_deg);
+            let bevel_vec = geom.bevel_bot - geom.bevel_top;
+            let bevel_actual = (bevel_vec.x.atan2(bevel_vec.y) as f64).to_degrees();
+            assert!(
+                (bevel_actual - angle_deg).abs() < 0.05,
+                "expected bevel angle {angle_deg:.2} deg, got {bevel_actual:.2} deg"
+            );
+
+            let flank_vec = geom.cutter_tip - geom.cutter_left_top;
+            let flank_actual = (flank_vec.x.atan2(flank_vec.y) as f64).to_degrees();
+            assert!(
+                (flank_actual - angle_deg).abs() < 0.05,
+                "expected cutter flank angle {angle_deg:.2} deg, got {flank_actual:.2} deg"
+            );
+
+            // Both bevel endpoints must lie flush (zero perpendicular offset) on the left flank.
+            let dir = flank_vec.normalized();
+            for pt in [geom.bevel_top, geom.bevel_bot] {
+                let rel = pt - geom.cutter_left_top;
+                let perp = (rel.x * dir.y - rel.y * dir.x).abs();
+                assert!(
+                    perp < 0.1,
+                    "bevel point {pt:?} not flush with left cutter flank (perp={perp:.4} px)"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cut_engagement_uses_plain_english_labels_and_finish_band() {
+        for theme in AppTheme::ALL {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, theme);
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 400.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = show_cut_engagement_diagram(
+                            ui,
+                            &CutEngagementDiagramData {
+                                op_kind: OperationKind::Facing,
+                                tool_diameter_mm: 6.0,
+                                ball_radius_mm: None,
+                                stepdown_ap_mm: 2.0,
+                                stepover_ae_mm: 3.0,
+                                stock_axial_mm: 0.2,
+                                stock_radial_mm: 0.1,
+                                finish_stepdown_mm: Some(0.25),
+                                finish_passes: 1,
+                                chamfer_width_mm: None,
+                                chamfer_angle_deg: None,
+                                cutter_included_angle_deg: None,
+                                cusp_height_mm: None,
+                                display_unit: DisplayUnit::Millimeter,
+                            },
+                        );
+                    });
+                },
+            );
+            out.textures_delta.clear();
+            let texts = collect_texts(&out.shapes);
+            assert!(texts.iter().any(|t| t.contains("Stepdown")));
+            assert!(texts.iter().any(|t| t.contains("Finish 0.25 mm")));
+            assert!(texts.iter().any(|t| t.contains("Floor")));
+            assert!(texts.iter().any(|t| t.contains("Stepover")));
+            assert!(texts.iter().any(|t| t.contains("Wall")));
+            for t in &texts {
+                assert!(
+                    !t.contains("ap ") && !t.contains("ae ") && !t.contains("ae/D"),
+                    "diagram emitted forbidden shorthand: {t:?}"
+                );
+            }
         }
     }
 }

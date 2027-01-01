@@ -83,9 +83,32 @@ impl ChipCutterApp {
                                 ));
                             }
                         } else if let Some(mt) = self.tab_manager.active_machine_tab() {
-                            ui.weak(format!("Machine Definition | {}", mt.machine.id));
+                            let path_lbl = mt.file_path.as_ref().map_or_else(
+                                || {
+                                    if mt.is_builtin_readonly_view {
+                                        "Built-in Preset".to_string()
+                                    } else {
+                                        "Unsaved".to_string()
+                                    }
+                                },
+                                |p| p.display().to_string(),
+                            );
+                            ui.weak(format!(
+                                "Machine Definition | {} | {path_lbl}",
+                                mt.machine.id
+                            ));
                         } else if let Some(pt) = self.tab_manager.active_post_tab() {
-                            ui.weak(format!("Post-Processor | {}", pt.profile.id));
+                            let path_lbl = pt.file_path.as_ref().map_or_else(
+                                || {
+                                    if pt.is_builtin_readonly_view {
+                                        "Built-in Preset".to_string()
+                                    } else {
+                                        "Unsaved".to_string()
+                                    }
+                                },
+                                |p| p.display().to_string(),
+                            );
+                            ui.weak(format!("Post-Processor | {} | {path_lbl}", pt.profile.id));
                         } else {
                             ui.weak("Welcome");
                         }
@@ -815,17 +838,67 @@ impl ChipCutterApp {
                 });
             });
             ui.separator();
-            if ui
-                .button("Machine Manager...")
-                .on_hover_text(
-                    "Open a Machine Definition document tab to configure CNC machine travels, spindle limits, 4th-axis rotary kinematics, preamble/postamble G-code, and tool sets",
-                )
-                .clicked()
-            {
-                let active_mid = self.active_machine_id_string();
-                let _ = self.open_machine_editor_tab(Some(&active_mid));
-                ui.close();
-            }
+            ui.menu_button("Machine Manager", |ui| {
+                let active_mid = self
+                    .tab_manager
+                    .active_tab()
+                    .or_else(|| self.tab_manager.iter_project_tabs().last())
+                    .map_or_else(
+                        || self.session.prefs.default_machine_id.clone(),
+                        |t| t.project().effective_machine_id().to_string(),
+                    );
+                let active_mname = self
+                    .machines
+                    .iter()
+                    .find(|m| m.id.eq_ignore_ascii_case(&active_mid))
+                    .map_or_else(|| active_mid.clone(), |m| m.name.clone());
+                if ui
+                    .button(format!("Current Machine ({active_mname})"))
+                    .on_hover_text(
+                        "Open or focus the Machine Definition tab for the active project's CNC machine",
+                    )
+                    .clicked()
+                {
+                    let _ = self.open_machine_editor_tab(Some(&active_mid));
+                    ui.close();
+                }
+                ui.separator();
+                let machines_list: Vec<(String, String, bool)> = self
+                    .machines
+                    .iter()
+                    .map(|m| (m.id.clone(), m.name.clone(), m.is_builtin))
+                    .collect();
+                egui::ScrollArea::vertical()
+                    .id_salt("setup_machine_manager_submenu_scroll")
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for (mid, mname, is_builtin) in machines_list {
+                            let tag = if is_builtin { "[Built-In]" } else { "[Custom]" };
+                            let is_cur = mid.eq_ignore_ascii_case(&active_mid);
+                            if ui
+                                .selectable_label(is_cur, format!("{mname} {tag}"))
+                                .on_hover_text(format!(
+                                    "Open or focus the Machine Definition tab for '{mname}'"
+                                ))
+                                .clicked()
+                            {
+                                let _ = self.open_machine_editor_tab(Some(&mid));
+                                ui.close();
+                            }
+                        }
+                    });
+                ui.separator();
+                if ui
+                    .button("Load Machine File (.machine.toml)...")
+                    .on_hover_text(
+                        "Open an external portable .machine.toml file in a Machine Definition document tab",
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_machine_file_dialog();
+                }
+            });
             if ui
                 .add_enabled(has_tab, egui::Button::new("Validate Project Invariants"))
                 .on_hover_text("Run safety and configuration checks on tools, WCS frames, clearances, and selections")
@@ -1104,16 +1177,63 @@ impl ChipCutterApp {
                 ui.close();
                 self.trigger_export_all_setups_from_menu();
             }
-            if ui
-                .button("Post Profile Inspector / Customizer...")
-                .on_hover_text(
-                    "Open a Post-Processor document tab to inspect read-only built-in .post.toml profiles or edit & save custom profiles",
-                )
-                .clicked()
-            {
-                ui.close();
-                self.open_post_profile_inspector(None);
-            }
+            ui.menu_button("Post-Processor", |ui| {
+                let active_pid = self
+                    .tab_manager
+                    .active_tab()
+                    .or_else(|| self.tab_manager.iter_project_tabs().last())
+                    .and_then(|t| t.project().setups.get(t.selection.active_setup_idx))
+                    .map(|s| s.post_profile.clone())
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or_else(|| "grbl".to_string());
+                let profiles = self.available_post_profiles_snapshot();
+                let active_pname = profiles
+                    .iter()
+                    .find(|p| p.id.eq_ignore_ascii_case(&active_pid))
+                    .map_or_else(|| active_pid.clone(), |p| p.name.clone());
+                if ui
+                    .button(format!("Current Post ({active_pname})"))
+                    .on_hover_text(
+                        "Open or focus the Post-Processor document tab for the active Setup's post profile",
+                    )
+                    .clicked()
+                {
+                    let _ = self.open_post_editor_tab(Some(&active_pid));
+                    ui.close();
+                }
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("post_processor_submenu_scroll")
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for p in &profiles {
+                            let tag = if p.is_builtin { "[Built-In]" } else { "[Custom]" };
+                            let is_cur = p.id.eq_ignore_ascii_case(&active_pid);
+                            if ui
+                                .selectable_label(is_cur, format!("{} {tag}", p.name))
+                                .on_hover_text(format!(
+                                    "Open or focus the Post-Processor document tab for '{}'",
+                                    p.name
+                                ))
+                                .clicked()
+                            {
+                                let _ = self.open_post_editor_tab(Some(&p.id));
+                                ui.close();
+                            }
+                        }
+                    });
+                ui.separator();
+                if ui
+                    .button("Load Post File (.post.toml)...")
+                    .on_hover_text(
+                        "Open an external portable .post.toml file in a Post-Processor document tab",
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_post_file_dialog();
+                }
+            });
             if let Some(tab) = self.tab_manager.active_tab_mut() {
                 ui.separator();
                 let proj_dir = tab.active_project_dir().map(Path::to_path_buf);

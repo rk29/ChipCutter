@@ -517,18 +517,28 @@ fn build_cut_engagement_diagram_data(
         .stepover_mm
         .unwrap_or(tool_diameter_mm * 0.4)
         .max(0.05);
+    let mut finish_stepdown_mm = None;
+    let mut finish_passes = 0u32;
     let mut chamfer_width_mm = None;
-    let mut chamfer_angle_deg = assigned_tool_geom.and_then(|g| match *g {
+    let cutter_included_angle_deg = assigned_tool_geom.and_then(|g| match *g {
         CutterGeometry::ChamferMill {
             included_angle_deg, ..
-        } => Some(0.5 * included_angle_deg),
+        } => Some(included_angle_deg),
         _ => None,
     });
+    let mut chamfer_angle_deg = cutter_included_angle_deg.map(|inc| 0.5 * inc);
     let mut cusp_height_mm = None;
 
     match op.resolved_strategy() {
         StrategyParams::Facing(p) => {
             stepover_ae_mm = p.stepover.value_mm.max(0.05);
+            if let Some(fin) = &p.finishing_stepdown
+                && fin.value_mm.is_finite()
+                && fin.value_mm > 1e-4
+            {
+                finish_stepdown_mm = Some(fin.value_mm);
+                finish_passes = 1;
+            }
         }
         StrategyParams::Pocket2D(p) => match &p.strategy {
             PocketStrategyKind::Adaptive(adp) => {
@@ -539,6 +549,9 @@ fn build_cut_engagement_diagram_data(
             }
         },
         StrategyParams::Contour2D(p) => {
+            if p.finish_passes > 0 {
+                finish_passes = p.finish_passes;
+            }
             if p.roughing_passes > 1 {
                 stepover_ae_mm = p.roughing_stepover.value_mm.max(0.05);
             } else if p.finish_passes > 0 {
@@ -599,8 +612,11 @@ fn build_cut_engagement_diagram_data(
         stepover_ae_mm,
         stock_axial_mm: op.passes.stock_to_leave_axial.value_mm.max(0.0),
         stock_radial_mm: op.passes.stock_to_leave_radial.value_mm.max(0.0),
+        finish_stepdown_mm,
+        finish_passes,
         chamfer_width_mm,
         chamfer_angle_deg,
+        cutter_included_angle_deg,
         cusp_height_mm,
         display_unit,
     }

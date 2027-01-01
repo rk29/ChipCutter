@@ -211,16 +211,37 @@ pub(super) fn run_machine_manager_clone(
     )?;
     cap.modal_stability = Some(stability);
 
-    if let Some(mt) = app.active_machine_tab_mut() {
-        mt.search_query = "Carvera".to_string();
-    }
-    let (_, search_texts, _) = pump_checked_frame(ctx, screen, &mut ft, Vec::new(), |ui| {
+    // Verify the Setup -> Machine Manager submenu lists known machines including Carvera.
+    let _ = click_rendered_label(
+        ctx,
+        screen,
+        &mut ft,
+        "Setup",
+        |ui| app.render_headless_workspace_frame(ui),
+        &mut violations,
+    );
+    let _ = click_rendered_label(
+        ctx,
+        screen,
+        &mut ft,
+        "Machine Manager",
+        |ui| app.render_headless_workspace_frame(ui),
+        &mut violations,
+    );
+    let (_, menu_texts, _) = pump_checked_frame(ctx, screen, &mut ft, Vec::new(), |ui| {
         app.render_headless_workspace_frame(ui);
     });
-    cap.search_filtered_machines = search_texts.iter().any(|t| t.contains("Carvera"));
-    if let Some(mt) = app.active_machine_tab_mut() {
-        mt.search_query.clear();
-    }
+    cap.search_filtered_machines = menu_texts.iter().any(|t| t.contains("Carvera"));
+    let _ = pump_checked_frame(
+        ctx,
+        screen,
+        &mut ft,
+        vec![crate::builders::gui_harness::key_press(
+            egui::Key::Escape,
+            egui::Modifiers::NONE,
+        )],
+        |ui| app.render_headless_workspace_frame(ui),
+    );
 
     let _ = click_rendered_label(
         ctx,

@@ -53,6 +53,8 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.register_param::<OpInspectorTabParam>();
     reg.register_param::<OpInspectorDiagramKind>();
     reg.register_param::<OpInspectorSectionKind>();
+    reg.register_param::<ProfileMenuTargetParam>();
+    reg.register_param::<ForkedMachineApplyChoiceParam>();
 }
 
 define_step_param! {
@@ -462,5 +464,21 @@ define_step_param! {
         RotaryIndexing => "rotary-indexing",
         HoldingTabs => "holding-tabs",
         ToolpathClearanceInspector => "toolpath-clearance-inspector",
+    }
+
+    /// Profile manager menu target opened from `Setup -> Machine Manager` or `Post -> Post-Processor`.
+    pub enum ProfileMenuTargetParam {
+        CurrentMachine => "current-machine",
+        BuiltinMachine => "builtin-machine",
+        LoadMachineFile => "load-machine-file",
+        CurrentPost => "current-post",
+        BuiltinPost => "builtin-post",
+        LoadPostFile => "load-post-file",
+    }
+
+    /// Confirmation dialog resolution when saving a forked built-in machine definition.
+    pub enum ForkedMachineApplyChoiceParam {
+        ApplyToListedSetups => "apply-to-listed-setups",
+        KeepCurrentMachine => "keep-current-machine",
     }
 }

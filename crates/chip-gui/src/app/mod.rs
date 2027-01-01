@@ -21,8 +21,8 @@ pub mod viewport_controller;
 pub use backplot::{BackplotSessionState, WorkspaceMode, is_gcode_backplot_path};
 pub use backplot_tab::{BackplotPane, BackplotTab, create_default_backplot_tree};
 pub use machine_post_tabs::{
-    MachineEditorTab, PendingPostSwitchDivergence, PostEditorTab, PostRefSourceMode, TabKind,
-    is_machine_file_path, is_post_file_path,
+    FileDialogRecord, MachineEditorTab, PendingPostSwitchDivergence, PostEditorTab,
+    PostRefSourceMode, TabKind, is_machine_file_path, is_post_file_path,
 };
 pub use mcp_bridge::{
     GuiMcpActivityEntry, GuiMcpBackend, GuiMcpStatus, GuiMcpTelemetry, McpLaunchOverride,

@@ -773,6 +773,7 @@ mod gui_toolbar_and_panels;
 mod gui_workflows;
 mod lifecycle_commands;
 mod machine_post_editor_tabs;
+mod machine_tab_and_diagram_clarity;
 mod mcp_authoring_and_resources;
 mod mcp_surface;
 mod measurement_queries;

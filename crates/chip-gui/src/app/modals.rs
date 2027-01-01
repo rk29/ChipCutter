@@ -1,3 +1,5 @@
+use std::{collections::VecDeque, path::PathBuf};
+
 use chip_machines::{MachineLibraryCommand, MachineLibraryOutcome};
 use chip_project::{
     CommandOutcome, MachineLibraryDriftReport, ProjectCommand, ProjectDocument, ProjectSession,
@@ -8,7 +10,7 @@ use chip_tools::ToolLibraryCommand;
 use crate::{
     app::{
         ChipCutterApp,
-        machine_post_tabs::PendingPostSwitchDivergence,
+        machine_post_tabs::{FileDialogRecord, PendingPostSwitchDivergence},
         tabs::{PendingCloseKind, TabId},
     },
     panels::{
@@ -18,6 +20,7 @@ use crate::{
             CommandPaletteState, ShortcutCheatsheetState, show_command_palette,
             show_shortcut_cheatsheet_modal,
         },
+        machine_manager::apply_to_setups_modal::PendingForkedMachineApply,
         machine_tool_swap::MachineToolSwapModalState,
         mesh_import_modal::MeshImportModalState,
         project_properties::{
@@ -50,6 +53,9 @@ pub struct MachineLibraryDriftPrompt {
 pub struct ModalStates {
     pub(crate) tool_library: ToolLibraryModalState,
     pub(crate) pending_post_switch: Option<PendingPostSwitchDivergence>,
+    pub(crate) pending_forked_machine_apply: Option<PendingForkedMachineApply>,
+    pub(crate) headless_dialog_responses: VecDeque<Option<PathBuf>>,
+    pub(crate) last_file_dialog_record: Option<FileDialogRecord>,
     pub(crate) machine_tool_swap: MachineToolSwapModalState,
     pub(crate) machine_library_drift_prompt: Option<MachineLibraryDriftPrompt>,
     pub(crate) project_properties: ProjectPropertiesModalState,
@@ -77,6 +83,9 @@ impl ModalStates {
         Self {
             tool_library: ToolLibraryModalState::new(),
             pending_post_switch: None,
+            pending_forked_machine_apply: None,
+            headless_dialog_responses: VecDeque::new(),
+            last_file_dialog_record: None,
             machine_tool_swap: MachineToolSwapModalState::default(),
             machine_library_drift_prompt: None,
             project_properties: ProjectPropertiesModalState::default(),
@@ -514,6 +523,7 @@ impl ChipCutterApp {
         }
 
         self.show_post_switch_divergence_modal(ctx);
+        self.show_forked_machine_apply_modal(ctx);
 
         self.show_machine_library_drift_modal(ctx);
 

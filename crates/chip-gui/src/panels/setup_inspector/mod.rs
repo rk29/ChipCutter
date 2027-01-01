@@ -60,6 +60,7 @@ pub struct SetupInspectorResult {
     pub part_placements_changed: bool,
     pub fit_camera_requested: bool,
     pub apply_machine_defaults_requested: bool,
+    pub link_machine_file_requested: bool,
 }
 
 /// Optional multi-part / multi-body state passed to [`show_setup_inspector`] for per-part
@@ -465,13 +466,22 @@ pub fn show_setup_inspector(ui: &mut egui::Ui, ctx: SetupInspectorCtx<'_>) -> Se
                                 apply_defaults_clicked = true;
                             }
                             if ui
-                                .small_button("Manage Machines…")
+                                .small_button("Edit")
                                 .on_hover_text(
-                                    "Open Machine Manager to inspect, clone, export, or import .machine.toml profiles",
+                                    "Open the Machine Definition editor tab for the selected CNC machine",
                                 )
                                 .clicked()
                             {
                                 *open_machine_manager = true;
+                            }
+                            if ui
+                                .small_button("Link .machine.toml File...")
+                                .on_hover_text(
+                                    "Link an external portable .machine.toml file relative to this project",
+                                )
+                                .clicked()
+                            {
+                                result.link_machine_file_requested = true;
                             }
                         });
                         },

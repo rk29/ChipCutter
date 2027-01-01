@@ -1102,12 +1102,28 @@ impl PaneBehavior<'_> {
                     } else if machine_changed {
                         self.app.sync_active_machine_tools();
                     }
+                    if setup_res.link_machine_file_requested {
+                        let tab_id = self.app.tab_manager[tab_idx].id();
+                        self.app.link_machine_file_dialog_for_tab(tab_id);
+                    }
                     if open_machine_manager {
-                        let active_mid = self.app.tab_manager[tab_idx]
-                            .project()
-                            .effective_machine_id()
-                            .to_string();
-                        let _ = self.app.open_machine_editor_tab(Some(&active_mid));
+                        let proj = self.app.tab_manager[tab_idx].project();
+                        let ext_path = proj.machine_file.as_deref().and_then(|rel| {
+                            let p = std::path::Path::new(rel);
+                            if p.is_absolute() {
+                                Some(p.to_path_buf())
+                            } else {
+                                self.app.tab_manager[tab_idx]
+                                    .active_project_dir()
+                                    .map(|d| d.join(p))
+                            }
+                        });
+                        if let Some(path) = ext_path.filter(|p| p.exists()) {
+                            let _ = self.app.open_machine_file_tab(&path);
+                        } else {
+                            let active_mid = proj.effective_machine_id().to_string();
+                            let _ = self.app.open_machine_editor_tab(Some(&active_mid));
+                        }
                     }
                     if let Some(pid) = open_post_inspector {
                         self.app.open_post_profile_inspector(Some(&pid));

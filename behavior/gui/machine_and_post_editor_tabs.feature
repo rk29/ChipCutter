@@ -4,12 +4,11 @@ Feature: First-Class Machine Definition and Post-Processor Document Tabs
   I want to open built-in and portable machine definitions and post-processors directly in workspace document tabs with copy-on-write built-in auto-forking, standard save and close prompts, preamble and postamble editing with post-switch divergence confirmation, and unambiguous preset-versus-file linking
   So that I can edit, share, and manage machine and post-processor files alongside my CAM projects without modal dialog lock-in or accidental changes to built-in presets
 
-  Scenario Outline: Opening a built-in <profile_kind> preset opens a read-only document tab with a collapsible library sidebar
+  Scenario Outline: Opening a built-in <profile_kind> preset opens a read-only document tab
     Given an open desktop workspace
     When I open a built-in <profile_kind> preset into a workspace document tab
     Then the active workspace tab has the <profile_kind> document kind badge
     And the active document tab displays the read-only built-in auto-fork banner
-    And the collapsible preset library sidebar is available inside the <profile_kind> tab
 
     Examples:
       | profile_kind       |

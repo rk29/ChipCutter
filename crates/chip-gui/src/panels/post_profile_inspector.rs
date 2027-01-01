@@ -1,6 +1,6 @@
-//! First-class **Post-Processor Profile** document tab UI (`[P]`) rendered directly inside
-//! `egui::CentralPanel` with a collapsible read-only Library sidebar and copy-on-write built-in
-//! auto-forking on first edit (`p64-m2`).
+//! First-class single-document **Post-Processor Profile** document tab UI (`[P]`) rendered
+//! directly inside `egui::CentralPanel` with copy-on-write built-in auto-forking on first edit
+//! (`p64-m2`, `p64-m6`).
 
 use std::path::PathBuf;
 
@@ -17,7 +17,7 @@ use crate::{
     widgets::{
         BadgeTone, BannerKind, InlineCloneAction, badge_pill, callout_banner, danger_button,
         grid_row, inline_banner, inline_clone_bar, inspector_grid, inspector_tab_bar,
-        primary_button, search_input, split_pane_layout,
+        primary_button,
     },
 };
 
@@ -45,8 +45,6 @@ pub struct PostEditorPanelActions {
     pub save_clicked: bool,
     /// Save the active document tab to a portable `.post.toml` path (`Save As...`).
     pub save_as_clicked: bool,
-    /// Open or focus another profile from the collapsible read-only Library sidebar.
-    pub open_library_post_id: Option<String>,
     /// Explicit inline clone confirmation `(new_id, new_name)`.
     pub clone_confirmed: Option<(String, String)>,
     /// Import a `.post.toml` file into the user library.
@@ -58,7 +56,7 @@ pub struct PostEditorPanelActions {
 }
 
 /// Renders a single **Post-Processor Profile** document tab (`[P]`) directly inside `CentralPanel`
-/// with a collapsible read-only Library sidebar and copy-on-write built-in auto-forking.
+/// with full horizontal workspace and copy-on-write built-in auto-forking.
 pub fn show_post_editor_tab_ui(
     ui: &mut egui::Ui,
     tab: &mut PostEditorTab,
@@ -72,24 +70,9 @@ pub fn show_post_editor_tab_ui(
 
     // ── Top Document Action Toolbar ──────────────────────────────────────────
     ui.horizontal_wrapped(|ui| {
-        let sidebar_lbl = if tab.sidebar_open {
-            "Hide Library"
-        } else {
-            "Show Library"
-        };
-        if ui
-            .button(sidebar_lbl)
-            .on_hover_text("Toggle the collapsible read-only Post-Processor Library sidebar")
-            .clicked()
-        {
-            tab.sidebar_open = !tab.sidebar_open;
-        }
-
-        ui.separator();
-
         if ui
             .add_enabled(!is_builtin, egui::Button::new("Save (Ctrl+S)"))
-            .on_hover_text("Save this post-processor profile to disk or your user library")
+            .on_hover_text("Save this post-processor profile to disk (prompts Save As when unsaved)")
             .on_disabled_hover_text("Edit any parameter to auto-fork a custom copy first")
             .clicked()
         {
@@ -207,6 +190,7 @@ pub fn show_post_editor_tab_ui(
             badge_pill(ui, "[Built-in Preset]", BadgeTone::Neutral);
         } else {
             badge_pill(ui, "[Custom]", BadgeTone::Clean);
+            badge_pill(ui, "Path: Unsaved", BadgeTone::Dirty);
         }
         if tab.dirty {
             badge_pill(ui, "Unsaved *", BadgeTone::Dirty);
@@ -224,49 +208,7 @@ pub fn show_post_editor_tab_ui(
 
     ui.add_space(4.0);
 
-    // ── Main Content: Optional Collapsible Library Sidebar + Single-Document Editor ─
-    let list_rows: Vec<PostProfileSearchRow> = ctx_data
-        .library_profiles
-        .iter()
-        .enumerate()
-        .map(|(idx, p)| {
-            let mut badges = match p.source {
-                PostProfileSource::BuiltIn => "[Built-In]".to_string(),
-                PostProfileSource::UserConfig => "[Custom]".to_string(),
-                PostProfileSource::ProjectOrBundle => "[Project]".to_string(),
-                PostProfileSource::ExplicitFile => "[File]".to_string(),
-            };
-            if p.id.eq_ignore_ascii_case(ctx_data.active_setup_post_id) {
-                badges.push_str("  [Active]");
-            }
-            let rotary_tag = if p.rotary.enabled {
-                format!("4-Axis ({})", p.rotary.axis_letter)
-            } else {
-                "3-Axis".to_string()
-            };
-            let label = format!(
-                "{}\n{}  |  {} ({})  |  .{}  |  {}  |  {}",
-                p.name,
-                badges,
-                p.units.g_code(),
-                p.units.unit_suffix(),
-                p.extension,
-                p.tool_change_mode.label(),
-                rotary_tag
-            );
-            let dialect_lc = label.to_ascii_lowercase();
-            PostProfileSearchRow {
-                idx,
-                id: p.id.clone(),
-                label,
-                name_lc: p.name.to_ascii_lowercase(),
-                id_lc: p.id.to_ascii_lowercase(),
-                description_lc: p.description.to_ascii_lowercase(),
-                dialect_lc,
-            }
-        })
-        .collect();
-
+    // ── Main Content: Single-Document Editor (Full Width) ────────────────────
     let body_h = ui.available_height().max(240.0);
     let body_w = ui.available_width().max(480.0);
 
@@ -274,98 +216,16 @@ pub fn show_post_editor_tab_ui(
         egui::vec2(body_w, body_h),
         egui::Layout::top_down(egui::Align::LEFT),
         |ui| {
-            if tab.sidebar_open {
-                let mut search_query = std::mem::take(&mut tab.search_query);
-                let current_id = tab.profile.id.clone();
-                let (picked_id, ()) = split_pane_layout(
-                    ui,
-                    "post_tab_split",
-                    285.0,
-                    220.0,
-                    |left| {
-                        render_post_library_sidebar(
-                            left,
-                            &list_rows,
-                            &mut search_query,
-                            &current_id,
-                        )
-                    },
-                    |right| {
-                        render_single_post_editor_body(right, tab, &mut actions);
-                    },
-                );
-                tab.search_query = search_query;
-                if let Some(pid) = picked_id
-                    && !pid.eq_ignore_ascii_case(&tab.profile.id)
-                {
-                    actions.open_library_post_id = Some(pid);
-                }
-            } else {
-                egui::ScrollArea::vertical()
-                    .id_salt("post_tab_editor_only_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        render_single_post_editor_body(ui, tab, &mut actions);
-                    });
-            }
+            egui::ScrollArea::vertical()
+                .id_salt("post_tab_editor_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    render_single_post_editor_body(ui, tab, &mut actions);
+                });
         },
     );
 
     actions
-}
-
-fn render_post_library_sidebar(
-    ui: &mut egui::Ui,
-    list_rows: &[PostProfileSearchRow],
-    search_query: &mut String,
-    current_id: &str,
-) -> Option<String> {
-    let pre_q = search_query.trim().to_ascii_lowercase();
-    let pre_count = list_rows.iter().filter(|r| r.matches(&pre_q)).count();
-    let heading = if pre_q.is_empty() {
-        format!("Post Library ({})", list_rows.len())
-    } else {
-        format!("Post Library ({pre_count} / {})", list_rows.len())
-    };
-    ui.heading(heading);
-    ui.weak("Read-only roster — click to open in its own tab.");
-    ui.add_space(4.0);
-    search_input(
-        ui,
-        search_query,
-        "Filter post profiles...",
-        (ui.available_width() - 12.0).max(120.0),
-    );
-    ui.add_space(4.0);
-    let q = search_query.trim().to_ascii_lowercase();
-    let mut picked = None;
-    let mut shown_count = 0usize;
-    for row in list_rows {
-        if !row.matches(&q) {
-            continue;
-        }
-        shown_count += 1;
-        let selected = row.id.eq_ignore_ascii_case(current_id);
-        if ui
-            .selectable_label(selected, &row.label)
-            .on_hover_text("Open or focus this post-processor dialect in a workspace document tab")
-            .clicked()
-        {
-            picked = Some(row.id.clone());
-        }
-    }
-    if shown_count == 0 {
-        ui.add_space(6.0);
-        ui.weak("No matching post profiles.");
-        if ui
-            .small_button("Clear filter")
-            .on_hover_text("Reset the post profile filter to show all profiles")
-            .clicked()
-        {
-            search_query.clear();
-        }
-    }
-    picked
 }
 
 fn render_single_post_editor_body(
@@ -881,27 +741,6 @@ fn show_rotary_post_tab(ui: &mut egui::Ui, p: &mut PostProfile) -> bool {
     dirty
 }
 
-struct PostProfileSearchRow {
-    #[allow(dead_code)]
-    idx: usize,
-    id: String,
-    label: String,
-    name_lc: String,
-    id_lc: String,
-    description_lc: String,
-    dialect_lc: String,
-}
-
-impl PostProfileSearchRow {
-    fn matches(&self, query_lc: &str) -> bool {
-        query_lc.is_empty()
-            || self.name_lc.contains(query_lc)
-            || self.id_lc.contains(query_lc)
-            || self.description_lc.contains(query_lc)
-            || self.dialect_lc.contains(query_lc)
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -916,17 +755,6 @@ mod tests {
                 Some(t.pos + t.galley.size() * 0.5)
             }
             egui::Shape::Vec(v) => v.iter().find_map(|s| find_text(s, needle)),
-            _ => None,
-        }
-    }
-
-    fn find_list_row_center(shape: &egui::Shape, profile_name: &str) -> Option<egui::Pos2> {
-        let prefix = format!("{profile_name}\n");
-        match shape {
-            egui::Shape::Text(t) if t.galley.text().starts_with(&prefix) => {
-                Some(t.pos + t.galley.size() * 0.5)
-            }
-            egui::Shape::Vec(v) => v.iter().find_map(|s| find_list_row_center(s, profile_name)),
             _ => None,
         }
     }
@@ -950,14 +778,9 @@ mod tests {
     }
 
     #[test]
-    fn post_editor_tab_auto_forks_builtin_and_filters_library_sidebar() {
+    fn post_editor_tab_auto_forks_builtin_and_omits_library_sidebar() {
         let profiles = builtin_post_profiles();
         let grbl = profiles.iter().find(|p| p.id == "grbl").unwrap().clone();
-        let linuxcnc = profiles
-            .iter()
-            .find(|p| p.id == "linuxcnc")
-            .unwrap()
-            .clone();
 
         let mut tab = PostEditorTab::from_profile(grbl.clone(), None, None);
         assert!(tab.is_builtin_readonly_view);
@@ -990,7 +813,7 @@ mod tests {
             (out, act.unwrap())
         };
 
-        // 1. Read-only banner and both library rows render
+        // 1. Read-only banner renders without any left preset library sidebar
         let _ = run(vec![], &mut tab);
         let (out1, _) = run(vec![], &mut tab);
         assert!(
@@ -999,30 +822,13 @@ mod tests {
                 .any(|cs| find_text(&cs.shape, super::BUILTIN_AUTO_FORK_BANNER).is_some())
         );
         assert!(
-            out1.shapes
-                .iter()
-                .any(|cs| find_list_row_center(&cs.shape, &linuxcnc.name).is_some())
-        );
-
-        // 2. Filtering library sidebar isolates LinuxCNC and clicking emits open_library_post_id
-        tab.search_query = "LINUXCNC".to_string();
-        let (out_f, _) = run(vec![], &mut tab);
-        assert!(
-            !out_f
+            !out1
                 .shapes
                 .iter()
-                .any(|cs| find_list_row_center(&cs.shape, &grbl.name).is_some())
+                .any(|cs| find_text(&cs.shape, "Hide Library").is_some())
         );
-        let linux_pt = out_f
-            .shapes
-            .iter()
-            .find_map(|cs| find_list_row_center(&cs.shape, &linuxcnc.name))
-            .expect("matching LinuxCNC row must render");
-        let (_, act_open) = run(click(linux_pt), &mut tab);
-        assert_eq!(act_open.open_library_post_id.as_deref(), Some("linuxcnc"));
-        tab.search_query.clear();
 
-        // 3. First edit on built-in tab toggles expand_drill_cycles and auto-forks via commit_edit
+        // 2. First edit on built-in tab toggles expand_drill_cycles and auto-forks via commit_edit
         tab.active_sub_tab = PostProfileTab::ArcsCyclesComp;
         let orig_expand = tab.profile.expand_drill_cycles;
         let before = tab.profile.clone();
@@ -1042,6 +848,13 @@ mod tests {
         assert_ne!(tab.profile.id, "grbl");
         assert!(tab.is_dirty());
         assert_eq!(tab.profile.expand_drill_cycles, !orig_expand);
+        // Header shows Path: Unsaved before saving to disk
+        let (out3, _) = run(vec![], &mut tab);
+        assert!(
+            out3.shapes
+                .iter()
+                .any(|cs| find_text(&cs.shape, "Path: Unsaved").is_some())
+        );
         // Original built-in snapshot remains unmodified
         assert!(grbl.is_builtin);
         assert_eq!(grbl.expand_drill_cycles, orig_expand);

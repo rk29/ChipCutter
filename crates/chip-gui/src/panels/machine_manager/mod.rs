@@ -1,8 +1,8 @@
-//! First-class **Machine Definition** document tab UI (`[M]`) rendered directly inside
-//! `egui::CentralPanel` with a collapsible read-only Library sidebar, copy-on-write built-in
-//! auto-forking on first edit, Preamble & Postamble G-code editing, and unambiguous post-processor
-//! source selectors (`p64-m2`).
+//! First-class single-document **Machine Definition** document tab UI (`[M]`) rendered directly
+//! inside `egui::CentralPanel` with copy-on-write built-in auto-forking on first edit, Preamble &
+//! Postamble G-code editing, and unambiguous post-processor source selectors (`p64-m2`, `p64-m6`).
 
+pub mod apply_to_setups_modal;
 pub mod preamble_and_post;
 
 use std::path::PathBuf;
@@ -20,7 +20,7 @@ use crate::{
     widgets::{
         BadgeTone, BannerKind, COMBO_COL_WIDTH, InlineCloneAction, badge_pill, callout_banner,
         danger_button, grid_row, inline_banner, inline_clone_bar, inspector_grid,
-        optional_text_edit, primary_button, search_input, section_card, split_pane_layout,
+        optional_text_edit, primary_button, section_card,
     },
 };
 
@@ -64,8 +64,6 @@ pub struct MachineEditorPanelActions {
     pub save_clicked: bool,
     /// Save the active document tab to a portable `.machine.toml` path (`Save As...`).
     pub save_as_clicked: bool,
-    /// Open or focus another machine from the collapsible read-only Library sidebar.
-    pub open_library_machine_id: Option<String>,
     /// Explicit inline clone confirmation `(new_id, new_name)`.
     pub clone_confirmed: Option<(String, String)>,
     /// Import a `.machine.toml` file into the user library.
@@ -89,7 +87,7 @@ pub struct MachineEditorPanelActions {
 }
 
 /// Renders a single **Machine Definition** document tab (`[M]`) directly inside `CentralPanel`
-/// with a collapsible read-only Library sidebar and copy-on-write built-in auto-forking.
+/// with full horizontal workspace and copy-on-write built-in auto-forking.
 pub fn show_machine_editor_tab_ui(
     ui: &mut egui::Ui,
     tab: &mut MachineEditorDocTab,
@@ -103,24 +101,9 @@ pub fn show_machine_editor_tab_ui(
 
     // ── Top Document Action Toolbar ──────────────────────────────────────────
     ui.horizontal_wrapped(|ui| {
-        let sidebar_lbl = if tab.sidebar_open {
-            "Hide Library"
-        } else {
-            "Show Library"
-        };
-        if ui
-            .button(sidebar_lbl)
-            .on_hover_text("Toggle the collapsible read-only Machine Library sidebar")
-            .clicked()
-        {
-            tab.sidebar_open = !tab.sidebar_open;
-        }
-
-        ui.separator();
-
         if ui
             .add_enabled(!is_builtin, egui::Button::new("Save (Ctrl+S)"))
-            .on_hover_text("Save this machine definition to disk or your user library")
+            .on_hover_text("Save this machine definition to disk (prompts Save As when unsaved)")
             .on_disabled_hover_text("Edit any parameter to auto-fork a custom copy first")
             .clicked()
         {
@@ -246,6 +229,7 @@ pub fn show_machine_editor_tab_ui(
             badge_pill(ui, "[Built-in Preset]", BadgeTone::Neutral);
         } else {
             badge_pill(ui, "[Custom]", BadgeTone::Clean);
+            badge_pill(ui, "Path: Unsaved", BadgeTone::Dirty);
         }
         if tab.dirty {
             badge_pill(ui, "Unsaved *", BadgeTone::Dirty);
@@ -263,58 +247,7 @@ pub fn show_machine_editor_tab_ui(
 
     ui.add_space(4.0);
 
-    // ── Main Content: Optional Collapsible Library Sidebar + Single-Document Editor ─
-    let list_rows: Vec<MachineSearchRow> = ctx_data
-        .library_machines
-        .iter()
-        .enumerate()
-        .map(|(idx, m)| {
-            let mut badges = if m.is_builtin {
-                "[Built-In]".to_string()
-            } else {
-                "[Custom]".to_string()
-            };
-            if m.id
-                .eq_ignore_ascii_case(ctx_data.active_project_machine_id)
-            {
-                badges.push_str("  [Active]");
-            }
-            if m.id.eq_ignore_ascii_case(ctx_data.default_pref_machine_id) {
-                badges.push_str("  [Default]");
-            }
-            let rotary_tag = m.rotary.as_ref().map_or("3-Axis", |_| "4th-Axis");
-            let label = format!(
-                "{}\n{}  |  {:.0}x{:.0}x{:.0} mm  |  {:.0}-{:.0} RPM  |  {}  |  {} tools",
-                m.name,
-                badges,
-                m.travel_mm.x_mm,
-                m.travel_mm.y_mm,
-                m.travel_mm.z_mm,
-                m.spindle.min_rpm,
-                m.spindle.max_rpm,
-                rotary_tag,
-                m.tools.len()
-            );
-            MachineSearchRow {
-                idx,
-                id: m.id.clone(),
-                label,
-                name_lc: m.name.to_ascii_lowercase(),
-                id_lc: m.id.to_ascii_lowercase(),
-                manufacturer_lc: m
-                    .manufacturer
-                    .as_deref()
-                    .map(str::to_ascii_lowercase)
-                    .unwrap_or_default(),
-                description_lc: m
-                    .description
-                    .as_deref()
-                    .map(str::to_ascii_lowercase)
-                    .unwrap_or_default(),
-            }
-        })
-        .collect();
-
+    // ── Main Content: Single-Document Editor (Full Width) ────────────────────
     let body_h = ui.available_height().max(240.0);
     let body_w = ui.available_width().max(480.0);
 
@@ -322,92 +255,16 @@ pub fn show_machine_editor_tab_ui(
         egui::vec2(body_w, body_h),
         egui::Layout::top_down(egui::Align::LEFT),
         |ui| {
-            if tab.sidebar_open {
-                let mut search_query = std::mem::take(&mut tab.search_query);
-                let current_id = tab.machine.id.clone();
-                let (picked_id, ()) = split_pane_layout(
-                    ui,
-                    "machine_tab_split",
-                    285.0,
-                    220.0,
-                    |left| render_library_sidebar(left, &list_rows, &mut search_query, &current_id),
-                    |right| {
-                        render_single_machine_editor_body(right, tab, &ctx_data, &mut actions);
-                    },
-                );
-                tab.search_query = search_query;
-                if let Some(pid) = picked_id
-                    && !pid.eq_ignore_ascii_case(&tab.machine.id)
-                {
-                    actions.open_library_machine_id = Some(pid);
-                }
-            } else {
-                egui::ScrollArea::vertical()
-                    .id_salt("machine_tab_editor_only_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        render_single_machine_editor_body(ui, tab, &ctx_data, &mut actions);
-                    });
-            }
+            egui::ScrollArea::vertical()
+                .id_salt("machine_tab_editor_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    render_single_machine_editor_body(ui, tab, &ctx_data, &mut actions);
+                });
         },
     );
 
     actions
-}
-
-fn render_library_sidebar(
-    ui: &mut egui::Ui,
-    list_rows: &[MachineSearchRow],
-    search_query: &mut String,
-    current_id: &str,
-) -> Option<String> {
-    let pre_q = search_query.trim().to_ascii_lowercase();
-    let pre_count = list_rows.iter().filter(|r| r.matches(&pre_q)).count();
-    let heading = if pre_q.is_empty() {
-        format!("Machine Library ({})", list_rows.len())
-    } else {
-        format!("Machine Library ({pre_count} / {})", list_rows.len())
-    };
-    ui.heading(heading);
-    ui.weak("Read-only roster — click to open in its own tab.");
-    ui.add_space(4.0);
-    search_input(
-        ui,
-        search_query,
-        "Filter machines...",
-        (ui.available_width() - 12.0).max(120.0),
-    );
-    ui.add_space(4.0);
-
-    let q = search_query.trim().to_ascii_lowercase();
-    let mut picked = None;
-    let mut shown_count = 0usize;
-    for row in list_rows {
-        if !row.matches(&q) {
-            continue;
-        }
-        shown_count += 1;
-        let selected = row.id.eq_ignore_ascii_case(current_id);
-        if ui
-            .selectable_label(selected, &row.label)
-            .on_hover_text("Open or focus this CNC machine profile in a workspace document tab")
-            .clicked()
-        {
-            picked = Some(row.id.clone());
-        }
-    }
-    if shown_count == 0 {
-        ui.add_space(6.0);
-        ui.weak("No matching machines.");
-        if ui
-            .small_button("Clear filter")
-            .on_hover_text("Reset the machine filter to show all machines")
-            .clicked()
-        {
-            search_query.clear();
-        }
-    }
-    picked
 }
 
 fn render_single_machine_editor_body(
@@ -1175,27 +1032,6 @@ fn render_tools_tab(
         dst.tools.push(copied);
         dst.sort_tools_deterministically();
         *dirty = true;
-    }
-}
-
-struct MachineSearchRow {
-    #[allow(dead_code)]
-    idx: usize,
-    id: String,
-    label: String,
-    name_lc: String,
-    id_lc: String,
-    manufacturer_lc: String,
-    description_lc: String,
-}
-
-impl MachineSearchRow {
-    fn matches(&self, query_lc: &str) -> bool {
-        query_lc.is_empty()
-            || self.name_lc.contains(query_lc)
-            || self.id_lc.contains(query_lc)
-            || self.manufacturer_lc.contains(query_lc)
-            || self.description_lc.contains(query_lc)
     }
 }
 

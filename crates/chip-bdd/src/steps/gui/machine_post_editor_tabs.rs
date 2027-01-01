@@ -50,9 +50,7 @@ pub struct MachinePostTabsCapture {
     pub tab_bar_texts: Vec<String>,
     pub rendered_texts: Vec<String>,
     pub banner_visible: bool,
-    pub sidebar_open_before_toggle: bool,
-    pub sidebar_collapsed_after_toggle: bool,
-    pub sidebar_expanded_after_toggle: bool,
+    pub unsaved_path_indicator_visible: bool,
     pub original_builtin_id: String,
     pub original_builtin_still_readonly: bool,
     pub original_builtin_unmodified: bool,
@@ -118,10 +116,6 @@ pub(super) fn register(reg: &mut StepRegistry) {
     reg.then(
         "the active document tab displays the read-only built-in auto-fork banner",
         |w| verify_builtin_autofork_banner(&w.gui_state.machine_post_tabs),
-    );
-    reg.then_param(
-        "the collapsible preset library sidebar is available inside the {kind:ProfileDocTabKind} tab",
-        |w, k| verify_collapsible_sidebar_available(&w.gui_state.machine_post_tabs, k),
     );
 
     reg.when_param(
@@ -350,26 +344,6 @@ fn when_open_builtin_preset_in_tab(
     };
 
     let (_, texts) = pump_workspace(app, &ctx, &mut ft, EDITOR_SCREEN, Vec::new())?;
-    let sidebar_before = match kind {
-        ProfileDocTabKind::MachineDefinition => {
-            app.active_machine_tab().is_some_and(|t| t.sidebar_open)
-        }
-        ProfileDocTabKind::PostProcessor => app.active_post_tab().is_some_and(|t| t.sidebar_open),
-    };
-    let _ = click_workspace_label(app, &ctx, &mut ft, "Hide Library")?;
-    let sidebar_after_hide = match kind {
-        ProfileDocTabKind::MachineDefinition => {
-            app.active_machine_tab().is_some_and(|t| !t.sidebar_open)
-        }
-        ProfileDocTabKind::PostProcessor => app.active_post_tab().is_some_and(|t| !t.sidebar_open),
-    };
-    let _ = click_workspace_label(app, &ctx, &mut ft, "Show Library")?;
-    let sidebar_after_show = match kind {
-        ProfileDocTabKind::MachineDefinition => {
-            app.active_machine_tab().is_some_and(|t| t.sidebar_open)
-        }
-        ProfileDocTabKind::PostProcessor => app.active_post_tab().is_some_and(|t| t.sidebar_open),
-    };
 
     let active_kind = app.active_tab_kind();
     let cap = &mut world.gui_state.machine_post_tabs;
@@ -382,9 +356,6 @@ fn when_open_builtin_preset_in_tab(
         .rendered_texts
         .iter()
         .any(|t| t == BUILTIN_AUTO_FORK_BANNER);
-    cap.sidebar_open_before_toggle = sidebar_before;
-    cap.sidebar_collapsed_after_toggle = sidebar_after_hide;
-    cap.sidebar_expanded_after_toggle = sidebar_after_show;
     Ok(())
 }
 
@@ -431,6 +402,7 @@ fn when_edit_param_in_active_profile_tab(
             cap.original_builtin_still_readonly = orig_entry.is_some_and(|m| m.is_builtin);
             cap.original_builtin_unmodified =
                 orig_entry.is_some_and(|m| m.has_toolsetter == orig_toolsetter);
+            cap.unsaved_path_indicator_visible = texts.iter().any(|t| t == "Path: Unsaved");
             cap.rendered_texts = texts;
         }
         ProfileDocTabKind::PostProcessor => {
@@ -463,6 +435,7 @@ fn when_edit_param_in_active_profile_tab(
             cap.original_builtin_unmodified = orig_entry
                 .as_ref()
                 .is_some_and(|p| p.suppress_trailing_zeros == orig_suppress);
+            cap.unsaved_path_indicator_visible = texts.iter().any(|t| t == "Path: Unsaved");
             cap.rendered_texts = texts;
         }
     }
@@ -1030,32 +1003,6 @@ pub fn verify_builtin_autofork_banner(cap: &MachinePostTabsCapture) -> Result<()
     ensure_step!(
         cap.banner_visible,
         "expected read-only built-in auto-fork banner '{BUILTIN_AUTO_FORK_BANNER}' to be visible"
-    );
-    Ok(())
-}
-
-pub fn verify_collapsible_sidebar_available(
-    cap: &MachinePostTabsCapture,
-    kind: ProfileDocTabKind,
-) -> Result<(), StepError> {
-    let expected_heading = match kind {
-        ProfileDocTabKind::MachineDefinition => "Machine Library",
-        ProfileDocTabKind::PostProcessor => "Post Library",
-    };
-    ensure_step!(
-        cap.sidebar_open_before_toggle
-            && cap.sidebar_collapsed_after_toggle
-            && cap.sidebar_expanded_after_toggle,
-        "collapsible sidebar failed toggle lifecycle (before={}, collapsed={}, expanded={})",
-        cap.sidebar_open_before_toggle,
-        cap.sidebar_collapsed_after_toggle,
-        cap.sidebar_expanded_after_toggle
-    );
-    ensure_step!(
-        cap.rendered_texts
-            .iter()
-            .any(|t| t.starts_with(expected_heading)),
-        "expected sidebar heading starting with '{expected_heading}'"
     );
     Ok(())
 }

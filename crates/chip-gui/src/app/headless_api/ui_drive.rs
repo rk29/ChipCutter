@@ -20,8 +20,8 @@ use crate::{
     app::{
         ChipCutterApp,
         machine_post_tabs::{
-            MachineEditorTab as MachineEditorDocTab, PendingPostSwitchDivergence, PostEditorTab,
-            TabKind,
+            FileDialogRecord, MachineEditorTab as MachineEditorDocTab, PendingPostSwitchDivergence,
+            PostEditorTab, TabKind,
         },
         pane_behavior::PaneBehavior,
         viewport_controller::SketchAuthorInteractionInput,
@@ -536,6 +536,37 @@ impl ChipCutterApp {
         self.modals.pending_post_switch.as_ref()
     }
 
+    /// Read-only access to the active Forked Machine Apply-to-Setups modal payload, if open.
+    #[must_use]
+    pub fn pending_forked_machine_apply(
+        &self,
+    ) -> Option<&crate::panels::machine_manager::apply_to_setups_modal::PendingForkedMachineApply>
+    {
+        self.modals.pending_forked_machine_apply.as_ref()
+    }
+
+    /// Queues a deterministic file-dialog response for headless tests driving real `Save As` /
+    /// `Load ... File` buttons without blocking on native OS file portals.
+    pub fn queue_headless_file_dialog_response(&mut self, response: Option<PathBuf>) {
+        self.modals.headless_dialog_responses.push_back(response);
+    }
+
+    /// Returns metadata recorded from the most recent Save As / Load File dialog invocation.
+    #[must_use]
+    pub fn last_file_dialog_record(&self) -> Option<&FileDialogRecord> {
+        self.modals.last_file_dialog_record.as_ref()
+    }
+
+    /// Clears the last recorded file-dialog invocation metadata.
+    pub fn clear_last_file_dialog_record(&mut self) {
+        self.modals.last_file_dialog_record = None;
+    }
+
+    /// Invokes the unified `Save (Ctrl+S)` handler on the active workspace tab.
+    pub fn invoke_save_active_document_headless(&mut self) -> bool {
+        self.save_active_document_dialog()
+    }
+
     /// Read-only access to the loaded post-processor library session profiles.
     #[must_use]
     pub fn post_profiles_snapshot(&self) -> Vec<chip_post::PostProfile> {
@@ -641,6 +672,7 @@ impl ChipCutterApp {
     pub fn close_all_modals(&mut self) {
         self.modals.tool_library.open = false;
         self.modals.pending_post_switch = None;
+        self.modals.pending_forked_machine_apply = None;
         self.modals.machine_tool_swap.open = false;
         self.modals.project_properties.open = false;
         self.modals.settings.open = false;

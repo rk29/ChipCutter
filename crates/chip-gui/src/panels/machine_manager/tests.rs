@@ -9,6 +9,10 @@ use chip_tools::PostProfileRef;
 
 use super::{
     BUILTIN_AUTO_FORK_BANNER, MachineEditorPanelActions, MachineEditorPanelCtx, MachineEditorTab,
+    apply_to_setups_modal::{
+        AffectedProjectSetups, FORKED_MACHINE_APPLY_WINDOW_ID, ForkedMachineApplyResolution,
+        PendingForkedMachineApply, show_forked_machine_apply_modal_ui,
+    },
     preamble_and_post::{
         POST_SWITCH_DIVERGENCE_WINDOW_ID, PostSwitchDivergenceResolution,
         show_post_switch_divergence_modal_ui,
@@ -122,7 +126,7 @@ fn run_tab_frame(
 }
 
 #[test]
-fn machine_editor_tab_builtin_banner_cow_autofork_and_sidebar_search() {
+fn machine_editor_tab_builtin_banner_cow_autofork_and_no_sidebar() {
     let library = builtin_machine_definitions();
     let builtin = builtin_generic_machine();
     let existing_ids: Vec<String> = library.iter().map(|m| m.id.clone()).collect();
@@ -139,17 +143,11 @@ fn machine_editor_tab_builtin_banner_cow_autofork_and_sidebar_search() {
         find_text_center(&shapes, BUILTIN_AUTO_FORK_BANNER).is_some(),
         "built-in tab must display the copy-on-write auto-fork banner"
     );
-
-    // Search sidebar filters machines and clicking emits open_library_machine_id
-    tab.search_query = "Carvera".to_string();
-    let (search_shapes, _) = run_tab_frame(&ctx, &mut tab, &library, Vec::new(), screen);
     assert!(
-        collect_text_shapes(&search_shapes)
-            .iter()
-            .any(|(t, _)| t.contains("Carvera")),
-        "sidebar filter must show Carvera rows"
+        find_text_center(&shapes, "Hide Library").is_none()
+            && find_text_center(&shapes, "Show Library").is_none(),
+        "single-document machine tab must omit the left preset library sidebar"
     );
-    tab.search_query.clear();
 
     // First edit on built-in tab (clicking a shank preset) edits draft and commit_edit auto-forks
     let before = tab.machine.clone();
@@ -167,6 +165,86 @@ fn machine_editor_tab_builtin_banner_cow_autofork_and_sidebar_search() {
     assert_ne!(tab.machine.id, builtin.id);
     assert!(tab.is_dirty());
     assert!(builtin.is_builtin);
+    let (shapes3, _) = run_tab_frame(&ctx, &mut tab, &library, Vec::new(), screen);
+    assert!(
+        find_text_center(&shapes3, "Path: Unsaved").is_some(),
+        "unsaved forked machine tab must display Path: Unsaved indicator"
+    );
+}
+
+#[test]
+fn forked_machine_apply_modal_lists_setups_within_1px_drift_and_resolves() {
+    let mut custom = builtin_generic_machine();
+    custom.id = "generic_custom".to_string();
+    custom.name = "Generic (Custom)".to_string();
+    custom.is_builtin = false;
+    let pending = PendingForkedMachineApply {
+        original_builtin_id: "generic".to_string(),
+        original_builtin_name: "Generic 3-Axis Mill".to_string(),
+        saved_machine: custom,
+        saved_path: std::path::PathBuf::from("/tmp/generic_custom.machine.toml"),
+        affected_projects: vec![AffectedProjectSetups {
+            tab_id: TabId(1),
+            project_name: "Fixture Job".to_string(),
+            setup_names: vec!["Setup 1 - Top".to_string(), "Setup 2 - Flip".to_string()],
+        }],
+    };
+
+    let ctx = egui::Context::default();
+    apply_theme(&ctx, AppTheme::Dark);
+    let win_id = egui::Id::unique(FORKED_MACHINE_APPLY_WINDOW_ID);
+    let mut rects = Vec::new();
+    let mut last_shapes = Vec::new();
+    for frame in 0..10 {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 900.0),
+                )),
+                time: Some(frame as f64 * 0.016),
+                ..Default::default()
+            },
+            |ui| {
+                let _ = show_forked_machine_apply_modal_ui(ui.ctx(), &pending);
+            },
+        );
+        out.textures_delta.clear();
+        rects.push(ctx.memory(|m| m.area_rect(win_id)).expect("modal rect"));
+        last_shapes = out.shapes;
+    }
+
+    let base = rects[1];
+    for r in rects.iter().skip(2) {
+        assert!((r.width() - base.width()).abs() <= 1.0);
+        assert!((r.height() - base.height()).abs() <= 1.0);
+    }
+    let texts = collect_text_shapes(&last_shapes);
+    assert!(texts.iter().any(|(t, _)| t.contains("Setup 1 - Top")));
+    assert!(texts.iter().any(|(t, _)| t.contains("Setup 2 - Flip")));
+
+    let apply_pt = find_text_center(&last_shapes, "Apply to Listed Setups")
+        .expect("Apply to Listed Setups button must render");
+    let mut resolved = None;
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 900.0),
+            )),
+            time: Some(0.25),
+            events: click_at(apply_pt),
+            ..Default::default()
+        },
+        |ui| {
+            resolved = show_forked_machine_apply_modal_ui(ui.ctx(), &pending);
+        },
+    );
+    out.textures_delta.clear();
+    assert_eq!(
+        resolved,
+        Some(ForkedMachineApplyResolution::ApplyToListedSetups)
+    );
 }
 
 #[test]

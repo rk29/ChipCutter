@@ -13,6 +13,7 @@ pub(crate) mod gizmo_and_scaling;
 pub mod inspector_coverage;
 pub mod inspectors_modals;
 pub mod machine_post_editor_tabs;
+pub mod machine_tab_and_diagram_clarity;
 mod mcp_agent_status;
 pub mod mcp_bridge;
 mod model_inspector_scope;
@@ -78,6 +79,7 @@ pub fn register(reg: &mut StepRegistry) {
     pocket_inspector::register(reg);
     inspectors_modals::register(reg);
     machine_post_editor_tabs::register(reg);
+    machine_tab_and_diagram_clarity::register(reg);
     dedicated_backplot_tabs::register(reg);
     operation_inspector_visuals::register(reg);
     inspector_coverage::register(reg);

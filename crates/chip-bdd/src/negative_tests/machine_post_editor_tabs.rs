@@ -8,15 +8,15 @@ use chip_gui::app::TabKind;
 use crate::steps::{
     gui::machine_post_editor_tabs::{
         MachinePostTabsCapture, verify_active_tab_kind_badge, verify_builtin_autofork_banner,
-        verify_builtin_forked_dirty_copy, verify_collapsible_sidebar_available,
-        verify_dirty_tab_close_resolution, verify_divergence_modal_resolution,
-        verify_loaded_portable_document_tab, verify_machine_tab_marked_dirty,
-        verify_machine_tab_undo_reverted, verify_multikind_tab_bar_badges_and_drift,
-        verify_multikind_tab_bar_zero_missing_glyphs, verify_original_builtin_unmodified,
-        verify_portable_file_saved_with_edit, verify_preamble_custom_badge,
-        verify_preamble_editor_shows_post_defaults, verify_preamble_inherited_badge,
-        verify_serialized_post_key_exclusive, verify_source_selector_badge,
-        verify_tab_clean_no_dirty_indicator, verify_tab_dirty_cleared,
+        verify_builtin_forked_dirty_copy, verify_dirty_tab_close_resolution,
+        verify_divergence_modal_resolution, verify_loaded_portable_document_tab,
+        verify_machine_tab_marked_dirty, verify_machine_tab_undo_reverted,
+        verify_multikind_tab_bar_badges_and_drift, verify_multikind_tab_bar_zero_missing_glyphs,
+        verify_original_builtin_unmodified, verify_portable_file_saved_with_edit,
+        verify_preamble_custom_badge, verify_preamble_editor_shows_post_defaults,
+        verify_preamble_inherited_badge, verify_serialized_post_key_exclusive,
+        verify_source_selector_badge, verify_tab_clean_no_dirty_indicator,
+        verify_tab_dirty_cleared,
     },
     params::{
         DirtyTabCloseChoice, PostDivergenceModalAction, PostRefSourceModeParam, ProfileDocTabKind,
@@ -33,9 +33,7 @@ fn baseline_machine_capture() -> MachinePostTabsCapture {
             "Post Library (9)".to_string(),
         ],
         banner_visible: true,
-        sidebar_open_before_toggle: true,
-        sidebar_collapsed_after_toggle: true,
-        sidebar_expanded_after_toggle: true,
+        unsaved_path_indicator_visible: true,
         original_builtin_id: "desktop_3018_pro".to_string(),
         original_builtin_still_readonly: true,
         original_builtin_unmodified: true,
@@ -86,16 +84,6 @@ fn machine_post_tabs_open_banner_sidebar_and_autofork_verifiers_reject_mutations
     assert_rejects_mutations!(fields: base, verify_builtin_autofork_banner, [
         banner_visible = false,
     ]);
-    assert_rejects_mutations!(
-        base,
-        |c| verify_collapsible_sidebar_available(c, ProfileDocTabKind::MachineDefinition),
-        [
-            |c| c.sidebar_open_before_toggle = false,
-            |c| c.sidebar_collapsed_after_toggle = false,
-            |c| c.sidebar_expanded_after_toggle = false,
-            |c| c.rendered_texts.clear(),
-        ]
-    );
     assert_rejects_mutations!(
         base,
         |c| verify_builtin_forked_dirty_copy(c, ProfileDocTabKind::MachineDefinition),
